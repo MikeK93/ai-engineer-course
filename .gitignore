@@ -6,3 +6,5 @@ __pycache__/
 index/
 .cache/
 output/
+tasks/
+./venv/
