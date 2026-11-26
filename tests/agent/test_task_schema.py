@@ -38,7 +38,7 @@ def test_confirm_and_claim_load():
     task = Task.model_validate(_row(
         kind="side_effect",
         must=[],
-        tools=["create_followup_ticket"],
+        tools=["request_more_details"],
         relevant=[],
         confirm=True,
         claim={"title": "Call back", "body": "Buyer asked for the rent roll"},

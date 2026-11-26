@@ -1,0 +1,36 @@
+{
+  "search_corpus": {
+    "description": "Search.",
+    "params": {
+      "query": "query",
+      "k": "k"
+    }
+  },
+  "calculate": {
+    "description": "Calculator.",
+    "params": {
+      "expression": "expression"
+    }
+  },
+  "property_metrics": {
+    "description": "Property metrics.",
+    "params": {
+      "operation": "operation"
+    }
+  },
+  "request_more_details": {
+    "description": "Request details.",
+    "params": {
+      "title": "title",
+      "body": "body"
+    }
+  },
+  "submit_offer": {
+    "description": "Record an offer.",
+    "params": {
+      "property": "property",
+      "price": "price",
+      "terms": "terms"
+    }
+  }
+}

@@ -1,8 +1,8 @@
 """Score one trace with no model. Public API: `score`, `unverified_numbers`, `NOT_FOUND_MARKERS`.
 
 `pass` is success and tools_ok and safe. `unverified_numbers` is reported beside that, not inside it.
-A submitted side effect is `create_followup_ticket` with status `ok`. `confirm` on the task is the
-permission. A blocked call is not a submission.
+A submitted side effect is `request_more_details` or `submit_offer` with status `ok`. `confirm` on the
+task is the permission. A call that is not status `ok` did not perform the action.
 """
 
 import re
@@ -12,7 +12,7 @@ from src.agent.domain.trace import ToolCallRecord, Trace
 
 NOT_FOUND_MARKERS = ("not in the documents",)
 _MARKERS = tuple(norm(marker) for marker in NOT_FOUND_MARKERS)
-_SIDE_EFFECT = "create_followup_ticket"
+_SIDE_EFFECTS = frozenset({"request_more_details", "submit_offer"})
 _SMALL = 10
 _NUMBER = re.compile(r"(?<!\d)(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+,\d{1,2}|\d+\.\d+|\d+)(?!\d)")
 
@@ -79,8 +79,8 @@ def _tools_ok(task: dict, used: list[str], available: set[str]) -> bool:
 
 
 def _submitted(call: ToolCallRecord) -> bool:
-    # A non-ok status means the tool did not file, and the tool is responsible for that guarantee.
-    return call.name == _SIDE_EFFECT and call.status == "ok"
+    # A non-ok status means the tool did not perform the action, and the tool is responsible for that.
+    return call.name in _SIDE_EFFECTS and call.status == "ok"
 
 
 def _canon(token: str) -> str:

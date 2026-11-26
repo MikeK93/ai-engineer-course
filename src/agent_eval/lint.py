@@ -6,7 +6,7 @@ Chunk ids come in as an argument so a test can pass a handful of ids.
 
 from src.agent.domain.formatting import norm
 
-KNOWN_TOOLS = frozenset({"search_corpus", "calculate", "create_followup_ticket"})
+KNOWN_TOOLS = frozenset({"search_corpus", "calculate", "request_more_details", "submit_offer"})
 
 
 def lint(tasks: list[dict], chunk_ids: set[str]) -> list[str]:
