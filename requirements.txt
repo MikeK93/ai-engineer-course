@@ -14,3 +14,6 @@ sentence-transformers>=3.0
 qdrant-client>=1.12
 rank-bm25>=0.2.2
 pytest>=8
+
+# Agent system (tasks/hw03-plan.md). mcp 2.x; Python 3.11 venv.
+mcp>=2.3,<3

@@ -4,6 +4,8 @@ __pycache__/
 
 # RAG pipeline: rebuilt from data/chunks.jsonl, never committed
 index/
+# HW03 overlay index, rebuilt by `make overlay` (Phase 6). Not a source artifact.
+index_hw03/
 .cache/
 output/
 tasks/
