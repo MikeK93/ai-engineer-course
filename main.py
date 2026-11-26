@@ -178,6 +178,12 @@ def cmd_lint_testset(_args):
     raise SystemExit(run())
 
 
+def cmd_agent_lint(_args):
+    from src.agent.app.cli import agent_lint
+
+    raise SystemExit(agent_lint())
+
+
 def cmd_eval_retrieval(args):
     from src.rag_eval.retrieval_eval import run
 
@@ -423,6 +429,9 @@ def main():
 
     sub.add_parser("lint-testset", help="[RAG] Check evals/testset.json against data/chunks.jsonl").set_defaults(
         fn=cmd_lint_testset)
+
+    sub.add_parser("agent-lint", help="Check evals/agent_tasks.json for chunk ids, leaked answers, and tool names").set_defaults(
+        fn=cmd_agent_lint)
 
     p = sub.add_parser("eval-retrieval", help="[RAG] recall@k and MRR for each search config on the answerable test cases")
     p.add_argument("-k", type=int, default=5, help="Chunks retrieved per question")

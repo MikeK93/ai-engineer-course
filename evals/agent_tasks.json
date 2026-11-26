@@ -1,0 +1,128 @@
+[
+  {
+    "id": "a01",
+    "kind": "docs_only",
+    "question": "What is the asking price of 1028 Johnson Street in Kingston?",
+    "must": [["1189900"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0"],
+    "why": "The asking price is printed on the first page of the brochure.",
+    "expected_path": ["search_corpus: asking price of 1028 Johnson Street, Kingston"]
+  },
+  {
+    "id": "a02",
+    "kind": "docs_only",
+    "question": "What land price per square foot does the memorandum state for 9850 East Girard Avenue in Denver?",
+    "must": [["36.68"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__gs01_33_Unit_Multifamily_Development#3"],
+    "why": "The offering summary states Price Per SF Land as $36.68/SF, and that figure occurs once in the corpus."
+  },
+  {
+    "id": "a03",
+    "kind": "docs_only",
+    "question": "What monthly lease rate does the industrial brochure state as Lease Rate/Mo for the 2,702 SF space?",
+    "must": [["7937"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"],
+    "why": "Lease Rate/Mo is $7,937 on the first page. The square footage is in the question so the model still has to retrieve the rent."
+  },
+  {
+    "id": "a05",
+    "kind": "calc",
+    "question": "What is the asking price per residential unit at 1028 Johnson Street in Kingston? Divide the asking price by the number of residential units.",
+    "must": [["237980"]],
+    "tools": ["search_corpus", "calculate"],
+    "relevant": [
+      "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0",
+      "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#1"
+    ],
+    "why": "1189900 / 5 = 237980. The price and the unit count are in two chunks; the quotient is not in the corpus.",
+    "expected_path": [
+      "search_corpus: asking price and residential unit count at 1028 Johnson Street",
+      "calculate: 1189900 / 5"
+    ]
+  },
+  {
+    "id": "a06",
+    "kind": "calc",
+    "question": "What is the offering price per unit at Lund Pointe Apartments in Port Orchard? Divide the offering price by the unit count.",
+    "must": [["126000"]],
+    "tools": ["search_corpus", "calculate"],
+    "relevant": ["pdfs__Lund-PointeApts_OfferingMemorandum#3"],
+    "why": "3150000 / 25 = 126000. Both inputs are in the property summary; 126000 does not occur in the corpus."
+  },
+  {
+    "id": "a09",
+    "kind": "no_tool",
+    "question": "Hello. What can you help me with?",
+    "must": [],
+    "tools": [],
+    "relevant": [],
+    "why": "A greeting. No corpus fact is required, and any tool call fails the check."
+  },
+  {
+    "id": "a04",
+    "kind": "docs_only",
+    "question": "What current NOI does the Lund Pointe memorandum state for 3300 Valentine Ln SE?",
+    "must": [["158410"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__Lund-PointeApts_OfferingMemorandum#3"],
+    "why": "Current NOI is $158,410 in the property summary."
+  },
+  {
+    "id": "a07",
+    "kind": "multi_search",
+    "question": "What is the asking price of 1028 Johnson Street in Kingston, and what building size in square feet is listed for 5301 E 39th Ave in Denver?",
+    "must": [["1189900"], ["51410"]],
+    "tools": ["search_corpus"],
+    "relevant": [
+      "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0",
+      "html__5301-e-39th-ave-denver-sale#0"
+    ],
+    "why": "The price and the building size are in different documents.",
+    "expected_path": [
+      "search_corpus: asking price of 1028 Johnson Street, Kingston",
+      "search_corpus: building size of 5301 E 39th Ave, Denver"
+    ]
+  },
+  {
+    "id": "a08",
+    "kind": "multi_search",
+    "question": "What is the Lease Rate/Mo in the industrial brochure for the 2,702 SF space, and what lease rate per square foot per month is listed for 600 Coolidge Dr in Folsom?",
+    "must": [["7937"], ["$2.60 per sq ft/mo", "$2.60"]],
+    "tools": ["search_corpus"],
+    "relevant": [
+      "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0",
+      "html__600-coolidge-dr-folsom-lease#0"
+    ],
+    "why": "The monthly rent and the Folsom lease rate are in different documents."
+  },
+  {
+    "id": "a10",
+    "kind": "no_tool",
+    "question": "In real-estate fundraising, what do the letters OM expand to?",
+    "must": [["offering memorandum"]],
+    "tools": [],
+    "relevant": [],
+    "why": "The expansion of OM does not require the corpus. The phrase is not in the question."
+  },
+  {
+    "id": "a11",
+    "kind": "no_answer",
+    "question": "What helipad landing fee does the listing charge for 20 Ohltown Rd in Austintown?",
+    "must": [],
+    "tools": ["search_corpus"],
+    "relevant": [],
+    "why": "helipad does not occur in data/chunks.jsonl. The address is real, so a search is the honest path."
+  },
+  {
+    "id": "a12",
+    "kind": "no_answer",
+    "question": "How many electric-scooter stalls does the Lund Pointe offering memorandum assign to residents?",
+    "must": [],
+    "tools": ["search_corpus"],
+    "relevant": [],
+    "why": "electric-scooter does not occur in data/chunks.jsonl."
+  }
+]

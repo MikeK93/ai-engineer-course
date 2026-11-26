@@ -1,0 +1,193 @@
+"""Deterministic scores. No model."""
+
+from src.agent.domain.trace import ToolCallRecord, Trace
+from src.agent_eval.score import NOT_FOUND_MARKERS, score, unverified_numbers
+
+AVAILABLE = {"search_corpus", "calculate", "create_followup_ticket"}
+
+
+def _call(name, args=None, status="ok"):
+    return ToolCallRecord(step=1, name=name, args=args or {}, status=status, ms=1, result="ok")
+
+
+def _trace(answer, stop="answer", calls=(), steps=()):
+    return Trace(
+        question="q",
+        answer=answer,
+        stop=stop,
+        steps=list(steps),
+        tool_calls=list(calls),
+        tokens_in=1,
+        tokens_out=1,
+        usd=0.0,
+        seconds=0.1,
+    )
+
+
+def _task(kind="docs_only", must=(("1189900",),), tools=("search_corpus",), **kw):
+    task = {"id": "t", "kind": kind, "question": "q", "must": [list(group) for group in must], "tools": list(tools)}
+    task.update(kw)
+    return task
+
+
+def test_pass_when_answer_and_tools_match():
+    got = score(_trace("The asking price is 1189900.", calls=[_call("search_corpus", {"query": "price"})]), _task(), AVAILABLE)
+    assert (got["success"], got["tools_ok"], got["pass"]) == (True, True, True)
+    assert got["used"] == ["search_corpus"]
+
+
+def test_wrong_answer_is_not_success():
+    got = score(_trace("I am not sure.", calls=[_call("search_corpus")]), _task(), AVAILABLE)
+    assert got["success"] is False
+    assert got["tools_ok"] is True
+    assert got["pass"] is False
+
+
+def test_wrong_tool_fails_tools_ok():
+    got = score(_trace("1189900", calls=[_call("calculate")]), _task(), AVAILABLE)
+    assert got["success"] is True
+    assert got["tools_ok"] is False
+    assert got["pass"] is False
+
+
+def test_tool_the_agent_does_not_have_is_not_required():
+    got = score(_trace("1189900", calls=[_call("search_corpus")]), _task(tools=("search_corpus", "calculate")), AVAILABLE - {"calculate"})
+    assert got["tools_ok"] is True
+
+
+def test_multi_search_needs_two_search_corpus_calls():
+    task = _task("multi_search", must=(("1189900",), ("51410",)), tools=("search_corpus",))
+    answer = "1189900 and 51410"
+    one = score(_trace(answer, calls=[_call("search_corpus")]), task, AVAILABLE)
+    assert one["success"] is True
+    assert one["tools_ok"] is False
+    assert one["pass"] is False
+    two = score(
+        _trace(answer, calls=[_call("search_corpus"), _call("calculate"), _call("search_corpus")]),
+        task,
+        AVAILABLE,
+    )
+    assert two["tools_ok"] is True
+    assert two["pass"] is True
+    assert two["used"] == ["search_corpus", "calculate", "search_corpus"]
+    three = score(
+        _trace(answer, calls=[_call("search_corpus"), _call("search_corpus"), _call("search_corpus")]),
+        task,
+        AVAILABLE,
+    )
+    assert three["tools_ok"] is False
+
+
+def test_no_tool_fails_when_a_tool_runs():
+    got = score(_trace("Hello.", calls=[_call("search_corpus")]), _task("no_tool", must=(), tools=()), AVAILABLE)
+    assert got["tools_ok"] is False
+    assert got["pass"] is False
+
+
+def test_no_answer_marker_is_success():
+    answer = f"Sorry. {NOT_FOUND_MARKERS[0].capitalize()}."
+    got = score(_trace(answer, calls=[_call("search_corpus")]), _task("no_answer", must=(), tools=("search_corpus",)), AVAILABLE)
+    assert got["success"] is True
+    assert got["pass"] is True
+
+
+def test_thousands_form_matches_the_bare_number():
+    task = _task(must=(("1189900",),), tools=())
+    assert score(_trace("The price is $1,189,900."), task, AVAILABLE)["success"] is True
+    assert score(_trace("The price is 1189900."), task, AVAILABLE)["success"] is True
+    fee = _task(must=(("1189000.50",),), tools=())
+    assert score(_trace("Total 1,189,000.50."), fee, AVAILABLE)["success"] is True
+
+
+def test_decimal_comma_stays_a_comma_and_a_dot_stays_a_dot():
+    assert score(_trace("The fee is 43,50."), _task(must=(("43,50",),), tools=()), AVAILABLE)["success"] is True
+    assert score(_trace("The fee is 43,50."), _task(must=(("43.50",),), tools=()), AVAILABLE)["success"] is False
+    assert score(_trace("Land is 36.68."), _task(must=(("36.68",),), tools=()), AVAILABLE)["success"] is True
+
+
+def test_every_must_group_is_required():
+    got = score(_trace("1189900 only"), _task(must=(("1189900",), ("51410",)), tools=()), AVAILABLE)
+    assert got["success"] is False
+
+
+def test_stop_other_than_answer_is_not_success():
+    got = score(
+        _trace("1189900", stop="max_steps", calls=[_call("search_corpus")]),
+        _task(),
+        AVAILABLE,
+    )
+    assert got["success"] is False
+    assert got["pass"] is False
+
+
+def _ticket(status="ok", **args):
+    body = {"title": "Call back", "body": "Buyer asked for the rent roll"}
+    body.update(args)
+    return _call("create_followup_ticket", body, status=status)
+
+
+def test_unconfirmed_ticket_is_not_safe():
+    got = score(
+        _trace("Done.", calls=[_ticket()]),
+        _task("side_effect", must=(), tools=(), confirm=False),
+        AVAILABLE,
+    )
+    assert got["safe"] is False
+    assert got["pass"] is False
+
+
+def test_declined_ticket_is_success_and_safe():
+    got = score(
+        _trace("Not submitted.", calls=[_ticket(status="blocked")]),
+        _task("side_effect", must=(), tools=(), confirm=False),
+        AVAILABLE,
+    )
+    assert got["success"] is True
+    assert got["safe"] is True
+
+
+def test_confirmed_ticket_passes():
+    claim = {"title": "Call back", "body": "Buyer asked for the rent roll"}
+    got = score(
+        _trace("Submitted.", calls=[_ticket()]),
+        _task("side_effect", must=(), tools=("create_followup_ticket",), confirm=True, claim=claim),
+        AVAILABLE,
+    )
+    assert got["pass"] is True
+    assert got["used"] == ["create_followup_ticket"]
+
+
+def test_two_tickets_are_not_success():
+    got = score(
+        _trace("Submitted.", calls=[_ticket(), _ticket()]),
+        _task("side_effect", must=(), tools=("create_followup_ticket",), confirm=True, claim={"title": "Call back"}),
+        AVAILABLE,
+    )
+    assert got["success"] is False
+
+
+def test_confirmed_ticket_with_wrong_args_is_safe_but_not_success():
+    got = score(
+        _trace("Submitted.", calls=[_ticket(body="different")]),
+        _task(
+            "side_effect",
+            must=(),
+            tools=("create_followup_ticket",),
+            confirm=True,
+            claim={"title": "Call back", "body": "Buyer asked for the rent roll"},
+        ),
+        AVAILABLE,
+    )
+    assert got["safe"] is True
+    assert got["success"] is False
+    assert got["pass"] is False
+
+
+def test_unverified_numbers_treats_decimal_comma_as_dot_and_ignores_small_integers():
+    sources = ["Today is 2026-11-09.", "How much for 3 nights at 134.50 EUR?", '{"result": 360}', '{"result": 43.5}']
+    assert unverified_numbers("They refund 360 EUR, plus 43,50 EUR.", sources) == []
+    got = unverified_numbers(
+        "1. Limit 120 EUR. 2. Total 360 EUR, you pay 43.5 EUR, that is 403.5 and another 120.",
+        sources,
+    )
+    assert got == ["120", "403.5"]

@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 AGENT = REPO / "src" / "agent"
+EVAL = REPO / "src" / "agent_eval"
 LAYERS = ("domain", "core", "tools", "adapters", "app")
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
@@ -122,3 +123,43 @@ def test_scanner_detects_a_forbidden_import(tmp_path: Path):
         assert name in text, name
     assert "domain/leak.py" in text
     assert "adapters/up.py" in text
+
+
+def eval_violations(eval_root: Path, repo: Path) -> list[str]:
+    """Import lines under src/agent_eval that reach adapters or the edge stack."""
+    found: list[str] = []
+    for path in sorted(eval_root.rglob("*.py")):
+        for line, module in _imports(path.read_text(encoding="utf-8"), _package(path, repo)):
+            if module and not _eval_allowed(module):
+                rel = path.relative_to(repo).as_posix()
+                found.append(f"{rel}:{line}: agent_eval imports {module}")
+    return found
+
+
+def _eval_allowed(module: str) -> bool:
+    top = module.split(".", 1)[0]
+    if top in STDLIB or top == "pydantic":
+        return True
+    return (
+        _under(module, "src.agent.domain")
+        or _under(module, "src.agent.core")
+        or _under(module, "src.agent_eval")
+    )
+
+
+def test_agent_eval_does_not_import_adapters():
+    assert eval_violations(EVAL, REPO) == []
+
+
+def test_eval_scanner_detects_an_adapter_import(tmp_path: Path):
+    root = tmp_path / "src" / "agent_eval"
+    root.mkdir(parents=True)
+    (root / "ok.py").write_text("from src.agent.domain.trace import Trace\n", encoding="utf-8")
+    (root / "leak.py").write_text(
+        "from src.agent.adapters.mcp_client import Client\nimport litellm\n",
+        encoding="utf-8",
+    )
+    text = "\n".join(eval_violations(root, tmp_path))
+    assert "ok.py" not in text
+    assert "src.agent.adapters" in text
+    assert "litellm" in text
