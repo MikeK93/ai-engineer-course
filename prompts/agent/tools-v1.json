@@ -15,7 +15,16 @@
   "property_metrics": {
     "description": "Property metrics.",
     "params": {
-      "operation": "operation"
+      "operation": "operation",
+      "income": "income",
+      "operating_expenses": "operating_expenses",
+      "noi": "noi",
+      "price": "price",
+      "annual_pre_tax_cash_flow": "annual_pre_tax_cash_flow",
+      "equity_invested": "equity_invested",
+      "total_distributions": "total_distributions",
+      "cash_flows": "cash_flows",
+      "period": "period"
     }
   },
   "request_more_details": {
