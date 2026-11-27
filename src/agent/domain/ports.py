@@ -1,7 +1,8 @@
-"""Ports. Public API: `LlmPort`, `ToolPort`, `Clock`, `CorpusHit`, `CorpusIndex`.
+"""Ports. Public API: `LlmPort`, `ToolPort`, `Clock`, `CorpusHit`, `CorpusIndex`, `LedgerPort`.
 
 `LlmPort`, `ToolPort`, and `Clock` are what the loop calls. `CorpusIndex` is the
-open corpus the search adapter calls. A test fake stands in for each of them.
+open corpus the search adapter calls. `LedgerPort` stores one record per key.
+A test fake stands in for each of them.
 """
 
 from collections.abc import Mapping, Sequence
@@ -44,3 +45,14 @@ class CorpusIndex(Protocol):
 
     def close(self) -> None:
         """Release the index. The owner calls this when it is finished."""
+
+
+@runtime_checkable
+class LedgerPort(Protocol):
+    """Append-only store. `find` reads the record whose `key` field matches."""
+
+    def append(self, record: Mapping[str, Any]) -> None:
+        """Store `record`. The record carries its own `key`."""
+
+    def find(self, key: str) -> Mapping[str, Any] | None:
+        """The stored record for `key`, or None when that key is absent."""

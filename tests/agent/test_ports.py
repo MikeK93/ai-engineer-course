@@ -1,6 +1,6 @@
 """Fakes for the ports. The real adapters arrive in later tasks."""
 
-from src.agent.domain.ports import Clock, CorpusIndex, LlmPort, ToolPort
+from src.agent.domain.ports import Clock, CorpusIndex, LedgerPort, LlmPort, ToolPort
 from src.agent.domain.types import LlmReply, Message, ToolOutcome
 
 
@@ -50,3 +50,26 @@ def test_fakes_implement_each_port():
     assert index.search("rent", 1)[0].chunk["chunk_id"] == "rent"
     index.close()
     assert index.closed is True
+
+
+class FakeLedger:
+    def __init__(self) -> None:
+        self.records: list[dict] = []
+
+    def append(self, record: dict) -> None:
+        self.records.append(dict(record))
+
+    def find(self, key: str) -> dict | None:
+        for item in self.records:
+            if item.get("key") == key:
+                return dict(item)
+        return None
+
+
+def test_fake_ledger_satisfies_the_port():
+    ledger = FakeLedger()
+    assert isinstance(ledger, LedgerPort)
+    assert ledger.find("missing") is None
+    ledger.append({"key": "k1", "title": "Call"})
+    assert ledger.find("k1") == {"key": "k1", "title": "Call"}
+    assert len(ledger.records) == 1
