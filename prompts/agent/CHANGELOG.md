@@ -6,6 +6,7 @@ Descriptions and system prompts for the agent. Later versions are compared on th
 
 - v1: one line telling the model to use the tools when needed. Deliberately weak baseline.
 - v2: when to search and when not to, a search budget of at most 2, the split between arithmetic (`calculate`) and named metrics (`property_metrics`), and the rule to cite the chunk ids and the tool result. Example numbers are the neutral placeholders 2 and 1.
+- v2: greetings follow the tool list on the request.
 
 ## Tool descriptions (`prompts/agent/tools-vN.json`)
 

@@ -1,21 +1,21 @@
 {
   "search_corpus": {
-    "description": "Find passages in the corpus that can answer a document question. Use a short query naming the property and the fact. Do not use this for a greeting or for ordinary arithmetic.",
+    "description": "Search the property documents for a fact and cite the chunk id. Do not use it to answer a greeting.",
     "params": {
-      "query": "Short text naming the property and the fact to find.",
+      "query": "Short text naming the property and the fact to find. Do not use this tool for ordinary arithmetic.",
       "k": "Maximum number of passages to return. Use 5 unless fewer passages are enough."
     }
   },
   "calculate": {
-    "description": "Evaluate one ordinary arithmetic expression, such as a product or a sum. Use it only for arithmetic. Do not use it for NOI, cap rate, cash-on-cash, equity multiple, or IRR. The placeholder shape is 2 * 1, which is not a property figure.",
+    "description": "Ordinary arithmetic only: products, sums, and min or max. Not NOI, cap rate, cash-on-cash, equity multiple, or IRR.",
     "params": {
-      "expression": "One arithmetic expression. Numbers, parentheses, and min or max are allowed. Do not send a metric name."
+      "expression": "One arithmetic expression. Numbers, parentheses, and min or max are allowed. Do not send a metric name. The placeholder shape is 2 * 1, which is not a property figure."
     }
   },
   "property_metrics": {
-    "description": "Compute one named property metric from numbers you already have. Use it for noi, cap rate, cash-on-cash, equity multiple, or a per-step irr. Do not use it for a plain sum or product. Placeholder inputs are 2 and 1, not a real property.",
+    "description": "NOI, cap rate, cash-on-cash, equity multiple, and per-step IRR from numbers already retrieved.",
     "params": {
-      "operation": "One of noi, cap_rate, cash_on_cash, equity_multiple, or irr.",
+      "operation": "One of noi, cap_rate, cash_on_cash, equity_multiple, or irr. It does not search. Do not use it for a plain sum or product. Placeholder inputs are 2 and 1, not a real property.",
       "income": "Income for a noi operation. Omit it for every other operation.",
       "operating_expenses": "Operating expenses for a noi operation. Omit it otherwise.",
       "noi": "Net operating income for a cap_rate operation. Omit it otherwise.",
@@ -28,16 +28,16 @@
     }
   },
   "request_more_details": {
-    "description": "Ask the user for a detail the question does not contain. Use it only when a later instruction says that request is allowed. Do not use it to answer a document question.",
+    "description": "Ask a person for a missing fact that the question does not already contain.",
     "params": {
-      "title": "Short title for the request.",
-      "body": "What is missing, in one or two sentences."
+      "title": "Short title for the request. Use this only when a later instruction says that request is allowed.",
+      "body": "What is missing, in one or two sentences. Do not use this tool to answer a document question."
     }
   },
   "submit_offer": {
-    "description": "Record an offer the user has already stated. Use it only when a later instruction says the offer may be submitted. Do not use it to compute a price or a metric.",
+    "description": "Record an offer only after the user states the property, price, and terms.",
     "params": {
-      "property": "The property the offer is for.",
+      "property": "The property the offer is for. Use this only when a later instruction says the offer may be submitted. Do not use it to compute a price or a metric.",
       "price": "The offer price the user stated.",
       "terms": "The other terms the user stated."
     }

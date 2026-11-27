@@ -113,3 +113,4 @@ $env:AGENT_MAX_STEPS = "2"
 Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue; $env:AGENT_CALCULATE = "off"
 .venv\Scripts\python.exe main.py agent-eval --only a01,a05,a09,a07,a11 --repeat 1 --tag p2-20-no-calc
 ```
+- P2: [DEVELOPER]; After generating report between v1 and v2 noticed that a09 passed in both cases, however v1 answer was more helpful despite the fact that v1 prompt was super generic. Researcheed and decided to just specify to derive generic answer like "what can you help me with?" from available tools list.
