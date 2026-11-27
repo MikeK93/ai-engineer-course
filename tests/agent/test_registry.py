@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from src.agent.tools.calculate import CALCULATE, CalcResult
+from src.agent.tools.property_metrics import PROPERTY_METRICS, PropertyMetricsResult
 from src.agent.tools.registry import Args, ToolSpec, build_specs, load_descriptions
+from src.agent.tools.search_corpus import SearchHit, SearchHits
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,7 +23,58 @@ class ToyResult(Args):
     text: str
 
 
-TOY = ToolSpec(name="toy", args_model=ToyArgs, result_model=ToyResult, safe=True, side_effect=False)
+TOY = ToolSpec(name="toy", args_model=ToyArgs, tool_result=ToyResult, safe=True, side_effect=False)
+
+
+_HIT = {
+    "chunk_id": "html__doc#0",
+    "source": "om.pdf",
+    "section": "Summary",
+    "as_of": "2024-01-01",
+    "text": "Rent is 2.",
+}
+
+
+def test_tool_results_accept_a_valid_payload_and_reject_a_renamed_field():
+    """A success payload matches the model. A renamed field is not a success, and neither is an error value."""
+    from src.agent.tools.search_corpus import SEARCH_CORPUS
+
+    hit = SearchHit.model_validate(_HIT)
+    assert hit.as_of == "2024-01-01"
+    renamed_hit = {**_HIT, "date": _HIT["as_of"]}
+    del renamed_hit["as_of"]
+    with pytest.raises(ValidationError):
+        SearchHit.model_validate(renamed_hit)
+
+    second = {**_HIT, "chunk_id": "html__doc#1", "text": "Twelve units."}
+    hits = SearchHits.model_validate([_HIT, second])
+    assert [item.chunk_id for item in hits.root] == ["html__doc#0", "html__doc#1"]
+    assert SearchHits.model_validate([]).root == []
+    with pytest.raises(ValidationError):
+        SearchHits.model_validate(_HIT)
+    with pytest.raises(ValidationError):
+        SearchHits.model_validate([renamed_hit])
+    with pytest.raises(ValidationError):
+        SearchHits.model_validate([{**_HIT, "score": 1}])
+
+    calc = CalcResult.model_validate({"expression": "1+1", "result": 2})
+    assert calc.result == 2
+    with pytest.raises(ValidationError):
+        CalcResult.model_validate({"expression": "1+1", "value": 2})
+
+    metrics = PropertyMetricsResult.model_validate({"operation": "noi", "value": 75})
+    assert metrics.value == 75
+    with pytest.raises(ValidationError):
+        PropertyMetricsResult.model_validate({"operation": "noi", "amount": 75})
+    with pytest.raises(ValidationError):
+        PropertyMetricsResult.model_validate(
+            {"code": "zero_price", "field": "price", "message": "price is zero"}
+        )
+
+    assert SEARCH_CORPUS.tool_result is SearchHits
+    assert CALCULATE.tool_result is CalcResult
+    assert PROPERTY_METRICS.tool_result is PropertyMetricsResult
+    assert hit is not None and calc is not None and metrics is not None
 
 
 def test_missing_description_file_raises(tmp_path: Path):
@@ -92,9 +146,9 @@ def test_v1_descriptions_load_including_property_metrics():
 
 
 def test_v2_descriptions_are_at_least_ten_words_and_name_the_split():
-    from src.agent.adapters.local_tools import SEARCH_CORPUS
     from src.agent.tools.calculate import CALCULATE
     from src.agent.tools.property_metrics import PROPERTY_METRICS
+    from src.agent.tools.search_corpus import SEARCH_CORPUS
 
     data = load_descriptions("v2")
     assert set(data) == {

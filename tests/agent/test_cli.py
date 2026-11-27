@@ -1,5 +1,7 @@
 """Console trace: one block per step, with the tool result under that step."""
 
+import json
+
 from src.agent.app.cli import agent_ask
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 
@@ -17,13 +19,31 @@ def _call(name: str, status: str, ms: int, result: str, step: int = 1) -> ToolCa
 
 
 def test_search_then_answer_prints_the_tool_result_under_its_step(capsys):
-    result = (
-        "html__doc#0 | om.pdf | Summary | as_of 2024-01-01\n"
-        "The asking price is $1,189,000.\n"
-        "\n"
-        "html__doc#1 | rent.pdf | Rent roll | as_of 2024-01-01\n"
-        "Twelve units."
+    result = json.dumps(
+        [
+            {
+                "chunk_id": "html__doc#0",
+                "source": "om.pdf",
+                "section": "Summary",
+                "as_of": "2024-01-01",
+                "text": "The asking price is $1,189,000.",
+            },
+            {
+                "chunk_id": "html__doc#1",
+                "source": "rent.pdf",
+                "section": "Rent roll",
+                "as_of": "2024-01-01",
+                "text": "Twelve units.",
+            },
+        ]
     )
+    body = [
+        "html__doc#0 | om.pdf | Summary | as_of 2024-01-01",
+        "The asking price is $1,189,000.",
+        "",
+        "html__doc#1 | rent.pdf | Rent roll | as_of 2024-01-01",
+        "Twelve units.",
+    ]
     trace = Trace(
         question="What is the asking price?",
         answer="The asking price is $1,189,000.",
@@ -41,7 +61,7 @@ def test_search_then_answer_prints_the_tool_result_under_its_step(capsys):
             "// AGENT TRACE:",
             "// STEP#1: model llm",
             "// STEP#2: tool search_corpus [ok] search_corpus (15ms)",
-            *[f"    {line}" for line in result.splitlines()],
+            *[f"    {line}" for line in body],
             "// STEP#3: model llm",
             "// STOP: answer",
             "ANSWER: The asking price is $1,189,000.",

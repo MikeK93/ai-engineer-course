@@ -1,16 +1,39 @@
-"""Interim local ToolPort. A stub search stands in for the corpus."""
+"""Tools-layer local ToolPort. A stub search stands in for the corpus."""
+
+import ast
+import json
+from pathlib import Path
 
 import pytest
 
-from src.agent.adapters.corpus_search import SearchHit
-from src.agent.adapters.local_tools import LocalTools
 from src.agent.domain.ports import ToolPort
+from src.agent.tools.local_tools import LocalTools
+from src.agent.tools.search_corpus import SearchHit, format_hits, search_corpus
+
+_HITS = [
+    SearchHit(
+        chunk_id="html__doc#0",
+        source="om.pdf",
+        section="Summary",
+        as_of="2024-01-01",
+        text="Rent is 2.",
+    ),
+    SearchHit(
+        chunk_id="html__doc#1",
+        source="rent.pdf",
+        section="Rent roll",
+        as_of="2024-06-01",
+        text="Twelve units.",
+    ),
+]
+
+REPO = Path(__file__).resolve().parents[2]
 
 
 def _search(query: str, k: int) -> list[SearchHit]:
     assert query == "rent"
     assert k == 2
-    return [SearchHit("html__doc#0", "om.pdf", "Summary", "2024-01-01", "Rent is 2.")]
+    return list(_HITS)
 
 
 def test_search_corpus_matches_the_tool_port():
@@ -18,8 +41,8 @@ def test_search_corpus_matches_the_tool_port():
     assert isinstance(tools, ToolPort)
     outcome = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
     assert outcome.status == "ok"
-    assert "html__doc#0" in outcome.text
-    assert "Rent is 2." in outcome.text
+    assert outcome.text == format_hits(_HITS)
+    assert json.loads(outcome.text) == [hit.model_dump() for hit in _HITS]
     names = [spec.name for spec in tools.specs()]
     assert names == ["search_corpus", "calculate"]
 
@@ -34,11 +57,12 @@ def test_calculate_is_arithmetic_and_rejects_an_unknown_name():
     assert blocked.text.startswith("ERROR:")
 
 
-def test_empty_search_says_there_were_no_hits():
+def test_empty_search_is_a_json_array():
     tools = LocalTools(lambda query, k: [], metrics=False)
     outcome = tools.call("search_corpus", {"query": "missing"}, deadline=30)
     assert outcome.status == "ok"
-    assert outcome.text == "No hits."
+    assert outcome.text == "[]"
+    assert json.loads(outcome.text) == []
 
 
 def test_noi_returns_75_and_zero_price_is_an_error():
@@ -63,65 +87,8 @@ def test_search_corpus_is_unchanged_when_metrics_are_registered():
     tools = LocalTools(_search, metrics=True)
     outcome = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
     assert outcome.status == "ok"
-    assert "html__doc#0" in outcome.text
-    assert "Rent is 2." in outcome.text
+    assert json.loads(outcome.text) == [hit.model_dump() for hit in _HITS]
     assert [spec.name for spec in tools.specs()] == ["search_corpus", "calculate", "property_metrics"]
-
-
-class _Chunk:
-    def __init__(self, text: str) -> None:
-        self.chunk = {
-            "chunk_id": "html__doc#0",
-            "source": "om.pdf",
-            "section": "Summary",
-            "as_of": "2024-01-01",
-            "text": text,
-        }
-
-
-class _PortIndex:
-    def __init__(self, *, fail_first: bool) -> None:
-        self.fail_first = fail_first
-        self.queries: list[str] = []
-        self.closed = False
-
-    def search(self, query: str, k: int):
-        self.queries.append(query)
-        if self.fail_first and len(self.queries) == 1:
-            raise RuntimeError("down")
-        return [_Chunk(query)]
-
-    def close(self) -> None:
-        self.closed = True
-
-
-def test_the_port_opens_once_and_a_search_error_does_not_close():
-    opened: list[_PortIndex] = []
-
-    def opener() -> _PortIndex:
-        index = _PortIndex(fail_first=not opened)
-        opened.append(index)
-        return index
-
-    tools = LocalTools(opener=opener, metrics=False)
-    with pytest.raises(RuntimeError, match="down"):
-        tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
-    ok = tools.call("search_corpus", {"query": "tax", "k": 2}, deadline=30)
-    assert len(opened) == 1
-    assert opened[0].closed is False
-    assert opened[0].queries == ["rent", "tax"]
-    assert ok.status == "ok"
-    assert "tax" in ok.text
-    tools.close()
-    assert opened[0].closed is True
-    tools.reopen()
-    assert len(opened) == 2
-    assert opened[0].closed is True
-    assert opened[1].closed is False
-    again = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
-    assert again.status == "ok"
-    assert opened[1].queries == ["rent"]
-    assert len(opened) == 2
 
 
 def test_irr_text_names_the_period_and_is_not_annualized():
@@ -135,3 +102,67 @@ def test_irr_text_names_the_period_and_is_not_annualized():
     rate = float(irr.text.split()[0])
     assert rate == pytest.approx((-7 + 69**0.5) / 10, abs=1e-4)
     assert "monthly" in irr.text
+
+
+class _Chunk:
+    def __init__(self, text: str) -> None:
+        self.chunk = {
+            "chunk_id": "html__doc#0",
+            "source": "om.pdf",
+            "section": "Summary",
+            "as_of": "2024-01-01",
+            "text": text,
+        }
+
+
+class _StubIndex:
+    def __init__(self) -> None:
+        self.query = None
+        self.k = None
+        self.closed = False
+
+    def search(self, query: str, k: int):
+        self.query = query
+        self.k = k
+        return [_Chunk(query)]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_port_pure_search_maps_index_hits_without_closing():
+    index = _StubIndex()
+    hits = search_corpus(index, "rent", k=2)
+    assert index.closed is False
+    assert index.query == "rent"
+    assert index.k == 2
+    assert hits == [
+        SearchHit(
+            chunk_id="html__doc#0",
+            source="om.pdf",
+            section="Summary",
+            as_of="2024-01-01",
+            text="rent",
+        )
+    ]
+
+
+def test_tools_local_port_uses_stub_search_without_adapter_imports():
+    """The tools-layer port must not reach adapters or src.rag."""
+    path = REPO / "src" / "agent" / "tools" / "local_tools.py"
+    source = path.read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        else:
+            continue
+        for name in names:
+            assert not name.startswith("src.agent.adapters"), name
+            assert not name.startswith("src.rag"), name
+
+    tools = LocalTools(lambda query, k: list(_HITS), metrics=False)
+    outcome = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
+    assert outcome.status == "ok"
+    assert json.loads(outcome.text)[0]["chunk_id"] == "html__doc#0"

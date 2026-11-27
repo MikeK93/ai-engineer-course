@@ -54,8 +54,50 @@ def _print_steps(trace) -> None:
             f"// STEP#{step.index}: {step.kind} {step.name} "
             f"[{call.status}] {call.name} ({call.ms}ms)"
         )
-        for line in (call.result or "").splitlines():
+        for line in _display_lines(call.name, call.result or ""):
             print(f"    {line}")
+
+
+def _display_lines(name: str, result: str) -> list[str]:
+    """Print a search as hits. The model still receives `result` unchanged."""
+    hits = _search_hits(name, result)
+    if hits is None:
+        return result.splitlines()
+    return _readable_hits(hits)
+
+
+def _search_hits(name: str, result: str) -> list[dict] | None:
+    if name != "search_corpus" or not result:
+        return None
+    try:
+        payload = json.loads(result)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
+        return None
+    return payload
+
+
+def _readable_hits(hits: list[dict]) -> list[str]:
+    if not hits:
+        return ["No hits."]
+    lines: list[str] = []
+    for index, hit in enumerate(hits):
+        if index:
+            lines.append("")
+        lines.append(
+            " | ".join(
+                [
+                    str(hit.get("chunk_id", "")),
+                    str(hit.get("source", "")),
+                    str(hit.get("section", "")),
+                    f"as_of {hit.get('as_of', '')}",
+                ]
+            )
+        )
+        text = str(hit.get("text", ""))
+        lines.extend(text.splitlines() or [""])
+    return lines
 
 
 def agent_lint(tasks_path: Path = TASKS, chunks_path: Path = CHUNKS) -> int:

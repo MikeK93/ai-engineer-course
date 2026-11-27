@@ -1,4 +1,4 @@
-"""Named commercial-real-estate metrics. Public API: `property_metrics`, `PropertyMetricsError`, `PROPERTY_METRICS`.
+"""Named commercial-real-estate metrics. Public API: `property_metrics`, `PropertyMetricsError`, `PROPERTY_METRICS`, `run_metrics`.
 
 `calculate` stays ordinary arithmetic. The sentence the model reads is in `prompts/agent/`.
 """
@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from src.agent.domain.types import ToolOutcome
 from src.agent.tools.registry import Args, ToolSpec
 
 _NEEDS = {
@@ -43,7 +44,7 @@ class PropertyMetricsArgs(Args):
 
 
 class PropertyMetricsResult(BaseModel):
-    """Success shape for one operation. The model-facing sentence is not this class."""
+    """Success shape for one operation. `PropertyMetricsError` is not this model."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -55,7 +56,7 @@ class PropertyMetricsResult(BaseModel):
 PROPERTY_METRICS = ToolSpec(
     name="property_metrics",
     args_model=PropertyMetricsArgs,
-    result_model=PropertyMetricsResult,
+    tool_result=PropertyMetricsResult,
     safe=True,
     side_effect=False,
 )
@@ -85,6 +86,23 @@ def property_metrics(payload: object) -> PropertyMetricsResult | PropertyMetrics
     if operation in ("cash_on_cash", "equity_multiple") and values["equity_invested"] == 0:
         return _error("zero_equity", "equity_invested", "equity_invested is zero")
     return PropertyMetricsResult(operation=operation, value=_value(operation, values))
+
+
+def run_metrics(args: dict) -> ToolOutcome:
+    """Run one metric and return plain text, with the IRR period suffix when present."""
+    result = property_metrics(args)
+    if isinstance(result, PropertyMetricsError):
+        return ToolOutcome(text=f"ERROR: {result.code}: {result.message}", status="error")
+    text = _plain(result.value)
+    if result.period:
+        text = f"{text} per {result.period} period"
+    return ToolOutcome(text=text, status="ok")
+
+
+def _plain(value: int | float) -> str:
+    if isinstance(value, float) and value == int(value):
+        return str(int(value))
+    return str(value)
 
 
 def _error(code: str, field: str, message: str) -> PropertyMetricsError:

@@ -1,10 +1,12 @@
 """Executor turns a bad tool call into text. Failures must not raise."""
 
+import json
 import threading
 import time
 
 from pydantic import BaseModel, ConfigDict
 
+from src.agent.core.diagnostics import diagnostics_tool_results
 from src.agent.core.executor import Executor
 from src.agent.domain.types import ToolCall, ToolOutcome
 
@@ -91,3 +93,76 @@ def test_sleeping_tool_times_out_inside_the_deadline():
     assert outcome.text.startswith("ERROR:")
     assert "timed out" in outcome.text
     assert elapsed < 1.5
+
+
+class Hit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    as_of: str
+    text: str
+
+
+class NoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _JsonTools:
+    def __init__(self, payload: object) -> None:
+        self.payload = payload
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        return ToolOutcome(text=json.dumps(self.payload), status="ok")
+
+
+def _schema_executor(tools: object) -> Executor:
+    executor = Executor(
+        {"search_corpus": NoArgs},
+        tools,
+        FrozenClock(0.0),
+        deadline=60,
+    )
+    executor.execute = diagnostics_tool_results({"search_corpus": Hit})(executor.execute)
+    return executor
+
+
+def test_plain_executor_returns_a_mismatched_result_as_ok():
+    """Production execute does not check the tool result."""
+    outcome = Executor(
+        {"search_corpus": NoArgs},
+        _JsonTools({"date": "2024-01-01", "text": "Rent is 2."}),
+        FrozenClock(0.0),
+        deadline=60,
+    ).execute(_call("search_corpus", "{}"))
+    assert outcome.status == "ok"
+    assert json.loads(outcome.text) == {"date": "2024-01-01", "text": "Rent is 2."}
+
+
+def test_renamed_field_is_schema_error_and_not_none():
+    outcome = _schema_executor(_JsonTools({"date": "2024-01-01", "text": "Rent is 2."})).execute(
+        _call("search_corpus", "{}")
+    )
+    assert outcome is not None
+    assert outcome.status == "schema_error"
+    assert outcome.text.startswith("ERROR: unexpected format")
+    assert "missing field 'as_of'" in outcome.text
+    assert outcome.text.strip() not in {"", "None"}
+
+
+def test_valid_result_stays_ok():
+    outcome = _schema_executor(_JsonTools({"as_of": "2024-01-01", "text": "Rent is 2."})).execute(
+        _call("search_corpus", "{}")
+    )
+    assert outcome.status == "ok"
+    assert "2024-01-01" in outcome.text
+
+
+def test_none_result_is_schema_error_and_not_silent():
+    class Silent:
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            return None
+
+    outcome = _schema_executor(Silent()).execute(_call("search_corpus", "{}"))
+    assert outcome is not None
+    assert outcome.status == "schema_error"
+    assert outcome.text.startswith("ERROR: unexpected format")
+    assert outcome.text.strip() not in {"", "None"}

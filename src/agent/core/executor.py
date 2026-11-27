@@ -1,6 +1,8 @@
 """Run one tool call. Public API: `Executor`.
 
 A failure is a `ToolOutcome` with status `error` and text starting `ERROR:`.
+`execute` does not check the tool result and does not promise `schema_error`.
+That check is `src.agent.core.diagnostics.diagnostics_tool_results`.
 `execute` does not raise for a bad call, a tool exception, or a timeout.
 
 A timed-out call leaves its daemon thread running until the tool returns.
@@ -52,7 +54,7 @@ class Executor:
         if remaining <= 0:
             return _error("timed out")
         try:
-            return _call_with_timeout(
+            outcome = _call_with_timeout(
                 lambda: self._tools.call(call.name, parsed.model_dump(), self._deadline),
                 remaining,
             )
@@ -61,6 +63,7 @@ class Executor:
         except Exception as exc:
             message = str(exc).strip() or exc.__class__.__name__
             return _error(message)
+        return outcome
 
 
 def _error(message: str) -> ToolOutcome:
@@ -77,7 +80,7 @@ def _field_errors(exc: ValidationError) -> str:
     return "; ".join(parts) if parts else "invalid arguments"
 
 
-def _call_with_timeout(fn: Callable[[], ToolOutcome], timeout: float) -> ToolOutcome:
+def _call_with_timeout(fn: Callable[[], ToolOutcome | None], timeout: float) -> ToolOutcome | None:
     """Run `fn` on a daemon thread. Raise TimeoutError if it is still running."""
     box: dict[str, Any] = {}
 

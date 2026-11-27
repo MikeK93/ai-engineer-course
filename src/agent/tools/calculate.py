@@ -1,4 +1,4 @@
-"""Ordinary arithmetic. Public API: `calculate`, `CalcArgs`, `CALCULATE`.
+"""Ordinary arithmetic. Public API: `calculate`, `CalcArgs`, `CALCULATE`, `run_calculate`.
 
 Named property metrics are not expressions. The sentence the model reads is in `prompts/agent/`.
 """
@@ -8,6 +8,7 @@ import operator
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.agent.domain.types import ToolOutcome
 from src.agent.tools.registry import Args, ToolSpec
 
 _OPS = {
@@ -29,7 +30,7 @@ class CalcArgs(Args):
 
 
 class CalcResult(BaseModel):
-    """Success shape for a later schema check. Not the text the model sees."""
+    """Success shape for one arithmetic result. An error is not this model."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -40,7 +41,7 @@ class CalcResult(BaseModel):
 CALCULATE = ToolSpec(
     name="calculate",
     args_model=CalcArgs,
-    result_model=CalcResult,
+    tool_result=CalcResult,
     safe=True,
     side_effect=False,
 )
@@ -53,6 +54,21 @@ def calculate(expression: str) -> int | float:
     except SyntaxError as exc:
         raise ValueError("not allowed in an expression") from exc
     return _eval(tree)
+
+
+def run_calculate(args: dict) -> ToolOutcome:
+    """Evaluate `expression` and return plain-text success or `ERROR:` text."""
+    try:
+        value = calculate(str(args["expression"]))
+    except ValueError as exc:
+        return ToolOutcome(text=f"ERROR: {exc}", status="error")
+    return ToolOutcome(text=_plain(value), status="ok")
+
+
+def _plain(value: int | float) -> str:
+    if isinstance(value, float) and value == int(value):
+        return str(int(value))
+    return str(value)
 
 
 def _eval(node: ast.AST) -> int | float:

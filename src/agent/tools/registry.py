@@ -21,17 +21,17 @@ class Args(BaseModel):
 
 
 class ToolSpec(BaseModel):
-    """One tool the model may call. `result_model` is the success shape; checking it comes later."""
+    """One tool the model may call. The tool result is the success shape; checking it comes later."""
 
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     name: str
     args_model: Any
-    result_model: Any
+    tool_result: Any
     safe: bool
     side_effect: bool
 
-    @field_validator("args_model", "result_model")
+    @field_validator("args_model", "tool_result")
     @classmethod
     def model_class(cls, value: object) -> type[BaseModel]:
         if not isinstance(value, type) or not issubclass(value, BaseModel):

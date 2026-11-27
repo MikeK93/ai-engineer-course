@@ -5,12 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.agent.adapters.corpus_search import SearchHit
+from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.cli import agent_ask
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.app.wiring import build_agent
-from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.domain.types import LlmReply, ToolCall
+from src.agent.tools.search_corpus import SearchHit
 
 
 class _Clock:
@@ -40,7 +40,15 @@ class _Answer:
 
 
 def _search(query: str, k: int) -> list[SearchHit]:
-    return [SearchHit("html__doc#0", "om.pdf", "Summary", "2024-01-01", "The price is 2.")]
+    return [
+        SearchHit(
+            chunk_id="html__doc#0",
+            source="om.pdf",
+            section="Summary",
+            as_of="2024-01-01",
+            text="The price is 2.",
+        )
+    ]
 
 
 def test_one_question_prints_steps_and_the_answer(capsys):
@@ -83,6 +91,56 @@ def test_prompt_v2_and_max_steps_come_from_the_environment():
     assert "calculate" not in [spec["function"]["name"] for spec in llm.specs]
     assert trace.stop == "max_steps"
     assert [step.kind for step in trace.steps] == ["model", "tool"]
+
+
+def test_build_agent_returns_search_json_without_tool_results(monkeypatch):
+    from src.agent.core.executor import Executor
+
+    seen: dict = {}
+
+    class RecordingExecutor(Executor):
+        def __init__(self, *args, **kwargs):
+            seen["kwargs"] = kwargs
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("src.agent.app.wiring.Executor", RecordingExecutor)
+    agent = build_agent(llm=_Answer(), search=_search, clock=_Clock(), environ={}, prompt_version="v1")
+    trace = agent.run("What is the price?")
+    assert "tool_results" not in seen["kwargs"]
+    assert trace.tool_calls[0].status == "ok"
+    assert json.loads(trace.tool_calls[0].result) == [
+        {
+            "chunk_id": "html__doc#0",
+            "source": "om.pdf",
+            "section": "Summary",
+            "as_of": "2024-01-01",
+            "text": "The price is 2.",
+        }
+    ]
+
+
+class _Once:
+    def __init__(self, call: ToolCall) -> None:
+        self.call = call
+
+    def chat(self, messages, specs):
+        if not any(message.role == "tool" for message in messages):
+            return LlmReply(content=None, tool_calls=[self.call], tokens_in=1, tokens_out=1)
+        return LlmReply(content="done", tool_calls=[], tokens_in=1, tokens_out=1)
+
+
+def test_calculate_and_property_metrics_stay_plain_text():
+    metrics = ToolCall(
+        id="c1",
+        name="property_metrics",
+        arguments=json.dumps({"operation": "noi", "income": 120, "operating_expenses": 45}),
+    )
+    calc = ToolCall(id="c2", name="calculate", arguments=json.dumps({"expression": "120 - 45"}))
+    for call, expected in ((metrics, "75"), (calc, "75")):
+        agent = build_agent(llm=_Once(call), search=_search, clock=_Clock(), environ={}, prompt_version="v1")
+        trace = agent.run("compute")
+        assert trace.tool_calls[0].status == "ok"
+        assert trace.tool_calls[0].result == expected
 
 
 def test_calculate_can_be_omitted_from_the_specs():

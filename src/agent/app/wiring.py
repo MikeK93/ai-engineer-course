@@ -12,15 +12,16 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from src.agent.adapters.corpus_search import SearchHit, open_index
-from src.agent.adapters.local_tools import LocalTools
+from src.agent.adapters.corpus_search import open_index
 from src.agent.app.config import load_agent_config
 from src.agent.core.executor import Executor
 from src.agent.core.loop import AgentLoop
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits
+from src.agent.tools.local_tools import LocalTools
 from src.agent.tools.registry import build_specs, load_descriptions
+from src.agent.tools.search_corpus import SearchHit, search_corpus
 
 ROOT = Path(__file__).resolve().parents[3]
 _OFF = {"0", "false", "no", "off"}
@@ -31,13 +32,43 @@ class _MonotonicClock:
         return time.monotonic()
 
 
+class _CorpusOwner:
+    """One open index for the session. Search errors do not close or reopen it."""
+
+    def __init__(self, opener: Callable[[], CorpusIndex]) -> None:
+        self._opener = opener
+        self._index = opener()
+        self._closed = False
+
+    def search(self, query: str, k: int) -> list[SearchHit]:
+        if self._index is None:
+            raise RuntimeError("corpus index is not open")
+        return search_corpus(self._index, query, k=k)
+
+    def close(self) -> None:
+        if self._index is None or self._closed:
+            return
+        self._index.close()
+        self._closed = True
+
+    def reopen(self) -> None:
+        self.close()
+        self._index = self._opener()
+        self._closed = False
+
+
 class AgentSession:
     """The object the CLI and the eval runner both call."""
 
-    def __init__(self, run: Callable[[str], Trace], tool_names: set[str], tools: LocalTools) -> None:
+    def __init__(
+        self,
+        run: Callable[[str], Trace],
+        tool_names: set[str],
+        owner: _CorpusOwner | None = None,
+    ) -> None:
         self._run = run
         self.tool_names = tool_names
-        self._tools = tools
+        self._owner = owner
 
     def run(self, question: str) -> Trace:
         """One user question. The tool deadline is this call's `max_seconds`."""
@@ -45,11 +76,14 @@ class AgentSession:
 
     def close(self) -> None:
         """Release the corpus index. Searches do not call this."""
-        self._tools.close()
+        if self._owner is not None:
+            self._owner.close()
 
     def reopen(self) -> None:
         """Close the index and open another. Only an outside caller asks for this."""
-        self._tools.reopen()
+        if self._owner is None:
+            raise RuntimeError("no index to reopen")
+        self._owner.reopen()
 
 
 def build_agent(
@@ -77,14 +111,21 @@ def build_agent(
     use_metrics = True if metrics is None else metrics
     caps = _limits(env, limits)
     timer = clock or _MonotonicClock()
-    tools = _tools(search, opener, calculate=use_calculate, metrics=use_metrics)
+    owner: _CorpusOwner | None = None
+    if search is None:
+        owner = _CorpusOwner(opener or open_index)
+        search_fn: Callable[[str, int], list[SearchHit]] = owner.search
+    else:
+        search_fn = search
+    tools = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
     try:
         specs = build_specs(tools.specs(), load_descriptions(version))
         system = _system(version)
         model = llm or _live_llm()
         prices = load_agent_config(env)
     except Exception:
-        tools.close()
+        if owner is not None:
+            owner.close()
         raise
 
     def run(question: str) -> Trace:
@@ -106,21 +147,7 @@ def build_agent(
         )
         return loop.run(question)
 
-    return AgentSession(run, {spec.name for spec in tools.specs()}, tools)
-
-
-def _tools(
-    search: Callable[[str, int], list[SearchHit]] | None,
-    opener: Callable[[], CorpusIndex] | None,
-    *,
-    calculate: bool,
-    metrics: bool,
-) -> LocalTools:
-    """Open the index once when this session is the owner. A search stub skips that."""
-    if search is not None:
-        return LocalTools(search, calculate=calculate, metrics=metrics)
-    open_fn = opener or open_index
-    return LocalTools(index=open_fn(), opener=open_fn, calculate=calculate, metrics=metrics)
+    return AgentSession(run, {spec.name for spec in tools.specs()}, owner=owner)
 
 
 def _live_llm() -> LlmPort:
