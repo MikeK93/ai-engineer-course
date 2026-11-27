@@ -1,0 +1,226 @@
+"""AgentLoop with a scripted model: search, then an answer, and no live API call."""
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from src.agent.core.executor import Executor
+from src.agent.core.loop import AgentLoop
+from src.agent.domain.types import Limits, LlmReply, Message, ToolCall, ToolOutcome
+
+
+class SearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str
+
+
+class FrozenClock:
+    def now(self) -> float:
+        return 0.0
+
+
+class ScriptedLlm:
+    def __init__(self, replies: list[LlmReply]) -> None:
+        self._replies = list(replies)
+        self.seen: list[list[Message]] = []
+        self.specs: list[dict[str, Any]] | None = None
+
+    def chat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
+        self.seen.append(list(messages))
+        self.specs = specs
+        return self._replies.pop(0)
+
+
+class SearchTools:
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        return ToolOutcome(text="html__doc#0: asking price $1", status="ok")
+
+
+def test_search_then_answer_records_model_tool_and_model():
+    search = ToolCall(id="c1", name="search_corpus", arguments='{"query": "price"}')
+    llm = ScriptedLlm(
+        [
+            LlmReply(content=None, tool_calls=[search], tokens_in=10, tokens_out=4),
+            LlmReply(content="The asking price is $1.", tool_calls=[], tokens_in=12, tokens_out=6),
+        ]
+    )
+    specs = [{"type": "function", "function": {"name": "search_corpus"}}]
+    executor = Executor({"search_corpus": SearchArgs}, SearchTools(), FrozenClock(), deadline=60)
+    loop = AgentLoop(llm, executor, specs, system="SYSTEM", clock=FrozenClock())
+    trace = loop.run("What is the asking price?")
+
+    assert trace.stop == "answer"
+    assert trace.answer == "The asking price is $1."
+    assert [(step.index, step.kind, step.name) for step in trace.steps] == [
+        (1, "model", "llm"),
+        (2, "tool", "search_corpus"),
+        (3, "model", "llm"),
+    ]
+    assert len(trace.tool_calls) == 1
+    assert trace.tool_calls[0].name == "search_corpus"
+    assert trace.tool_calls[0].step == 1
+    assert trace.tool_calls[0].status == "ok"
+    assert trace.tool_calls[0].args == {"query": "price"}
+
+    assert [message.role for message in llm.seen[0]] == ["system", "user"]
+    assert llm.seen[0][0].content == "SYSTEM"
+    assert llm.seen[0][1].content == "What is the asking price?"
+    assert llm.specs == specs
+
+    second = llm.seen[1]
+    assert [message.role for message in second] == ["system", "user", "assistant", "tool"]
+    assert second[2].tool_calls[0].id == "c1"
+    assert second[3].tool_call_id == "c1"
+    assert second[3].content == "html__doc#0: asking price $1"
+
+
+def test_a_model_that_never_answers_stops_on_max_steps():
+    replies = [
+        LlmReply(
+            content=None,
+            tool_calls=[ToolCall(id=f"c{i}", name="search_corpus", arguments='{"query": "again"}')],
+            tokens_in=100,
+            tokens_out=10,
+        )
+        for i in range(5)
+    ]
+    llm = ScriptedLlm(replies)
+    executor = Executor({"search_corpus": SearchArgs}, SearchTools(), FrozenClock(), deadline=60)
+    price_in, price_out = 0.15, 0.60
+    loop = AgentLoop(
+        llm,
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        limits=Limits(max_steps=2),
+        price_in=price_in,
+        price_out=price_out,
+    )
+    trace = loop.run("check the price again")
+    assert trace.stop.startswith("max_steps")
+    assert [(step.kind, step.name) for step in trace.steps] == [
+        ("model", "llm"),
+        ("tool", "search_corpus"),
+    ]
+    assert len(llm.seen) == 1
+    assert len(trace.tool_calls) == 1
+    assert trace.tokens_in == 100
+    assert trace.tokens_out == 10
+    assert abs(trace.usd - (100 * price_in + 10 * price_out) / 1_000_000) < 1e-12
+
+
+class CountingSearch:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def call(self, name: str, args: dict[str, Any], deadline: float) -> ToolOutcome:
+        self.calls.append(dict(args))
+        return ToolOutcome(text=f"hit-{len(self.calls)}", status="ok")
+
+
+def _same_search(call_id: str) -> ToolCall:
+    return ToolCall(id=call_id, name="search_corpus", arguments='{"query": "a"}')
+
+
+def test_two_identical_calls_may_run_and_then_an_answer_stands():
+    llm = ScriptedLlm(
+        [
+            LlmReply(content=None, tool_calls=[_same_search("c1")], tokens_in=1, tokens_out=1),
+            LlmReply(content=None, tool_calls=[_same_search("c2")], tokens_in=1, tokens_out=1),
+            LlmReply(content="done", tool_calls=[], tokens_in=1, tokens_out=1),
+        ]
+    )
+    tools = CountingSearch()
+    executor = Executor({"search_corpus": SearchArgs}, tools, FrozenClock(), deadline=60)
+    loop = AgentLoop(
+        llm,
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        limits=Limits(max_steps=6, max_repeats=2),
+    )
+    trace = loop.run("search twice")
+    assert trace.stop == "answer"
+    assert trace.answer == "done"
+    assert len(tools.calls) == 2
+    assert [step.kind for step in trace.steps] == ["model", "tool", "model", "tool", "model"]
+
+
+def test_third_identical_call_does_not_run():
+    replies = [
+        LlmReply(content=None, tool_calls=[_same_search(f"c{i}")], tokens_in=1, tokens_out=1)
+        for i in range(1, 6)
+    ]
+    llm = ScriptedLlm(replies)
+    tools = CountingSearch()
+    executor = Executor({"search_corpus": SearchArgs}, tools, FrozenClock(), deadline=60)
+    loop = AgentLoop(
+        llm,
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        limits=Limits(max_steps=20, max_repeats=2),
+    )
+    trace = loop.run("search again")
+    assert len(tools.calls) == 2
+    assert trace.stop.startswith("max_repeats")
+    assert trace.answer is not None
+    assert "max_repeats" in trace.answer
+    assert "hit-1" in trace.answer
+    assert "hit-2" in trace.answer
+    assert "hit-3" not in trace.answer
+    assert len(llm.seen) == 3
+    assert trace.tokens_in == 3
+    assert trace.tokens_out == 3
+    assert [step.kind for step in trace.steps] == ["model", "tool", "model", "tool", "model"]
+    assert [message.role for message in llm.seen[2]] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+    ]
+
+
+def test_third_identical_call_in_one_reply_does_not_run():
+    llm = ScriptedLlm(
+        [
+            LlmReply(
+                content=None,
+                tool_calls=[_same_search("c1"), _same_search("c2"), _same_search("c3")],
+                tokens_in=1,
+                tokens_out=1,
+            ),
+            LlmReply(content="MODEL SUMMARY", tool_calls=[]),
+        ]
+    )
+    tools = CountingSearch()
+    executor = Executor({"search_corpus": SearchArgs}, tools, FrozenClock(), deadline=60)
+    loop = AgentLoop(
+        llm,
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        limits=Limits(max_steps=20, max_repeats=2),
+    )
+    trace = loop.run("search three ways")
+    assert len(tools.calls) == 2
+    assert len(trace.tool_calls) == 2
+    assert trace.stop.startswith("max_repeats")
+    assert trace.answer is not None
+    assert "MODEL SUMMARY" not in trace.answer
+    assert "hit-1" in trace.answer
+    assert "hit-2" in trace.answer
+    assert "hit-3" not in trace.answer
+    assert len(llm.seen) == 1
+    assert [(step.index, step.kind, step.name) for step in trace.steps] == [
+        (1, "model", "llm"),
+        (2, "tool", "search_corpus"),
+        (3, "tool", "search_corpus"),
+    ]
