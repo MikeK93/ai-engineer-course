@@ -6,8 +6,10 @@ import time
 
 from pydantic import BaseModel, ConfigDict
 
+from src.agent.adapters.faults import FaultyTools, ServiceUnavailable, parse_faults
 from src.agent.core.diagnostics import diagnostics_tool_results
-from src.agent.core.executor import Executor
+from src.agent.core.executor import Executor, RetryPolicy
+from src.agent.domain.trace import ToolCallRecord, Trace
 from src.agent.domain.types import ToolCall, ToolOutcome
 
 
@@ -166,3 +168,152 @@ def test_none_result_is_schema_error_and_not_silent():
     assert outcome.status == "schema_error"
     assert outcome.text.startswith("ERROR: unexpected format")
     assert outcome.text.strip() not in {"", "None"}
+
+
+class _Counting:
+    """Counts calls at the port the executor sees, then forwards."""
+
+    def __init__(self, inner: object | None = None) -> None:
+        self.inner = inner
+        self.calls = 0
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        self.calls += 1
+        if self.inner is None:
+            return ToolOutcome(text="ok", status="ok")
+        return self.inner.call(name, args, deadline)
+
+
+def _retry_executor(tools: object, *, safe: bool, clock: FrozenClock | None = None, deadline: float = 60):
+    slept: list[float] = []
+    timer = clock or FrozenClock(0.0)
+    executor = Executor(
+        {"search_corpus": NoArgs},
+        tools,
+        timer,
+        deadline,
+        retry=RetryPolicy(
+            {"search_corpus": safe},
+            sleep=slept.append,
+            jitter=lambda: 0.2,
+        ),
+    )
+    return executor, slept
+
+
+def test_fault_first_n_retries_once_then_succeeds():
+    port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503", "FAULT_FIRST_N": "1"}), FrozenClock(0.0)))
+    executor, slept = _retry_executor(port, safe=True)
+    outcome = executor.execute(_call("search_corpus", "{}"))
+    assert port.calls == 2
+    assert slept == [0.5]
+    assert outcome.status == "ok"
+    assert outcome.text == "ok"
+
+
+def test_always_failing_safe_tool_tries_three_times_and_says_unavailable():
+    port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503"}), FrozenClock(0.0)))
+    executor, slept = _retry_executor(port, safe=True)
+    outcome = executor.execute(_call("search_corpus", "{}"))
+    assert port.calls == 3
+    assert slept == [0.5, 1.2]
+    assert outcome.status == "error"
+    assert outcome.text.startswith("ERROR:")
+    assert "unavailable" in outcome.text
+
+
+def test_429_is_retried_like_503():
+    port = _Counting(
+        FaultyTools(_Counting(), parse_faults({"FAULTS": "429", "FAULT_FIRST_N": "1"}), FrozenClock(0.0))
+    )
+    executor, slept = _retry_executor(port, safe=True)
+    outcome = executor.execute(_call("search_corpus", "{}"))
+    assert port.calls == 2
+    assert slept == [0.5]
+    assert outcome.status == "ok"
+
+
+def test_three_failures_leave_three_attempt_records():
+    port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503"}), FrozenClock(0.0)))
+    executor, _slept = _retry_executor(port, safe=True)
+    outcome = executor.execute(_call("search_corpus", "{}"))
+    trace = Trace(
+        question="q",
+        answer=outcome.text,
+        stop="answer",
+        tool_calls=[
+            ToolCallRecord(
+                step=1,
+                name="search_corpus",
+                args={},
+                status=outcome.status,
+                ms=sum(item.ms for item in executor.attempts),
+                result=outcome.text,
+                attempts=list(executor.attempts),
+            )
+        ],
+    )
+    recorded = trace.tool_calls[0].attempts
+    assert len(recorded) == 3
+    assert [item.attempt for item in recorded] == [1, 2, 3]
+    assert [item.error_class for item in recorded] == ["ServiceUnavailable", "ServiceUnavailable", "ServiceUnavailable"]
+    assert all(isinstance(item.ms, int) and item.ms >= 0 for item in recorded)
+
+
+def test_a_recovered_call_records_the_successful_try():
+    port = _Counting(
+        FaultyTools(_Counting(), parse_faults({"FAULTS": "503", "FAULT_FIRST_N": "1"}), FrozenClock(0.0))
+    )
+    executor, _slept = _retry_executor(port, safe=True)
+    executor.execute(_call("search_corpus", "{}"))
+    assert [item.attempt for item in executor.attempts] == [1, 2]
+    assert [item.error_class for item in executor.attempts] == ["ServiceUnavailable", None]
+
+
+def test_side_effect_tool_is_not_retried():
+    seen: list[str] = []
+
+    class Offer:
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            seen.append(name)
+            raise ServiceUnavailable(503)
+
+    slept: list[float] = []
+    executor = Executor(
+        {"submit_offer": NoArgs},
+        Offer(),
+        FrozenClock(0.0),
+        deadline=60,
+        retry=RetryPolicy({"submit_offer": False}, sleep=slept.append, jitter=lambda: 0.2),
+    )
+    outcome = executor.execute(_call("submit_offer", "{}"))
+    assert seen == ["submit_offer"]
+    assert slept == []
+    assert outcome.status == "error"
+    assert "unavailable" not in outcome.text
+
+
+def test_retry_pause_stays_inside_the_deadline():
+    port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503"}), FrozenClock(0.0)))
+    executor, slept = _retry_executor(port, safe=True, deadline=0.4)
+    outcome = executor.execute(_call("search_corpus", "{}"))
+    assert port.calls == 1
+    assert slept == []
+    assert outcome.status == "error"
+    assert "unavailable" in outcome.text
+
+
+def test_safe_tool_does_not_retry_a_plain_exception():
+    seen: list[int] = []
+
+    class Boom:
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            seen.append(1)
+            raise RuntimeError("boom")
+
+    executor, slept = _retry_executor(Boom(), safe=True)
+    outcome = executor.execute(_call("search_corpus", "{}"))
+    assert seen == [1]
+    assert slept == []
+    assert "boom" in outcome.text
+    assert "unavailable" not in outcome.text

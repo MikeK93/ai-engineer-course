@@ -1,4 +1,8 @@
-"""One run, as the scorer and the report read it. Public API: `StepRecord`, `ToolCallRecord`, `Trace`."""
+"""One run, as the scorer and the report read it. Public API: `StepRecord`, `AttemptRecord`, `ToolCallRecord`, `Trace`.
+
+`AttemptRecord` is one try of a tool call: `attempt` starts at 1, `error_class` is the
+exception name or None when that try returned, and `ms` is that try's duration.
+"""
 
 from typing import Any, Literal
 
@@ -15,6 +19,16 @@ class StepRecord(BaseModel):
     name: str
 
 
+class AttemptRecord(BaseModel):
+    """One try. `error_class` is None when the try returned a result."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attempt: int
+    error_class: str | None = None
+    ms: int
+
+
 class ToolCallRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -25,6 +39,7 @@ class ToolCallRecord(BaseModel):
     ms: int
     result: str
     attempt: int | None = None
+    attempts: list[AttemptRecord] = Field(default_factory=list)
 
 
 class Trace(BaseModel):

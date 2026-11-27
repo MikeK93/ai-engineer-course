@@ -2,10 +2,12 @@
 
 Does not import adapters or construct the model. The caller writes each trace.
 `--only` values match a task id or a task kind, so `no_tool` selects that kind
-and `a09` selects that id.
+and `a09` selects that id. A task's `env` replaces those keys for that task
+and the previous values are restored afterwards, including when the run raises.
 """
 
-from collections.abc import Callable, Sequence
+import os
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from typing import Protocol
 
 from src.agent.domain.trace import Trace
@@ -29,6 +31,7 @@ def run_tasks(
     write: Callable[[str, int, Trace], None],
     available: set[str],
     only: Sequence[str] | None = None,
+    environ: MutableMapping[str, str] | None = None,
 ) -> int:
     """Run the selected tasks `repeat` times. Returns 1 when a trace has an empty stop."""
     if repeat < 1:
@@ -37,19 +40,48 @@ def run_tasks(
     if not chosen:
         print("no tasks")
         return 1
+    env = os.environ if environ is None else environ
     rows: list[tuple[str, int, str, bool, str]] = []
     missing = False
     for task in chosen:
-        for k in range(1, repeat + 1):
-            trace = run_question(task.question)
-            write(task.id, k, trace)
-            if not trace.stop:
-                missing = True
-            scored = score(trace, task.model_dump(), available)
-            used = ",".join(scored["used"]) or "-"
-            rows.append((task.id, k, trace.stop, bool(scored["pass"]), used))
+        previous = _apply_env(env, _task_env(task))
+        try:
+            for k in range(1, repeat + 1):
+                trace = run_question(task.question)
+                write(task.id, k, trace)
+                if not trace.stop:
+                    missing = True
+                scored = score(trace, task.model_dump(), available)
+                used = ",".join(scored["used"]) or "-"
+                rows.append((task.id, k, trace.stop, bool(scored["pass"]), used))
+        finally:
+            _restore_env(env, previous)
     _print_table(rows)
     return 1 if missing else 0
+
+
+def _task_env(task: _Task) -> Mapping[str, str]:
+    raw = getattr(task, "env", None)
+    if not raw:
+        return {}
+    return dict(raw)
+
+
+def _apply_env(env: MutableMapping[str, str], updates: Mapping[str, str]) -> dict[str, str | None]:
+    """Set `updates` and remember the previous value of each key. A missing key is None."""
+    previous: dict[str, str | None] = {}
+    for key, value in updates.items():
+        previous[key] = env[key] if key in env else None
+        env[key] = value
+    return previous
+
+
+def _restore_env(env: MutableMapping[str, str], previous: Mapping[str, str | None]) -> None:
+    for key, value in previous.items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
 
 
 def _select(tasks: Sequence[_Task], only: Sequence[str] | None) -> list[_Task]:

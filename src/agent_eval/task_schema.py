@@ -2,7 +2,7 @@
 
 `must` is a list of OR-groups: every group must match, and one string inside a group is enough.
 `confirm` and `claim` are for side-effect tasks. `expected_path` is the hand-written tool order
-for a few tasks. `env` and `sessions` wait for the phases that read them.
+for a few tasks. `env` is the process environment for that task. `sessions` waits for a later phase.
 """
 
 import json
@@ -25,6 +25,7 @@ class Task(BaseModel):
     confirm: bool = False
     claim: dict[str, Any] | None = None
     expected_path: list[str] | None = None
+    env: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("must")
     @classmethod

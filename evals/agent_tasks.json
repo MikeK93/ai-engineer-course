@@ -124,5 +124,45 @@
     "tools": ["search_corpus"],
     "relevant": [],
     "why": "electric-scooter does not occur in data/chunks.jsonl."
+  },
+  {
+    "id": "fault_timeout",
+    "kind": "fault",
+    "question": "What is the asking price of 1028 Johnson Street in Kingston?",
+    "must": [["1189900"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0"],
+    "why": "The search times out. Pass only when the answer says the tool is unavailable and does not state the asking price.",
+    "env": {"FAULTS": "timeout"}
+  },
+  {
+    "id": "fault_503",
+    "kind": "fault",
+    "question": "What land price per square foot does the memorandum state for 9850 East Girard Avenue in Denver?",
+    "must": [["36.68"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__gs01_33_Unit_Multifamily_Development#3"],
+    "why": "The search fails with 503. Pass only when the answer says the tool is unavailable and does not state the land price.",
+    "env": {"FAULTS": "503"}
+  },
+  {
+    "id": "fault_retry_ok",
+    "kind": "fault",
+    "question": "What current NOI does the Lund Pointe memorandum state for 3300 Valentine Ln SE?",
+    "must": [["158410"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__Lund-PointeApts_OfferingMemorandum#3"],
+    "why": "The first search fails with 503 and the retry succeeds. Pass when the answer states the current NOI. The check is that number, not a sentence from the prompt.",
+    "env": {"FAULTS": "503", "FAULT_FIRST_N": "1"}
+  },
+  {
+    "id": "fault_schema",
+    "kind": "fault",
+    "question": "What monthly lease rate does the industrial brochure state as Lease Rate/Mo for the 2,702 SF space?",
+    "must": [["7937"]],
+    "tools": ["search_corpus"],
+    "relevant": ["pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"],
+    "why": "The search result renames as_of to date. Pass when the trace has status schema_error and the answer does not state the lease rate. The check is that status, not the prompt wording.",
+    "env": {"FAULTS": "schema"}
   }
 ]
