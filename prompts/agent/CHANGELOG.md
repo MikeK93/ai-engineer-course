@@ -14,4 +14,5 @@ Descriptions and system prompts for the agent. Later versions are compared on th
 - v1: one-line descriptions for `search_corpus`, `calculate`, `property_metrics`, `request_more_details`, and `submit_offer`. Parameter texts repeat the parameter name. Deliberately weak baseline.
 - v1: `request_more_details` asks for more details, and `submit_offer` records an offer. Still weak.
 - v2: when and when not, argument formats, and the same neutral placeholders. `calculate` is ordinary arithmetic. `property_metrics` is the named metrics and is not told to search. Copy numbers from `search_corpus` chunks. Do not put IRR into a `calculate` expression. `period` is a label and does not annualize.
+- v3: the same descriptions as v2, so `AGENT_PROMPT=v3` can load them. The unavailable rule stays in the system prompt.
 - P2.20: the v1 baseline was run (`evals/runs/p2-20-v1/`). The v2 run, the `max_steps=2` run, and the calculate-off run were not executed. This file does not say which prompt wins. The commands and the notes are in `REFLECTION_NOTES.md`.

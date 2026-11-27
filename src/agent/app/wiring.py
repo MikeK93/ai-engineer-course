@@ -2,9 +2,11 @@
 
 This is the only module that names the litellm client, the corpus adapter, and
 the local tools together. `run` answers one question and builds a new executor
-so the tool deadline starts with that question. The corpus index is opened once
-for the session and reused for every search. `close` releases it when the owner
-is finished. `reopen` replaces it only when an outside caller asks.
+so the tool deadline starts with that question. Each run reads `FAULTS` and
+`FAULT_FIRST_N`, and retries a tool only when its spec is safe. The corpus
+index is opened once for the session and reused for every search. `close`
+releases it when the owner is finished. `reopen` replaces it only when an
+outside caller asks.
 """
 
 import os
@@ -13,9 +15,11 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from src.agent.adapters.corpus_search import open_index
+from src.agent.adapters.faults import FaultyTools, parse_faults
 from src.agent.app.config import load_agent_config
 from src.agent.core.executor import Executor
 from src.agent.core.loop import AgentLoop
+from src.agent.core.retry import RetryPolicy
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits
@@ -131,9 +135,10 @@ def build_agent(
     def run(question: str) -> Trace:
         executor = Executor(
             tools.args_models(),
-            tools,
+            FaultyTools(tools, parse_faults(env), timer),
             timer,
             deadline=timer.now() + caps.max_seconds,
+            retry=RetryPolicy({spec.name: spec.safe for spec in tools.specs()}),
         )
         loop = AgentLoop(
             model,

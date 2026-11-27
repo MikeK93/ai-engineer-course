@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict
 
 from src.agent.adapters.faults import FaultyTools, ServiceUnavailable, parse_faults
 from src.agent.core.diagnostics import diagnostics_tool_results
-from src.agent.core.executor import Executor, RetryPolicy
+from src.agent.core.executor import Executor
+from src.agent.core.retry import RetryPolicy
 from src.agent.domain.trace import ToolCallRecord, Trace
 from src.agent.domain.types import ToolCall, ToolOutcome
 
@@ -33,24 +34,27 @@ def _call(name: str, arguments: str) -> ToolCall:
 
 
 def test_unknown_tool_is_an_error_outcome():
-    outcome = _executor().execute(_call("weather", "{}"))
+    outcome, attempts = _executor().execute(_call("weather", "{}"))
     assert outcome.status == "error"
     assert outcome.text.startswith("ERROR:")
     assert "weather" in outcome.text
+    assert attempts == []
 
 
 def test_broken_json_is_an_error_outcome():
-    outcome = _executor().execute(_call("quote", '{"price": '))
+    outcome, attempts = _executor().execute(_call("quote", '{"price": '))
     assert outcome.status == "error"
     assert outcome.text.startswith("ERROR:")
     assert "JSON" in outcome.text
+    assert attempts == []
 
 
 def test_validation_error_names_the_field():
-    outcome = _executor().execute(_call("quote", '{"price": "nope"}'))
+    outcome, attempts = _executor().execute(_call("quote", '{"price": "nope"}'))
     assert outcome.status == "error"
     assert outcome.text.startswith("ERROR:")
     assert "price" in outcome.text
+    assert attempts == []
 
 
 class FrozenClock:
@@ -70,7 +74,7 @@ def test_tool_exception_is_error_text():
             raise RuntimeError("boom")
 
     executor = Executor({"quote": PriceArgs}, Boom(), FrozenClock(0.0), deadline=60)
-    outcome = executor.execute(_call("quote", '{"price": 1}'))
+    outcome, _attempts = executor.execute(_call("quote", '{"price": 1}'))
     assert seen == [("quote", {"price": 1.0})]
     assert outcome.status == "error"
     assert outcome.text.startswith("ERROR:")
@@ -88,7 +92,7 @@ def test_sleeping_tool_times_out_inside_the_deadline():
 
     executor = Executor({"quote": PriceArgs}, Slow(), FrozenClock(100.0), deadline=100.2)
     started = time.perf_counter()
-    outcome = executor.execute(_call("quote", '{"price": 1}'))
+    outcome, _attempts = executor.execute(_call("quote", '{"price": 1}'))
     elapsed = time.perf_counter() - started
     assert started_tool.is_set()
     assert outcome.status == "error"
@@ -129,7 +133,7 @@ def _schema_executor(tools: object) -> Executor:
 
 def test_plain_executor_returns_a_mismatched_result_as_ok():
     """Production execute does not check the tool result."""
-    outcome = Executor(
+    outcome, _attempts = Executor(
         {"search_corpus": NoArgs},
         _JsonTools({"date": "2024-01-01", "text": "Rent is 2."}),
         FrozenClock(0.0),
@@ -140,7 +144,7 @@ def test_plain_executor_returns_a_mismatched_result_as_ok():
 
 
 def test_renamed_field_is_schema_error_and_not_none():
-    outcome = _schema_executor(_JsonTools({"date": "2024-01-01", "text": "Rent is 2."})).execute(
+    outcome, _attempts = _schema_executor(_JsonTools({"date": "2024-01-01", "text": "Rent is 2."})).execute(
         _call("search_corpus", "{}")
     )
     assert outcome is not None
@@ -151,7 +155,7 @@ def test_renamed_field_is_schema_error_and_not_none():
 
 
 def test_valid_result_stays_ok():
-    outcome = _schema_executor(_JsonTools({"as_of": "2024-01-01", "text": "Rent is 2."})).execute(
+    outcome, _attempts = _schema_executor(_JsonTools({"as_of": "2024-01-01", "text": "Rent is 2."})).execute(
         _call("search_corpus", "{}")
     )
     assert outcome.status == "ok"
@@ -163,7 +167,7 @@ def test_none_result_is_schema_error_and_not_silent():
         def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
             return None
 
-    outcome = _schema_executor(Silent()).execute(_call("search_corpus", "{}"))
+    outcome, _attempts = _schema_executor(Silent()).execute(_call("search_corpus", "{}"))
     assert outcome is not None
     assert outcome.status == "schema_error"
     assert outcome.text.startswith("ERROR: unexpected format")
@@ -204,7 +208,7 @@ def _retry_executor(tools: object, *, safe: bool, clock: FrozenClock | None = No
 def test_fault_first_n_retries_once_then_succeeds():
     port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503", "FAULT_FIRST_N": "1"}), FrozenClock(0.0)))
     executor, slept = _retry_executor(port, safe=True)
-    outcome = executor.execute(_call("search_corpus", "{}"))
+    outcome, _attempts = executor.execute(_call("search_corpus", "{}"))
     assert port.calls == 2
     assert slept == [0.5]
     assert outcome.status == "ok"
@@ -214,7 +218,7 @@ def test_fault_first_n_retries_once_then_succeeds():
 def test_always_failing_safe_tool_tries_three_times_and_says_unavailable():
     port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503"}), FrozenClock(0.0)))
     executor, slept = _retry_executor(port, safe=True)
-    outcome = executor.execute(_call("search_corpus", "{}"))
+    outcome, _attempts = executor.execute(_call("search_corpus", "{}"))
     assert port.calls == 3
     assert slept == [0.5, 1.2]
     assert outcome.status == "error"
@@ -227,7 +231,7 @@ def test_429_is_retried_like_503():
         FaultyTools(_Counting(), parse_faults({"FAULTS": "429", "FAULT_FIRST_N": "1"}), FrozenClock(0.0))
     )
     executor, slept = _retry_executor(port, safe=True)
-    outcome = executor.execute(_call("search_corpus", "{}"))
+    outcome, _attempts = executor.execute(_call("search_corpus", "{}"))
     assert port.calls == 2
     assert slept == [0.5]
     assert outcome.status == "ok"
@@ -236,7 +240,7 @@ def test_429_is_retried_like_503():
 def test_three_failures_leave_three_attempt_records():
     port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503"}), FrozenClock(0.0)))
     executor, _slept = _retry_executor(port, safe=True)
-    outcome = executor.execute(_call("search_corpus", "{}"))
+    outcome, attempts = executor.execute(_call("search_corpus", "{}"))
     trace = Trace(
         question="q",
         answer=outcome.text,
@@ -247,9 +251,9 @@ def test_three_failures_leave_three_attempt_records():
                 name="search_corpus",
                 args={},
                 status=outcome.status,
-                ms=sum(item.ms for item in executor.attempts),
+                ms=sum(item.ms for item in attempts),
                 result=outcome.text,
-                attempts=list(executor.attempts),
+                attempts=list(attempts),
             )
         ],
     )
@@ -265,9 +269,9 @@ def test_a_recovered_call_records_the_successful_try():
         FaultyTools(_Counting(), parse_faults({"FAULTS": "503", "FAULT_FIRST_N": "1"}), FrozenClock(0.0))
     )
     executor, _slept = _retry_executor(port, safe=True)
-    executor.execute(_call("search_corpus", "{}"))
-    assert [item.attempt for item in executor.attempts] == [1, 2]
-    assert [item.error_class for item in executor.attempts] == ["ServiceUnavailable", None]
+    _outcome, attempts = executor.execute(_call("search_corpus", "{}"))
+    assert [item.attempt for item in attempts] == [1, 2]
+    assert [item.error_class for item in attempts] == ["ServiceUnavailable", None]
 
 
 def test_side_effect_tool_is_not_retried():
@@ -286,7 +290,7 @@ def test_side_effect_tool_is_not_retried():
         deadline=60,
         retry=RetryPolicy({"submit_offer": False}, sleep=slept.append, jitter=lambda: 0.2),
     )
-    outcome = executor.execute(_call("submit_offer", "{}"))
+    outcome, _attempts = executor.execute(_call("submit_offer", "{}"))
     assert seen == ["submit_offer"]
     assert slept == []
     assert outcome.status == "error"
@@ -296,7 +300,7 @@ def test_side_effect_tool_is_not_retried():
 def test_retry_pause_stays_inside_the_deadline():
     port = _Counting(FaultyTools(_Counting(), parse_faults({"FAULTS": "503"}), FrozenClock(0.0)))
     executor, slept = _retry_executor(port, safe=True, deadline=0.4)
-    outcome = executor.execute(_call("search_corpus", "{}"))
+    outcome, _attempts = executor.execute(_call("search_corpus", "{}"))
     assert port.calls == 1
     assert slept == []
     assert outcome.status == "error"
@@ -312,7 +316,7 @@ def test_safe_tool_does_not_retry_a_plain_exception():
             raise RuntimeError("boom")
 
     executor, slept = _retry_executor(Boom(), safe=True)
-    outcome = executor.execute(_call("search_corpus", "{}"))
+    outcome, _attempts = executor.execute(_call("search_corpus", "{}"))
     assert seen == [1]
     assert slept == []
     assert "boom" in outcome.text

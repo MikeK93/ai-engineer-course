@@ -329,3 +329,65 @@ def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
     assert built[0].closed is True
     assert (tmp_path / "a09-r1.json").is_file()
     assert (tmp_path / "a10-r1.json").is_file()
+
+
+def _instant_pause(monkeypatch) -> None:
+    """The policy still asks to sleep. This test does not wait out the backoff."""
+    monkeypatch.setattr("src.agent.core.retry.time.sleep", lambda _delay: None)
+
+
+def test_fault_first_n_succeeds_on_the_second_call(monkeypatch):
+    _instant_pause(monkeypatch)
+    agent = build_agent(
+        llm=_Answer(),
+        search=_search,
+        clock=_Clock(),
+        environ={"FAULTS": "503", "FAULT_FIRST_N": "1"},
+        prompt_version="v1",
+    )
+    trace = agent.run("What is the price?")
+    call = trace.tool_calls[0]
+    assert call.status == "ok"
+    assert [item.attempt for item in call.attempts] == [1, 2]
+    assert [item.error_class for item in call.attempts] == ["ServiceUnavailable", None]
+    assert json.loads(call.result)[0]["text"] == "The price is 2."
+
+
+def test_always_failing_503_is_three_attempts_and_unavailable(monkeypatch):
+    _instant_pause(monkeypatch)
+    agent = build_agent(
+        llm=_Answer(),
+        search=_search,
+        clock=_Clock(),
+        environ={"FAULTS": "503"},
+        prompt_version="v1",
+    )
+    trace = agent.run("What is the price?")
+    call = trace.tool_calls[0]
+    assert call.status == "error"
+    assert [item.attempt for item in call.attempts] == [1, 2, 3]
+    assert call.result.startswith("ERROR:")
+    assert "unavailable" in call.result
+
+
+def test_side_effect_spec_is_not_retried(monkeypatch):
+    from src.agent.tools.search_corpus import SEARCH_CORPUS
+
+    _instant_pause(monkeypatch)
+    monkeypatch.setattr(
+        "src.agent.tools.local_tools.SEARCH_CORPUS",
+        SEARCH_CORPUS.model_copy(update={"safe": False, "side_effect": True}),
+    )
+    agent = build_agent(
+        llm=_Answer(),
+        search=_search,
+        clock=_Clock(),
+        environ={"FAULTS": "503"},
+        prompt_version="v1",
+    )
+    trace = agent.run("What is the price?")
+    call = trace.tool_calls[0]
+    assert call.status == "error"
+    assert [item.attempt for item in call.attempts] == [1]
+    assert call.attempts[0].error_class == "ServiceUnavailable"
+    assert "unavailable" not in call.result

@@ -6,7 +6,8 @@ already have run `max_repeats` times; one more stops with `max_repeats` and does
 not run. A reply with no tool calls stops as `answer`. A limit stops with that
 reason and a code-made partial answer: the limit name plus the tool text already
 retrieved. That summary is not another model call. Every model call and every
-tool call that runs is one step. Token totals and usd are recorded on the trace.
+tool call that runs is one step. The tool row keeps that call's attempt records.
+Token totals and usd are recorded on the trace.
 
 `price_in` and `price_out` are USD per million tokens. They only fill `trace.usd`.
 """
@@ -120,7 +121,7 @@ class AgentLoop:
 
 def _run_one(executor: Executor, clock: Clock, call: ToolCall, step: int) -> tuple[ToolCallRecord, str]:
     before = clock.now()
-    outcome = executor.execute(call)
+    outcome, attempts = executor.execute(call)
     record = ToolCallRecord(
         step=step,
         name=call.name,
@@ -128,6 +129,7 @@ def _run_one(executor: Executor, clock: Clock, call: ToolCall, step: int) -> tup
         status=outcome.status,
         ms=int((clock.now() - before) * 1000),
         result=outcome.text,
+        attempts=list(attempts),
     )
     return record, outcome.text
 

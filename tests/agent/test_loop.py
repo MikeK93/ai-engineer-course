@@ -4,8 +4,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from src.agent.adapters.faults import FaultyTools, parse_faults
 from src.agent.core.executor import Executor
 from src.agent.core.loop import AgentLoop
+from src.agent.core.retry import RetryPolicy
 from src.agent.domain.types import Limits, LlmReply, Message, ToolCall, ToolOutcome
 
 
@@ -223,4 +225,40 @@ def test_third_identical_call_in_one_reply_does_not_run():
         (1, "model", "llm"),
         (2, "tool", "search_corpus"),
         (3, "tool", "search_corpus"),
+    ]
+
+
+def test_three_failures_are_three_attempt_records_on_the_trace():
+    """One tool row carries every try. The trace from run is the one the scorer sees."""
+
+    class Inner:
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            return ToolOutcome(text="ok", status="ok")
+
+    executor = Executor(
+        {"search_corpus": SearchArgs},
+        FaultyTools(Inner(), parse_faults({"FAULTS": "503"}), FrozenClock()),
+        FrozenClock(),
+        deadline=60,
+        retry=RetryPolicy({"search_corpus": True}, sleep=lambda _delay: None, jitter=lambda: 0.0),
+    )
+    llm = ScriptedLlm(
+        [
+            LlmReply(
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="search_corpus", arguments='{"query": "price"}')],
+                tokens_in=1,
+                tokens_out=1,
+            ),
+            LlmReply(content="The tool is unavailable.", tool_calls=[], tokens_in=1, tokens_out=1),
+        ]
+    )
+    trace = AgentLoop(llm, executor, [], system="SYSTEM", clock=FrozenClock()).run("What is the price?")
+    assert len(trace.tool_calls) == 1
+    recorded = trace.tool_calls[0].attempts
+    assert [item.attempt for item in recorded] == [1, 2, 3]
+    assert [item.error_class for item in recorded] == [
+        "ServiceUnavailable",
+        "ServiceUnavailable",
+        "ServiceUnavailable",
     ]

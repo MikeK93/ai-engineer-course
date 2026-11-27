@@ -2,12 +2,14 @@
 
 Public API: `diagnostics_tool_results`.
 
-Decorate a bound `Executor.execute`. After the tool returns, an ok result
+Decorate a bound `Executor.execute`. That method returns the outcome and
+the attempt list for the call. After the tool returns, an ok result
 is parsed as JSON and checked against that tool's tool result. A mismatch
 becomes status `schema_error` and text
 `ERROR: unexpected format <tool>: <detail>`. A tool whose name is absent
 from `tool_results`, and any result that is already not ok, is returned
-unchanged. With this decorator absent, the tool text is returned unchanged.
+unchanged. The attempt list comes back with the checked outcome. With this
+decorator absent, the tool text is returned unchanged.
 """
 
 import functools
@@ -16,29 +18,36 @@ from collections.abc import Callable, Mapping
 
 from pydantic import BaseModel, ValidationError
 
+from src.agent.domain.trace import AttemptRecord
 from src.agent.domain.types import ToolCall, ToolOutcome
 
 
 def diagnostics_tool_results(
     tool_results: Mapping[str, type[BaseModel]],
-) -> Callable[[Callable[[ToolCall], ToolOutcome | None]], Callable[[ToolCall], ToolOutcome]]:
+) -> Callable[
+    [Callable[[ToolCall], tuple[ToolOutcome | None, list[AttemptRecord]]]],
+    Callable[[ToolCall], tuple[ToolOutcome, list[AttemptRecord]]],
+]:
     """Diagnostics only. `build_agent` does not apply this.
 
-    Decorate a bound `Executor.execute`. After the tool returns, an ok result
+    Decorate a bound `Executor.execute`. That method returns the outcome and
+    the attempt list for the call. After the tool returns, an ok result
     is parsed as JSON and checked against that tool's tool result. A mismatch
     becomes status `schema_error` and text
     `ERROR: unexpected format <tool>: <detail>`. A tool whose name is absent
     from `tool_results`, and any result that is already not ok, is returned
-    unchanged. With this decorator absent, the tool text is returned unchanged.
+    unchanged. The attempt list comes back with the checked outcome. With this
+    decorator absent, the tool text is returned unchanged.
     """
     models = dict(tool_results)
 
     def decorate(
-        execute: Callable[[ToolCall], ToolOutcome | None],
-    ) -> Callable[[ToolCall], ToolOutcome]:
+        execute: Callable[[ToolCall], tuple[ToolOutcome | None, list[AttemptRecord]]],
+    ) -> Callable[[ToolCall], tuple[ToolOutcome, list[AttemptRecord]]]:
         @functools.wraps(execute)
-        def wrapper(call: ToolCall) -> ToolOutcome:
-            return _match_result(models, call.name, execute(call))
+        def wrapper(call: ToolCall) -> tuple[ToolOutcome, list[AttemptRecord]]:
+            outcome, attempts = execute(call)
+            return _match_result(models, call.name, outcome), attempts
 
         return wrapper
 

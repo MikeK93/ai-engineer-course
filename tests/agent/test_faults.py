@@ -169,7 +169,7 @@ def test_schema_fault_is_a_schema_error():
         60,
     )
     executor.execute = diagnostics_tool_results(inner.tool_results())(executor.execute)
-    outcome = executor.execute(
+    outcome, _attempts = executor.execute(
         ToolCall(id="c1", name="search_corpus", arguments='{"query": "rent", "k": 2}')
     )
     assert outcome is not None
