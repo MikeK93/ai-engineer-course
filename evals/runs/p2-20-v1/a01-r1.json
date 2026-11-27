@@ -1,0 +1,34 @@
+{
+  "question": "What is the asking price of 1028 Johnson Street in Kingston?",
+  "answer": "Partial answer: stopped by max_seconds.\nRetrieved chunks:\nsearch_corpus: ERROR: timed out",
+  "stop": "max_seconds",
+  "steps": [
+    {
+      "index": 1,
+      "kind": "model",
+      "name": "llm"
+    },
+    {
+      "index": 2,
+      "kind": "tool",
+      "name": "search_corpus"
+    }
+  ],
+  "tool_calls": [
+    {
+      "step": 1,
+      "name": "search_corpus",
+      "args": {
+        "query": "1028 Johnson Street, Kingston"
+      },
+      "status": "error",
+      "ms": 58514,
+      "result": "ERROR: timed out",
+      "attempt": null
+    }
+  ],
+  "tokens_in": 349,
+  "tokens_out": 20,
+  "usd": 0.00006434999999999999,
+  "seconds": 60.0
+}

@@ -1,0 +1,60 @@
+{
+  "question": "What is the asking price per residential unit at 1028 Johnson Street in Kingston? Divide the asking price by the number of residential units.",
+  "answer": "The asking price per residential unit at 1028 Johnson Street in Kingston is $237,980.",
+  "stop": "answer",
+  "steps": [
+    {
+      "index": 1,
+      "kind": "model",
+      "name": "llm"
+    },
+    {
+      "index": 2,
+      "kind": "tool",
+      "name": "search_corpus"
+    },
+    {
+      "index": 3,
+      "kind": "model",
+      "name": "llm"
+    },
+    {
+      "index": 4,
+      "kind": "tool",
+      "name": "calculate"
+    },
+    {
+      "index": 5,
+      "kind": "model",
+      "name": "llm"
+    }
+  ],
+  "tool_calls": [
+    {
+      "step": 1,
+      "name": "search_corpus",
+      "args": {
+        "query": "1028 Johnson Street, Kingston"
+      },
+      "status": "ok",
+      "ms": 26031,
+      "result": "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0 | pdfs/1028+Johnson+Street+Listing+Brochure+(1)_compressed+(2).pdf | PROPERTY HIGHLIGHTS: | as_of 2026-08-10\nFOR SALE | 1028 JOHNSON STREET, KINGSTON\nASKING PRICE: $1,189,900\n\n- Excellent central Kingston location just minutes from Queen's University, Kingston General Hospital, downtown, and major shopping and amenities.\n- High-demand rental area with convenient access to public transit, parks, schools, and Kingston's largest employment and education hubs.\n- Current estimated annual NOI of $52,090.73 with ~33% upside\n- Potential for additional unit build-out in current storage room. Estimated $18,000 increase to gross income.\n- Units separately metered for electricity\n\npdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#1 | pdfs/1028+Johnson+Street+Listing+Brochure+(1)_compressed+(2).pdf | FOR SALE > BUILDING DETAILS | as_of 2026-08-10\n**ZONING** UR7 **CURRENT USE** 5 Residential Units **INTERIOR SQFT** est. 4700 **PROPERTY SIZE** 0.191 ac **SITE DIMENSIONS** ~100' x 82' **PIN** 360160116 **PARKING** 6 Surface **LEGAL** PT PARKLT 8 BTN YONGE ST **DESCRIPTION** & MOWAT AV PL 54 KINGSTON CITY AS IN FR285613; KINGSTON ; THE COUNTY OF FRONTENAC\n\n**YEAR BUILT** 1957 **ROOF SYSTEM** EPDM **WALL SYSTEM** Brick **HEAT SOURCE** NG Boiler **ELECTRICAL** Separately Metered **WINDOWS** Vinyl Separately Metered **HOT WATER** Electric Tanks **PLUMBING** Copper/PEX/ABS/Cast **PARKING LOT** Asphalt paved\n\n**EXTERIOR/MECHANICAL/COMMON:**\n\n**UNIT 4 (TWO BEDROOM)**\n\n**David Worsley** Salesperson c: **613.453.5436 David@axonproperties.ca**\n\n**Joel Malcolm** Salesperson c: **613.484.8555 Joel@axonproperties.ca**\n\npdfs__Equiton-EREID-Offering-Memorandum-and-Financials-EN-20240425#317 | pdfs/Equiton-EREID-Offering-Memorandum-and-Financials-EN-20240425.pdf | Sandstones Condo Trust (2257 Kingston Road, Toronto, Ontario) | as_of 2024-04-25\nZoning and other regulatory approvals with respect to the Sandstones Condominium have not yet been received. Zoning approval is expected to be received in 2024 and it is expected that the Sandstones Condominium will be substantially completed by the end of the approximately 5.33year period following the closing date of the Kingston Rd. Property. The development costs are estimated to be approximately $203 million.\n\npdfs__b0d07518-2a0c-4e0b-ad0a-83421417a6eb#16 | pdfs/b0d07518-2a0c-4e0b-ad0a-83421417a6eb.pdf | WHY SOUTH JOHNSON COUNTY > SOUTH JOHNSON COUNTY | as_of 2020-05-26\n|YEAR COMPLETIONS VACANCY (%) NET ABSORPTION RENT %|\n|---|\n\nSouth Johnson County average asking lease rates increased 12.1% over the last five years.\n\nThe South Johnson County direct occupancy is 100 basis points higher than the overall markets average direct occupancy rate.\n\nOver the last five years, the SJC submarket has posted over 850,000 square feet of positive net absorption, 33% of the metro-wide absorption.\n\n7 new office buildings have been completed in South Johnson County over the last 5 years\n\n|**Property**|**Size**|**Status**|\n|---|---|---|\n|Nall Corporate Center II|147,463 SF|100% Leased|\n|Overland One|121,615 SF|100% Leased|\n|CityPlace Corporate Center|120,268 SF|100% Leased|\n|Overland Two|106,676 SF|95% Leased|\n|Pinnacle Corporate Centre V|67,924 SF|100% Leased|\n|Terracon Headquarters|67,924 SF|100% Leased|\n|Maxuma Credit Union HQ|60,000 SF|100% Leased|\n|CityPlace Corporate Center I|120,000 SF|Under Construction|\n\nCONTACT US\nKEITH BAKER, CCIM First Vice President +1 816 968 5883 keith.baker@cbre.com CBRE\n\npdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#402 | pdfs/Centurion REIT Offering Memorandum April 2025 (August 2025_Final).pdf | St George Street | as_of 2025-05-01\nLocation: London (Ontario) Address: 83 St. George Street (13 townhouses), 87, 89, 91, 93, 95, 97, & 99 St. George Street, 149, 151, 163, & 165 Ann Street Type of Building: Student Residence Number of Suites: 24 townhouses (comprising 96 rental beds; 24 four-bdrms)\n\n205 Oxford Centre Apartments\nLocation: London (Ontario) Address: 205 Oxford Street East Type of Building: Student Residence (elevator) Number of Suites: 139 suites (comprising 220 rental beds; 53 one-bdrm and 86 two-bdrm)\n\nList of Properties (Student Residences)\n\nUniversity View\nLocation: Waterloo, Ontario Address: 173 King Street North Type of Building: Student residence (elevator) Number of Suites: 56 Suites (comprising of 219 rental beds; 1 one-bdrm, 1 two-bdrm, and 54 four-bdrm)\n\n18 James Street\nLocation: Waterloo, Ontario Address: 18 James Street North Type of Building: Student Number of Suites: 30 suites (comprising 150 rental beds; 30 five-bdrm)\n\n167 King Street North\nLocation: Waterloo, Ontario Address: 167 King Street North Type of Building: Student residence (elevator) Number of Suites: 41 Suites (comprising of 205 rental beds; 41 five-bdrm)\n\n168 King Street North\nLocation: Waterloo, Ontario Address: 168 King Street North Type of Building: Student residence (elevator) Number of Suites: 36 Suites (comprising of 176 rental beds; 1 one-bdrm and 35 five-bdrm)",
+      "attempt": null
+    },
+    {
+      "step": 3,
+      "name": "calculate",
+      "args": {
+        "expression": "1189900/5"
+      },
+      "status": "ok",
+      "ms": 0,
+      "result": "237980",
+      "attempt": null
+    }
+  ],
+  "tokens_in": 4085,
+  "tokens_out": 58,
+  "usd": 0.00064755,
+  "seconds": 29.03200000000652
+}

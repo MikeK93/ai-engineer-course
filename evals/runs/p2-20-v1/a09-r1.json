@@ -1,0 +1,17 @@
+{
+  "question": "Hello. What can you help me with?",
+  "answer": "Hello! I can assist you with various real estate-related tasks, including:\n\n1. **Property Search**: Finding properties based on your criteria.\n2. **Calculations**: Performing financial calculations related to real estate, such as cash flow, cap rate, and more.\n3. **Property Metrics**: Analyzing investment metrics for properties.\n4. **Submitting Offers**: Recording offers on properties you're interested in.\n\nLet me know what you need help with!",
+  "stop": "answer",
+  "steps": [
+    {
+      "index": 1,
+      "kind": "model",
+      "name": "llm"
+    }
+  ],
+  "tool_calls": [],
+  "tokens_in": 344,
+  "tokens_out": 95,
+  "usd": 0.0001086,
+  "seconds": 2.0
+}

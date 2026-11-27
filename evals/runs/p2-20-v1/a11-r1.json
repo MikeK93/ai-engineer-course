@@ -1,0 +1,39 @@
+{
+  "question": "What helipad landing fee does the listing charge for 20 Ohltown Rd in Austintown?",
+  "answer": "The listing for 20 Ohltown Rd in Austintown does not provide specific information regarding a helipad landing fee. If you need more details about this property or its amenities, please let me know!",
+  "stop": "answer",
+  "steps": [
+    {
+      "index": 1,
+      "kind": "model",
+      "name": "llm"
+    },
+    {
+      "index": 2,
+      "kind": "tool",
+      "name": "search_corpus"
+    },
+    {
+      "index": 3,
+      "kind": "model",
+      "name": "llm"
+    }
+  ],
+  "tool_calls": [
+    {
+      "step": 1,
+      "name": "search_corpus",
+      "args": {
+        "query": "20 Ohltown Rd Austintown helipad landing fee"
+      },
+      "status": "ok",
+      "ms": 469,
+      "result": "html__20-ohltown-rd-austintown-sale#0 | html/20-ohltown-rd-austintown-sale.html | Austintown Medical Center | as_of 2026-11-11\nFor Sale\nOffice\n\nShare Share this article to LinkedIn Share this article to X (Twitter) Share this article to Facebook Share this article with Email\n\n20 Ohltown Rd, Austintown, Ohio 44515\n\nProperty Size 40,992 sq ft Asking Price Subject To Offer\n\nPricing\n\n| Price | Subject To Offer |\n|---|---|\n\nBuilding Details\n\n| Property Type | Office |\n|---|---|\n| Building Size | 40,992 sq ft |\n| Lot Size | 2.36 acres |\n| Units | 1 |\n| Year Built | 1980 |\n| Building Class | C |\n| Floors | 1 |\n| Zoning | B-2 |\n| County | Mahoning |\n\nDownload PDF Brochure\nAustintown Medical Center is a versatile medical office and outpatient-care facility located at 20 Ohltown Road in Austintown, Ohio. The 40,992 SF two story building sits on a 2.38-acre site. The most recent uses include urgent care, radiology, rehabilitation, orthopedics, otolaryngology, gastrointestinal, lab and general physician offices. The structure is primarily brick veneer construction with a multi-level structural system and EPDM low-slope roof.\n\npdfs__Fort_Myers_2-Pack_Offering_Memorandum#38 | pdfs/Fort Myers 2-Pack Offering Memorandum.pdf | INVESTMENT OFFERING MEMORANDUM > Financial Overview | as_of 2023-10-26\n||||His|torical|Operatin|g Anal|ysis –|Fort M|yers Two P|ack|||||||\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n|**C/F BEFORE RESERVE** |**$4,083,578**|**41.9%**|**$55.39 **|**$17,015**|**$2,223,341**|**36.1%**|**$49.08**|**$9,264**|**$3,073,390**|**36.9%**|**$46.94 **|**$12,806**|**$4,446,886**|**40.4%**|**$63.12 **|**$18,529**|\n|Reserve for Replacement2|389,835|4.0%|5.29|1,624|246,312|4.0%|5.44|1,026|333,398|4.0%|5.09|1,389|439,869|4.0%|6.24|1,833|\n\nhtml__20-ohltown-rd-austintown-sale#2 | html/20-ohltown-rd-austintown-sale.html | Austintown Medical Center > Contact Us | as_of 2026-11-11\n*STANDARD OPERATING PROCEDURES FOR NEWMARK REPRESENTING A BUYER OF RESIDENTIAL REAL ESTATE Please be advised that prior to showing a purchaser a property: (1) we do not require identification from a prospective purchaser, (2) we do not require a purchaser to sign an exclusive brokerage agreement, and (3) we do not require a pre-approval for a mortgage loan in order to show a purchaser properties.\n\npdfs__Fort_Myers_2-Pack_Offering_Memorandum#77 | pdfs/Fort Myers 2-Pack Offering Memorandum.pdf | INVESTMENT OFFERING MEMORANDUM > Financial Overview | as_of 2023-10-26\n|Histo|rical Operatin|g Ana|lysis –|Courty|ard Fort M|yers|at I-7|5 and G|ulf Coast T|own C|enter|- Fort|Myers, FL||||\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n|**C/F BEFORE RESERVE**|**$2,676,321**|**44.1%**|**$63.57**|**$19,973**|**$1,663,938**|**40.2%**|**$55.02**|**$12,417**|**$2,024,539**|**39.6%**|**$54.75**|**$15,108**|**$2,883,576**|**42.7%**|**$71.28**|**$21,519**|\n|Reserve for Replacement2|242,984|4.0%|5.77|1,813|165,658|4.0%|5.48|1,236|204,560|4.0%|5.53|1,527|269,955|4.0%|6.67|2,015|\n\npdfs__gs05_6563_OASIS_AVENUE_-_TWENTYNINE_PALMS_CA_92277#7 | pdfs/gs05_6563 OASIS AVENUE - TWENTYNINE PALMS, CA 92277.pdf | 1 > <mark>HIGHLIGHTS</mark> | as_of 2024-05-15\n|**6563** **OASIS AVE** **Twentynine Palms**|Address|**5513** **ADOBE RD** **Twentynine Palms** **1**|**7382** **OLYMPIC RD** **Joshua Tree** **2**|**7386** **CONDALIA AVE** **Yucca Valley** **3**|**73874** **SOUTH SLOPE DR** **Twentynine Palms** **4**|**73840** **CACTUS DR** **Twentynine Palms** **5**|**73843** **SUNNYVALE DR** **Twentynine Palms** **6**|\n|---|---|---|---|---|---|---|---|\n|SUBJECT PROPERTY|Sale Date|Jan 2022|Sep 2022|Jul 2022|8/22/22|FOR SALE Listed 5/19/23|FOR SALE Listed 4/20/23|\n|Asking Price $1,000,000|Sale Price|$950,000|$949,000|$614,000|$735,000|$2,250,000|$4,918,000|\n|$111,111|Price/Unit|$118,750|$158,167|$183,750|$153,500|$150,000|$204,917|\n|9|Units|8|6|4|4|15|24|\n|1936|Year Built|1946|1984|1989|1985|1984|1990|\n|8.92|CAP %|5.90|1.63|3.95|6.56|3.35|5.23|\n|7.54|GRM|11.00|25.19|15.23|10.66|17.90|12.41|",
+      "attempt": null
+    }
+  ],
+  "tokens_in": 2332,
+  "tokens_out": 69,
+  "usd": 0.00039119999999999997,
+  "seconds": 2.5160000000032596
+}

@@ -1,0 +1,45 @@
+{
+  "search_corpus": {
+    "description": "Find passages in the corpus that can answer a document question. Use a short query naming the property and the fact. Do not use this for a greeting or for ordinary arithmetic.",
+    "params": {
+      "query": "Short text naming the property and the fact to find.",
+      "k": "Maximum number of passages to return. Use 5 unless fewer passages are enough."
+    }
+  },
+  "calculate": {
+    "description": "Evaluate one ordinary arithmetic expression, such as a product or a sum. Use it only for arithmetic. Do not use it for NOI, cap rate, cash-on-cash, equity multiple, or IRR. The placeholder shape is 2 * 1, which is not a property figure.",
+    "params": {
+      "expression": "One arithmetic expression. Numbers, parentheses, and min or max are allowed. Do not send a metric name."
+    }
+  },
+  "property_metrics": {
+    "description": "Compute one named property metric from numbers you already have. Use it for noi, cap rate, cash-on-cash, equity multiple, or a per-step irr. Do not use it for a plain sum or product. Placeholder inputs are 2 and 1, not a real property.",
+    "params": {
+      "operation": "One of noi, cap_rate, cash_on_cash, equity_multiple, or irr.",
+      "income": "Income for a noi operation. Omit it for every other operation.",
+      "operating_expenses": "Operating expenses for a noi operation. Omit it otherwise.",
+      "noi": "Net operating income for a cap_rate operation. Omit it otherwise.",
+      "price": "Price for a cap_rate operation. Omit it otherwise. Zero is rejected.",
+      "annual_pre_tax_cash_flow": "Annual pre-tax cash flow for cash_on_cash. Omit it otherwise.",
+      "equity_invested": "Equity invested for cash_on_cash or equity_multiple. Omit it otherwise.",
+      "total_distributions": "Total distributions for equity_multiple. Omit it otherwise.",
+      "cash_flows": "Explicit cash-flow list for irr. Index 0 is the initial outflow. Omit it otherwise.",
+      "period": "Label for an irr list: annual or monthly. It does not annualize the rate. Omit it otherwise."
+    }
+  },
+  "request_more_details": {
+    "description": "Ask the user for a detail the question does not contain. Use it only when a later instruction says that request is allowed. Do not use it to answer a document question.",
+    "params": {
+      "title": "Short title for the request.",
+      "body": "What is missing, in one or two sentences."
+    }
+  },
+  "submit_offer": {
+    "description": "Record an offer the user has already stated. Use it only when a later instruction says the offer may be submitted. Do not use it to compute a price or a metric.",
+    "params": {
+      "property": "The property the offer is for.",
+      "price": "The offer price the user stated.",
+      "terms": "The other terms the user stated."
+    }
+  }
+}

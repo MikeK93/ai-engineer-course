@@ -1,0 +1,99 @@
+"""OpenRouter chat via litellm. Public API: `LiteLlm`, `usd_cost`.
+
+Does not import core. Tool-call arguments stay the raw string the provider sent.
+`usd_cost` is USD for one call: token counts times the USD-per-million prices.
+"""
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import litellm
+
+from src.agent.domain.types import LlmReply, Message, ToolCall
+
+litellm.suppress_debug_info = True
+
+
+def usd_cost(tokens_in: int, tokens_out: int, price_in: float, price_out: float) -> float:
+    """USD for these token counts. Prices are USD per million tokens."""
+    return (tokens_in * price_in + tokens_out * price_out) / 1_000_000
+
+
+class LiteLlm:
+    """One model, one `chat` method. `complete` is litellm.completion unless a test replaces it."""
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        api_key: str | None = None,
+        complete: Callable[..., Any] | None = None,
+        timeout: float = 60,
+    ) -> None:
+        self._model = model
+        self._api_key = api_key
+        self._complete = complete or litellm.completion
+        self._timeout = timeout
+
+    def chat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
+        """One completion. `specs` are OpenAI function specs. An empty list sends no tools."""
+        kwargs: dict[str, Any] = {
+            "model": self._model,
+            "messages": [_message(item) for item in messages],
+            "temperature": 0,
+            "timeout": self._timeout,
+            "num_retries": 0,
+        }
+        if self._api_key:
+            kwargs["api_key"] = self._api_key
+        if specs:
+            kwargs["tools"] = specs
+            kwargs["tool_choice"] = "auto"
+        return _reply(self._complete(**kwargs))
+
+
+def _message(item: Message) -> dict[str, Any]:
+    if item.role == "tool":
+        return {"role": "tool", "tool_call_id": item.tool_call_id, "content": item.content}
+    payload: dict[str, Any] = {"role": item.role, "content": item.content}
+    if item.tool_calls:
+        payload["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            for call in item.tool_calls
+        ]
+        if not item.content:
+            payload["content"] = None
+    return payload
+
+
+def _reply(resp: Any) -> LlmReply:
+    message = resp.choices[0].message
+    usage = getattr(resp, "usage", None)
+    content = getattr(message, "content", None)
+    if isinstance(content, str) and not content.strip():
+        content = None
+    return LlmReply(
+        content=content,
+        tool_calls=_tool_calls(message),
+        tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
+        tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
+    )
+
+
+def _tool_calls(message: Any) -> list[ToolCall]:
+    raw = getattr(message, "tool_calls", None) or []
+    calls: list[ToolCall] = []
+    for item in raw:
+        function = item.function
+        arguments = function.arguments
+        if arguments is None:
+            arguments = ""
+        elif not isinstance(arguments, str):
+            arguments = json.dumps(arguments)
+        calls.append(ToolCall(id=str(item.id), name=str(function.name), arguments=arguments))
+    return calls

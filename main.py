@@ -184,6 +184,50 @@ def cmd_agent_lint(_args):
     raise SystemExit(agent_lint())
 
 
+def cmd_agent(args):
+    from src.agent.app.cli import agent_ask
+    from src.agent.app.wiring import build_agent
+
+    agent = build_agent()
+    try:
+        code = agent_ask(args.ask, agent=agent)
+    finally:
+        agent.close()
+    raise SystemExit(code)
+
+
+def cmd_agent_eval(args):
+    from datetime import datetime, timezone
+
+    from src.agent.adapters.trace_files import runs_dir, trace_path, write_trace
+    from src.agent.app.cli import TASKS
+    from src.agent.app.wiring import build_agent
+    from src.agent_eval.run import run_tasks
+    from src.agent_eval.task_schema import load_tasks
+
+    agent = build_agent()
+    try:
+        tag = args.tag or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        directory = runs_dir(tag)
+        only = [part.strip() for part in args.only.split(",")] if args.only else None
+
+        def write(task_id: str, repeat: int, trace) -> None:
+            write_trace(trace_path(directory, task_id, repeat), trace)
+
+        print(f"run: {directory}")
+        code = run_tasks(
+            agent.run,
+            load_tasks(TASKS),
+            repeat=args.repeat,
+            write=write,
+            available=agent.tool_names,
+            only=only,
+        )
+    finally:
+        agent.close()
+    raise SystemExit(code)
+
+
 def cmd_eval_retrieval(args):
     from src.rag_eval.retrieval_eval import run
 
@@ -432,6 +476,16 @@ def main():
 
     sub.add_parser("agent-lint", help="Check evals/agent_tasks.json for chunk ids, leaked answers, and tool names").set_defaults(
         fn=cmd_agent_lint)
+
+    p = sub.add_parser("agent", help="Ask one question with the tool-calling agent")
+    p.add_argument("--ask", required=True, help="One user question")
+    p.set_defaults(fn=cmd_agent)
+
+    p = sub.add_parser("agent-eval", help="Run agent tasks and write traces under evals/runs")
+    p.add_argument("--only", help="Comma-separated task ids or kinds, for example a09 or no_tool")
+    p.add_argument("--repeat", type=int, default=1, help="How many times to run each selected task")
+    p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
+    p.set_defaults(fn=cmd_agent_eval)
 
     p = sub.add_parser("eval-retrieval", help="[RAG] recall@k and MRR for each search config on the answerable test cases")
     p.add_argument("-k", type=int, default=5, help="Chunks retrieved per question")

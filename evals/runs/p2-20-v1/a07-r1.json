@@ -1,0 +1,55 @@
+{
+  "question": "What is the asking price of 1028 Johnson Street in Kingston, and what building size in square feet is listed for 5301 E 39th Ave in Denver?",
+  "answer": "The asking price for **1028 Johnson Street in Kingston** is **$1,189,900**.\n\nThe building size listed for **5301 E 39th Ave in Denver** is **51,410 square feet**.",
+  "stop": "answer",
+  "steps": [
+    {
+      "index": 1,
+      "kind": "model",
+      "name": "llm"
+    },
+    {
+      "index": 2,
+      "kind": "tool",
+      "name": "search_corpus"
+    },
+    {
+      "index": 3,
+      "kind": "tool",
+      "name": "search_corpus"
+    },
+    {
+      "index": 4,
+      "kind": "model",
+      "name": "llm"
+    }
+  ],
+  "tool_calls": [
+    {
+      "step": 1,
+      "name": "search_corpus",
+      "args": {
+        "query": "1028 Johnson Street, Kingston"
+      },
+      "status": "ok",
+      "ms": 843,
+      "result": "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0 | pdfs/1028+Johnson+Street+Listing+Brochure+(1)_compressed+(2).pdf | PROPERTY HIGHLIGHTS: | as_of 2026-08-10\nFOR SALE | 1028 JOHNSON STREET, KINGSTON\nASKING PRICE: $1,189,900\n\n- Excellent central Kingston location just minutes from Queen's University, Kingston General Hospital, downtown, and major shopping and amenities.\n- High-demand rental area with convenient access to public transit, parks, schools, and Kingston's largest employment and education hubs.\n- Current estimated annual NOI of $52,090.73 with ~33% upside\n- Potential for additional unit build-out in current storage room. Estimated $18,000 increase to gross income.\n- Units separately metered for electricity\n\npdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#1 | pdfs/1028+Johnson+Street+Listing+Brochure+(1)_compressed+(2).pdf | FOR SALE > BUILDING DETAILS | as_of 2026-08-10\n**ZONING** UR7 **CURRENT USE** 5 Residential Units **INTERIOR SQFT** est. 4700 **PROPERTY SIZE** 0.191 ac **SITE DIMENSIONS** ~100' x 82' **PIN** 360160116 **PARKING** 6 Surface **LEGAL** PT PARKLT 8 BTN YONGE ST **DESCRIPTION** & MOWAT AV PL 54 KINGSTON CITY AS IN FR285613; KINGSTON ; THE COUNTY OF FRONTENAC\n\n**YEAR BUILT** 1957 **ROOF SYSTEM** EPDM **WALL SYSTEM** Brick **HEAT SOURCE** NG Boiler **ELECTRICAL** Separately Metered **WINDOWS** Vinyl Separately Metered **HOT WATER** Electric Tanks **PLUMBING** Copper/PEX/ABS/Cast **PARKING LOT** Asphalt paved\n\n**EXTERIOR/MECHANICAL/COMMON:**\n\n**UNIT 4 (TWO BEDROOM)**\n\n**David Worsley** Salesperson c: **613.453.5436 David@axonproperties.ca**\n\n**Joel Malcolm** Salesperson c: **613.484.8555 Joel@axonproperties.ca**\n\npdfs__Equiton-EREID-Offering-Memorandum-and-Financials-EN-20240425#317 | pdfs/Equiton-EREID-Offering-Memorandum-and-Financials-EN-20240425.pdf | Sandstones Condo Trust (2257 Kingston Road, Toronto, Ontario) | as_of 2024-04-25\nZoning and other regulatory approvals with respect to the Sandstones Condominium have not yet been received. Zoning approval is expected to be received in 2024 and it is expected that the Sandstones Condominium will be substantially completed by the end of the approximately 5.33year period following the closing date of the Kingston Rd. Property. The development costs are estimated to be approximately $203 million.\n\npdfs__b0d07518-2a0c-4e0b-ad0a-83421417a6eb#16 | pdfs/b0d07518-2a0c-4e0b-ad0a-83421417a6eb.pdf | WHY SOUTH JOHNSON COUNTY > SOUTH JOHNSON COUNTY | as_of 2020-05-26\n|YEAR COMPLETIONS VACANCY (%) NET ABSORPTION RENT %|\n|---|\n\nSouth Johnson County average asking lease rates increased 12.1% over the last five years.\n\nThe South Johnson County direct occupancy is 100 basis points higher than the overall markets average direct occupancy rate.\n\nOver the last five years, the SJC submarket has posted over 850,000 square feet of positive net absorption, 33% of the metro-wide absorption.\n\n7 new office buildings have been completed in South Johnson County over the last 5 years\n\n|**Property**|**Size**|**Status**|\n|---|---|---|\n|Nall Corporate Center II|147,463 SF|100% Leased|\n|Overland One|121,615 SF|100% Leased|\n|CityPlace Corporate Center|120,268 SF|100% Leased|\n|Overland Two|106,676 SF|95% Leased|\n|Pinnacle Corporate Centre V|67,924 SF|100% Leased|\n|Terracon Headquarters|67,924 SF|100% Leased|\n|Maxuma Credit Union HQ|60,000 SF|100% Leased|\n|CityPlace Corporate Center I|120,000 SF|Under Construction|\n\nCONTACT US\nKEITH BAKER, CCIM First Vice President +1 816 968 5883 keith.baker@cbre.com CBRE\n\npdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#402 | pdfs/Centurion REIT Offering Memorandum April 2025 (August 2025_Final).pdf | St George Street | as_of 2025-05-01\nLocation: London (Ontario) Address: 83 St. George Street (13 townhouses), 87, 89, 91, 93, 95, 97, & 99 St. George Street, 149, 151, 163, & 165 Ann Street Type of Building: Student Residence Number of Suites: 24 townhouses (comprising 96 rental beds; 24 four-bdrms)\n\n205 Oxford Centre Apartments\nLocation: London (Ontario) Address: 205 Oxford Street East Type of Building: Student Residence (elevator) Number of Suites: 139 suites (comprising 220 rental beds; 53 one-bdrm and 86 two-bdrm)\n\nList of Properties (Student Residences)\n\nUniversity View\nLocation: Waterloo, Ontario Address: 173 King Street North Type of Building: Student residence (elevator) Number of Suites: 56 Suites (comprising of 219 rental beds; 1 one-bdrm, 1 two-bdrm, and 54 four-bdrm)\n\n18 James Street\nLocation: Waterloo, Ontario Address: 18 James Street North Type of Building: Student Number of Suites: 30 suites (comprising 150 rental beds; 30 five-bdrm)\n\n167 King Street North\nLocation: Waterloo, Ontario Address: 167 King Street North Type of Building: Student residence (elevator) Number of Suites: 41 Suites (comprising of 205 rental beds; 41 five-bdrm)\n\n168 King Street North\nLocation: Waterloo, Ontario Address: 168 King Street North Type of Building: Student residence (elevator) Number of Suites: 36 Suites (comprising of 176 rental beds; 1 one-bdrm and 35 five-bdrm)",
+      "attempt": null
+    },
+    {
+      "step": 1,
+      "name": "search_corpus",
+      "args": {
+        "query": "5301 E 39th Ave, Denver"
+      },
+      "status": "ok",
+      "ms": 500,
+      "result": "html__5301-e-39th-ave-denver-sale#0 | html/5301-e-39th-ave-denver-sale.html | 5301 E 39th Ave | as_of 2026-11-11\nFor Sale\nIndustrial\n\nShare Share this article to LinkedIn Share this article to X (Twitter) Share this article to Facebook Share this article with Email\n\nDenver, Colorado 80207\nProperty Size 51,410 sq ft Asking Price $6,500,000\n\nPricing\n\n| Asking Price | $6,500,000 |\n|---|---|\n\nBuilding Details\n\n| Property Type | Industrial |\n|---|---|\n| Building Size | 51,410 sq ft |\n| Lot Size | 1.88 acres |\n| Year Built | 1957 |\n| Building Class | C |\n| Floors | 1 |\n| Zoning | I-A, UO-2 |\n| Market | Denver |\n| Submarket | Quebec St |\n| County | Denver |\n\nDownload PDF Brochure\nExcellent location with easy access to I-70 & Colorado Blvd. Industrial Office/Warehouse for sale\n\nHighlights\n- Excellent location with easy access to I-70 & Colorado Blvd\n- Ideal for light manufacturing or distribution uses\n- Fenced parking area of +1/2 acre\n- Covered dock doors\n\nAvailable Space\nSize 51,410 sq ft Lease Rate $6.30 per sq ft/mo\nThanks for contacting us! We will be in touch shortly.\n\npdfs__gs01_33_Unit_Multifamily_Development#4 | pdfs/gs01_33 Unit Multifamily Development.pdf | OFFERING SUMMARY | as_of 2017-10\nINVESTMENT OVERVIEW\nMarcus & Millichap is pleased to present this offering for the sale of the development of 33 units located at 9850 E. Girard Avenue, Denver, CO 80231. The develpoment consists of 34,076 SF of land, fully entitled and ready to develop 33 units of multifamily, located right off of Hampden Avenue and Havana Street in Denver, CO. The property has been fully vetted and entitled for the proposed develpoment. The proximity to the Denver Tech Center, the University of Denver and Cherry Creek, with quick access to both I-25 and I-225, make this a fantastic location for workforce, student or young professional housing.\n\nThe proposed development would be 33 units (24 two bed/two bath, 3 two bed/1.5 bath, 6 one bed/one bath). All units are proposed to have their own washer/dryer hookups, a patio/balcony, 9-10 foot ceilings and covered parking for some. The building would be fully enclosed and have an elevator, an amenity that is unique to the area. The proposed development would be the first new development in the area in over 25 years.\n\nLocation and Market Overview\n\nhtml__5301-e-39th-ave-denver-sale#1 | html/5301-e-39th-ave-denver-sale.html | 5301 E 39th Ave > Contact Us | as_of 2026-11-11\n*STANDARD OPERATING PROCEDURES FOR NEWMARK REPRESENTING A BUYER OF RESIDENTIAL REAL ESTATE Please be advised that prior to showing a purchaser a property: (1) we do not require identification from a prospective purchaser, (2) we do not require a purchaser to sign an exclusive brokerage agreement, and (3) we do not require a pre-approval for a mortgage loan in order to show a purchaser properties.\n\npdfs__gs01_33_Unit_Multifamily_Development#8 | pdfs/gs01_33 Unit Multifamily Development.pdf | MAJOR AREA EMPLOYERS & WORK FORCE > Denver County Major Employers | as_of 2017-10\n- U.S. Government • Kaiser Permanente\n- State of Colorado\n- University of Colorado Systems\n- Denver Public Schools\n- City & County of Denver\n- HealthONE Corporation\n- SCL Health System\n- Lockheed Martin Corporation\n- CenturyLink\n- Centura Health\n- Denver Health\n- Comcast Corporation\n- Frontier Airlines\n- Children’s Hospital Colorado\n- United Airlines\n- Wells Fargo Bank\n- DISH Network\n- IBM Corporation\n- • Ball Corporation\n\n“Denver is the number one place for business & careers.”\n\n-Forbes\n\npdfs__gs01_33_Unit_Multifamily_Development#0 | pdfs/gs01_33 Unit Multifamily Development.pdf | 33 Unit Multifamily Development, 9850 East Girard Avenue, Denver, CO - Offering Memorandum > page 1 | as_of 2017-10\n33 Unit Multifamily Development 9850 EAST GIRARD AVENUE | DENVER, CO 80231 Offering Memorandum October 2017",
+      "attempt": null
+    }
+  ],
+  "tokens_in": 3366,
+  "tokens_out": 107,
+  "usd": 0.0005691,
+  "seconds": 4.453000000037719
+}

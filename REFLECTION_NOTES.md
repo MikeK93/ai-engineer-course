@@ -79,3 +79,37 @@ No-answer probes (absent, not part of the 12): `helipad` and `electric-scooter` 
 - P2.12 | asked: check limits before every model call, and record `stop` plus token and usd totals | agent: construction failed first on the unknown `limits` argument. A model that only searches stops with `max_steps` after 2 calls (5 scripted replies were available). Tokens are 200 in and 20 out. usd uses the prices passed in, USD per million tokens | rewritten: | verified: `tests/agent/test_loop.py`
 - P2.13 | asked: on a limit stop, a code-made partial answer names the limit and the retrieved chunk text, with no extra model call | agent: the trace answer was `None` first. "check all documents" now stops with a non-empty answer that contains `max_steps`, `html__all-docs#0`, and the rent-roll sentence. The model was called twice, not a third time. P2.14 not started | rewritten: | verified: `pytest tests/agent -q` 104 passed
 - review P2.7–P2.13 | asked: block a third identical tool call before it runs, and record every model call and every executed tool call as a trace step | agent: `repeat_blocked` stops the loop with `max_repeats` and the code-written partial answer; the extra call is not executed and is not a tool step. Search then answer is model, tool, model. A timed-out tool still leaves its daemon thread. P2.14 not started | rewritten: | verified: `pytest tests/agent -q` 108 passed
+- P2.14 | asked: litellm adapter and a cost formula from the price constants; live smoke skipped unless asked | agent: `usd_cost` is tokens times USD per million. The suite does not call OpenRouter. Live smoke stays skipped unless `AGENT_LIVE_LLM=1` | rewritten: | verified: `tests/agent/test_llm_live.py` (2 passed, 1 skipped)
+- P2.15 | asked: corpus adapter returns `SearchHit` and closes the retriever | agent: a stub retriever is closed after a hit and after a raised search. One local query for "asking price 1028 Johnson Street" returned 1 hit, `pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0`. No OpenRouter call | rewritten: | verified: `tests/agent/test_corpus_search.py`; live query above
+- P2.16 | asked: interim local `search_corpus` port, with `calculate` arithmetic | agent: the port formats chunk id, source, section, as_of, and text. `__import__('os')` comes back as `ERROR:` text. `property_metrics` was not part of this step | rewritten: | verified: `tests/agent/test_local_tools.py`
+- P2.16a | asked: register `property_metrics` and map errors to `ERROR:` text | agent: noi 120 and 45 returns `75`. Price 0 starts `ERROR: zero_price`. Monthly IRR of `[-100, 60, 60]` names `monthly` and stays the per-step rate. `search_corpus` text is unchanged. `loop.py` was not edited | rewritten: | verified: `tests/agent/test_local_tools.py`
+- P2.17 | asked: composition root and `agent --ask` | agent: `build_agent` is the only place that names the litellm client, the corpus adapter, and the local tools. Each `run` builds a new tool deadline. Offline test prints steps and the answer with a fake model. Live ask not run | rewritten: | verified: `tests/agent/test_wiring.py`; `python main.py agent --help`
+- P2.18 | asked: `agent-eval --only` writes `evals/runs/<tag>/<task>-r<k>.json` | agent: the runner calls the same `run(question)` as the CLI and does not import adapters. `--only no_tool` matches the kind, so a09 and a10 are written, and each trace has `stop`. Live runner not executed | rewritten: | verified: `tests/agent/test_runner.py`
+- P2.19 | asked: prompts v2 with the tool split, citations, a search budget of 2, and neutral placeholders | agent: descriptions are at least 10 words. `property_metrics` is not told to search. Example numbers are 2 and 1, not corpus figures. v1 was left weak | rewritten: | verified: `tests/agent/test_registry.py`
+- P2.20 v1 vs v2 | asked: same 5 tasks on v1 and on v2 | agent: v1 only, default prompt, tag `p2-20-v1`. Traces are `evals/runs/p2-20-v1/a01-r1.json`, `a05-r1.json`, `a09-r1.json`, `a07-r1.json`, `a11-r1.json`. Stops: a01 `max_seconds`, a05 `answer` pass, a09 `answer` pass, a07 `answer` pass with two searches, a11 `answer` not pass. v2 was not run. This note does not say v2 is better | rewritten: | verified: those five trace files
+- P2.20 max_steps=2 | asked: the same 5 tasks with `AGENT_MAX_STEPS=2` | agent: not run live. Offline, that cap stops after one model step and one tool step and the partial answer is written by code. The open question is a07, which wants two searches and will not fit. Command below | rewritten: | verified: `test_prompt_v2_and_max_steps_come_from_the_environment`; live not run
+- P2.20 calculate off | asked: the same 5 tasks with calculate removed | agent: not run live. The spec list then has `search_corpus` and `property_metrics` only. The open question is a05: the model cannot divide with `calculate`. Command below | rewritten: | verified: wiring test; live not run
+
+Live commands. The v1 eval below was run. The live smoke, the one-off search, `agent --ask`, v2, `max_steps=2`, and calculate-off were not:
+
+```
+$env:AGENT_LIVE_LLM = "1"
+.venv\Scripts\python.exe -m pytest tests/agent/test_llm_live.py -q -k live
+
+.venv\Scripts\python.exe -c "from src.agent.adapters.corpus_search import open_index, search_corpus; index = open_index();
+try:
+    hits = search_corpus(index, 'asking price 1028 Johnson Street', k=1); print(len(hits), hits[0].chunk_id if hits else 'none')
+finally:
+    index.close()"
+
+.venv\Scripts\python.exe main.py agent --ask "What is the asking price of 1028 Johnson Street in Kingston?"
+
+$env:AGENT_PROMPT = "v1"; $env:AGENT_CALCULATE = "1"; Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue
+.venv\Scripts\python.exe main.py agent-eval --only a01,a05,a09,a07,a11 --repeat 1 --tag p2-20-v1
+$env:AGENT_PROMPT = "v2"
+.venv\Scripts\python.exe main.py agent-eval --only a01,a05,a09,a07,a11 --repeat 1 --tag p2-20-v2
+$env:AGENT_MAX_STEPS = "2"
+.venv\Scripts\python.exe main.py agent-eval --only a01,a05,a09,a07,a11 --repeat 1 --tag p2-20-steps2
+Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue; $env:AGENT_CALCULATE = "off"
+.venv\Scripts\python.exe main.py agent-eval --only a01,a05,a09,a07,a11 --repeat 1 --tag p2-20-no-calc
+```

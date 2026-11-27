@@ -89,3 +89,40 @@ def test_v1_descriptions_load_including_property_metrics():
     assert "weak" in changelog
     assert "request_more_details" in changelog
     assert "submit_offer" in changelog
+
+
+def test_v2_descriptions_are_at_least_ten_words_and_name_the_split():
+    from src.agent.adapters.local_tools import SEARCH_CORPUS
+    from src.agent.tools.calculate import CALCULATE
+    from src.agent.tools.property_metrics import PROPERTY_METRICS
+
+    data = load_descriptions("v2")
+    assert set(data) == {
+        "search_corpus",
+        "calculate",
+        "property_metrics",
+        "request_more_details",
+        "submit_offer",
+    }
+    for name, entry in data.items():
+        assert len(entry["description"].split()) >= 10, name
+    specs = build_specs([SEARCH_CORPUS, CALCULATE, PROPERTY_METRICS], data)
+    assert [item["function"]["name"] for item in specs] == [
+        "search_corpus",
+        "calculate",
+        "property_metrics",
+    ]
+    system = (ROOT / "prompts" / "agent" / "v2" / "system.txt").read_text(encoding="utf-8")
+    folded = " ".join(system.lower().split())
+    assert "calculate" in folded and "arithmetic" in folded
+    assert "property_metrics" in folded
+    assert "cite the chunk ids" in folded
+    assert "at most 2" in folded
+    assert "do not put an irr" in folded and "calculate" in folded
+    assert "search" not in data["property_metrics"]["description"].lower()
+    blob = system + json.dumps(data)
+    for leaked in ("1189900", "237980", "158410", "7937", "36.68", "126000", "51410"):
+        assert leaked not in blob
+    changelog = (ROOT / "prompts" / "agent" / "CHANGELOG.md").read_text(encoding="utf-8").lower()
+    assert "v2" in changelog
+    assert "neutral" in changelog

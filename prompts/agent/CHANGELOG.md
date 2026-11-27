@@ -5,8 +5,11 @@ Descriptions and system prompts for the agent. Later versions are compared on th
 ## System prompts (`prompts/agent/vN/system.txt`)
 
 - v1: one line telling the model to use the tools when needed. Deliberately weak baseline.
+- v2: when to search and when not to, a search budget of at most 2, the split between arithmetic (`calculate`) and named metrics (`property_metrics`), and the rule to cite the chunk ids and the tool result. Example numbers are the neutral placeholders 2 and 1.
 
 ## Tool descriptions (`prompts/agent/tools-vN.json`)
 
 - v1: one-line descriptions for `search_corpus`, `calculate`, `property_metrics`, `request_more_details`, and `submit_offer`. Parameter texts repeat the parameter name. Deliberately weak baseline.
 - v1: `request_more_details` asks for more details, and `submit_offer` records an offer. Still weak.
+- v2: when and when not, argument formats, and the same neutral placeholders. `calculate` is ordinary arithmetic. `property_metrics` is the named metrics and is not told to search. Copy numbers from `search_corpus` chunks. Do not put IRR into a `calculate` expression. `period` is a label and does not annualize.
+- P2.20: the v1 baseline was run (`evals/runs/p2-20-v1/`). The v2 run, the `max_steps=2` run, and the calculate-off run were not executed. This file does not say which prompt wins. The commands and the notes are in `REFLECTION_NOTES.md`.

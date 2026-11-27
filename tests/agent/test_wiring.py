@@ -1,0 +1,273 @@
+"""Composition root with a fake model. No network and no index."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from src.agent.adapters.corpus_search import SearchHit
+from src.agent.app.cli import agent_ask
+from src.agent.app.config import PRICE_IN, PRICE_OUT
+from src.agent.app.wiring import build_agent
+from src.agent.adapters.llm_litellm import usd_cost
+from src.agent.domain.types import LlmReply, ToolCall
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def now(self) -> float:
+        return self.t
+
+
+class _Answer:
+    def __init__(self) -> None:
+        self.system = ""
+        self.specs: list = []
+
+    def chat(self, messages, specs):
+        self.system = messages[0].content
+        self.specs = specs
+        if not any(message.role == "tool" for message in messages):
+            return LlmReply(
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="search_corpus", arguments='{"query": "price"}')],
+                tokens_in=10,
+                tokens_out=2,
+            )
+        return LlmReply(content="The price is 2.", tool_calls=[], tokens_in=8, tokens_out=3)
+
+
+def _search(query: str, k: int) -> list[SearchHit]:
+    return [SearchHit("html__doc#0", "om.pdf", "Summary", "2024-01-01", "The price is 2.")]
+
+
+def test_one_question_prints_steps_and_the_answer(capsys):
+    llm = _Answer()
+    agent = build_agent(llm=llm, search=_search, clock=_Clock(), environ={}, prompt_version="v1")
+    assert agent_ask("What is the price?", agent=agent) == 0
+    out = capsys.readouterr().out
+    assert "// STEP#1: model llm" in out
+    assert "// STEP#2: tool search_corpus" in out
+    assert "// STEP#3: model llm" in out
+    assert "// STOP: answer" in out
+    assert "ANSWER: The price is 2." in out
+    assert "You are a helpful real-estate assistant." in llm.system
+    assert usd_cost(18, 5, PRICE_IN, PRICE_OUT) > 0
+
+
+def test_each_question_gets_a_fresh_tool_deadline():
+    clock = _Clock()
+    llm = _Answer()
+    agent = build_agent(llm=llm, search=_search, clock=clock, environ={}, prompt_version="v1")
+    first = agent.run("What is the price?")
+    clock.t = 10_000
+    second = agent.run("What is the price?")
+    assert first.stop == "answer"
+    assert second.stop == "answer"
+    assert second.tool_calls[0].status == "ok"
+    assert second.usd == usd_cost(second.tokens_in, second.tokens_out, PRICE_IN, PRICE_OUT)
+
+
+def test_prompt_v2_and_max_steps_come_from_the_environment():
+    llm = _Answer()
+    agent = build_agent(
+        llm=llm,
+        search=_search,
+        clock=_Clock(),
+        environ={"AGENT_PROMPT": "v2", "AGENT_MAX_STEPS": "2", "AGENT_CALCULATE": "off"},
+    )
+    trace = agent.run("What is the price?")
+    assert "at most 2" in llm.system
+    assert "calculate" not in [spec["function"]["name"] for spec in llm.specs]
+    assert trace.stop == "max_steps"
+    assert [step.kind for step in trace.steps] == ["model", "tool"]
+
+
+def test_calculate_can_be_omitted_from_the_specs():
+    llm = _Answer()
+    agent = build_agent(
+        llm=llm,
+        search=_search,
+        clock=_Clock(),
+        environ={"AGENT_CALCULATE": "off"},
+        prompt_version="v1",
+    )
+    agent.run("What is the price?")
+    names = [spec["function"]["name"] for spec in llm.specs]
+    assert names == ["search_corpus", "property_metrics"]
+    assert agent.tool_names == {"search_corpus", "property_metrics"}
+
+
+class _Hit:
+    def __init__(self, text: str) -> None:
+        self.chunk = {
+            "chunk_id": "html__doc#0",
+            "source": "om.pdf",
+            "section": "Summary",
+            "as_of": "2024-01-01",
+            "text": text,
+        }
+
+
+class _OpenIndex:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+        self.closed = False
+
+    def search(self, query: str, k: int):
+        self.queries.append(query)
+        if query.startswith("boom"):
+            raise RuntimeError("down")
+        return [_Hit(query)]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _ByQuestion:
+    """Two searches for `twice`, one search otherwise, then an answer."""
+
+    def chat(self, messages, specs):
+        question = next(message.content for message in messages if message.role == "user")
+        done = [message for message in messages if message.role == "tool"]
+        want = 2 if question == "twice" else 1
+        if len(done) < want:
+            n = len(done) + 1
+            return LlmReply(
+                content=None,
+                tool_calls=[
+                    ToolCall(
+                        id=f"{question}-{n}",
+                        name="search_corpus",
+                        arguments=json.dumps({"query": f"{question}-{n}"}),
+                    )
+                ],
+                tokens_in=1,
+                tokens_out=1,
+            )
+        return LlmReply(content="done", tool_calls=[], tokens_in=1, tokens_out=1)
+
+
+def _opener(opened: list[_OpenIndex]):
+    def open_one() -> _OpenIndex:
+        index = _OpenIndex()
+        opened.append(index)
+        return index
+
+    return open_one
+
+
+def test_one_question_that_searches_twice_opens_the_index_once():
+    opened: list[_OpenIndex] = []
+    agent = build_agent(
+        llm=_ByQuestion(),
+        opener=_opener(opened),
+        clock=_Clock(),
+        environ={},
+        prompt_version="v1",
+    )
+    first = agent.run("twice")
+    assert first.stop == "answer"
+    assert [call.name for call in first.tool_calls] == ["search_corpus", "search_corpus"]
+    assert len(opened) == 1
+    assert opened[0].queries == ["twice-1", "twice-2"]
+    assert opened[0].closed is False
+    second = agent.run("second task")
+    assert second.stop == "answer"
+    assert len(opened) == 1
+    assert opened[0].queries == ["twice-1", "twice-2", "second task-1"]
+    assert opened[0].closed is False
+    agent.close()
+    assert opened[0].closed is True
+    agent.reopen()
+    assert len(opened) == 2
+    assert opened[0].closed is True
+    assert opened[1].closed is False
+    agent.run("after reopen")
+    assert opened[1].queries == ["after reopen-1"]
+    assert len(opened) == 2
+    agent.close()
+    assert opened[1].closed is True
+
+
+class _Recover:
+    def chat(self, messages, specs):
+        done = [message for message in messages if message.role == "tool"]
+        if not done:
+            query = "boom-1"
+        elif len(done) == 1:
+            query = "rent"
+        else:
+            return LlmReply(content="recovered", tool_calls=[], tokens_in=1, tokens_out=1)
+        return LlmReply(
+            content=None,
+            tool_calls=[ToolCall(id=f"c{len(done) + 1}", name="search_corpus", arguments=json.dumps({"query": query}))],
+            tokens_in=1,
+            tokens_out=1,
+        )
+
+
+def test_a_search_error_does_not_close_or_reopen_the_index():
+    opened: list[_OpenIndex] = []
+    agent = build_agent(
+        llm=_Recover(),
+        opener=_opener(opened),
+        clock=_Clock(),
+        environ={},
+        prompt_version="v1",
+    )
+    trace = agent.run("recover")
+    assert len(opened) == 1
+    assert opened[0].closed is False
+    assert opened[0].queries == ["boom-1", "rent"]
+    assert trace.tool_calls[0].status == "error"
+    assert trace.tool_calls[0].result.startswith("ERROR:")
+    assert trace.tool_calls[1].status == "ok"
+    assert trace.stop == "answer"
+    agent.close()
+
+
+def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
+    from main import cmd_agent_eval
+    from src.agent.domain.trace import Trace
+
+    built = []
+
+    class _Agent:
+        def __init__(self) -> None:
+            self.tool_names = {"search_corpus", "calculate", "property_metrics"}
+            self.runs = 0
+            self.closed = False
+
+        def run(self, question: str) -> Trace:
+            self.runs += 1
+            return Trace(question=question, answer="hello", stop="answer")
+
+        def close(self) -> None:
+            self.closed = True
+
+    def factory(**_kwargs):
+        agent = _Agent()
+        built.append(agent)
+        return agent
+
+    def runs(tag, root=None):
+        assert tag == "open-once"
+        return tmp_path
+
+    def real_open():
+        raise AssertionError("the eval opened a real index")
+
+    monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
+    monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
+    monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", runs)
+    with pytest.raises(SystemExit) as caught:
+        cmd_agent_eval(SimpleNamespace(only="a09,a10", repeat=1, tag="open-once"))
+    assert caught.value.code == 0
+    assert len(built) == 1
+    assert built[0].runs == 2
+    assert built[0].closed is True
+    assert (tmp_path / "a09-r1.json").is_file()
+    assert (tmp_path / "a10-r1.json").is_file()

@@ -1,0 +1,65 @@
+"""Run tasks through the same `run(question)` the CLI uses. Public API: `run_tasks`.
+
+Does not import adapters or construct the model. The caller writes each trace.
+`--only` values match a task id or a task kind, so `no_tool` selects that kind
+and `a09` selects that id.
+"""
+
+from collections.abc import Callable, Sequence
+from typing import Protocol
+
+from src.agent.domain.trace import Trace
+from src.agent_eval.score import score
+
+
+class _Task(Protocol):
+    id: str
+    kind: str
+    question: str
+
+    def model_dump(self) -> dict:
+        """The scorer reads a plain dict."""
+
+
+def run_tasks(
+    run_question: Callable[[str], Trace],
+    tasks: Sequence[_Task],
+    *,
+    repeat: int,
+    write: Callable[[str, int, Trace], None],
+    available: set[str],
+    only: Sequence[str] | None = None,
+) -> int:
+    """Run the selected tasks `repeat` times. Returns 1 when a trace has an empty stop."""
+    if repeat < 1:
+        raise ValueError("repeat must be at least 1")
+    chosen = _select(tasks, only)
+    if not chosen:
+        print("no tasks")
+        return 1
+    rows: list[tuple[str, int, str, bool, str]] = []
+    missing = False
+    for task in chosen:
+        for k in range(1, repeat + 1):
+            trace = run_question(task.question)
+            write(task.id, k, trace)
+            if not trace.stop:
+                missing = True
+            scored = score(trace, task.model_dump(), available)
+            used = ",".join(scored["used"]) or "-"
+            rows.append((task.id, k, trace.stop, bool(scored["pass"]), used))
+    _print_table(rows)
+    return 1 if missing else 0
+
+
+def _select(tasks: Sequence[_Task], only: Sequence[str] | None) -> list[_Task]:
+    if not only:
+        return list(tasks)
+    wanted = {item.strip() for item in only if item.strip()}
+    return [task for task in tasks if task.id in wanted or task.kind in wanted]
+
+
+def _print_table(rows: list[tuple[str, int, str, bool, str]]) -> None:
+    print(f"{'id':<8} {'r':>2} {'stop':<12} {'pass':<5} tools")
+    for task_id, repeat, stop, passed, used in rows:
+        print(f"{task_id:<8} {repeat:>2} {stop:<12} {str(passed):<5} {used}")
