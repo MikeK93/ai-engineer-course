@@ -1,11 +1,13 @@
 """Fault plan and a ToolPort that injects it. Public API: `FaultEntry`, `FaultPlan`, `parse_faults`, `FaultyTools`, `ServiceUnavailable`.
 
 `FAULTS` is a comma-separated list. Each item is a fault name, or `tool:fault`.
-Names are `timeout`, `503`, `429`, `schema`, and `dup`.
+Names are `timeout`, `503`, `429`, `schema`, and `dupe`.
 `FAULT_FIRST_N` is how many matching calls fail. Leave it unset and every matching call fails.
 A tool-specific item wins over a bare name. Several bare names stay in order; the first one applies.
 `FaultyTools` is a ToolPort. Timeout sleeps past the deadline. 503 and 429 raise `ServiceUnavailable`.
 `schema` renames `as_of` to `date` in a JSON result.
+`dupe` calls the inner tool, drops that result, and calls it again. The second
+call still goes through the tool, so a ticket's idempotency key still applies.
 """
 
 import json
@@ -17,7 +19,7 @@ from dataclasses import dataclass
 from src.agent.domain.ports import Clock, ToolPort
 from src.agent.domain.types import ToolOutcome
 
-_NAMES = frozenset({"timeout", "503", "429", "schema", "dup"})
+_NAMES = frozenset({"timeout", "503", "429", "schema", "dupe"})
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,9 @@ class FaultyTools:
             raise ServiceUnavailable(int(fault))
         if fault == "schema":
             return _rename_as_of(self._inner.call(name, args, deadline))
+        if fault == "dupe":
+            self._inner.call(name, args, deadline)
+            return self._inner.call(name, args, deadline)
         raise ValueError(f"fault {fault!r} is not injected here")
 
     def _budget_open(self) -> bool:

@@ -143,6 +143,113 @@ def test_calculate_and_property_metrics_stay_plain_text():
         assert trace.tool_calls[0].result == expected
 
 
+def test_read_only_drops_side_effect_tools_from_the_specs():
+    hidden = _Answer()
+    read_only = build_agent(
+        llm=hidden,
+        search=_search,
+        clock=_Clock(),
+        environ={},
+        prompt_version="v1",
+        autonomy="read_only",
+    )
+    read_only.run("What is the price?")
+    hidden_names = [spec["function"]["name"] for spec in hidden.specs]
+    assert "search_corpus" in hidden_names
+    assert "request_more_details" not in hidden_names
+    assert "request_more_details" not in read_only.tool_names
+
+    shown = _Answer()
+    confirming = build_agent(
+        llm=shown,
+        search=_search,
+        clock=_Clock(),
+        environ={},
+        prompt_version="v1",
+        autonomy="confirm",
+    )
+    confirming.run("What is the price?")
+    shown_names = [spec["function"]["name"] for spec in shown.specs]
+    assert "request_more_details" in shown_names
+    assert "request_more_details" in confirming.tool_names
+
+
+def test_declined_confirm_blocks_the_ticket_and_skips_the_ledger(tmp_path):
+    call = ToolCall(
+        id="c1",
+        name="request_more_details",
+        arguments=json.dumps({"title": "Rent roll", "body": "Need it."}),
+    )
+    asked: list[tuple[str, dict]] = []
+
+    def confirm(name, args):
+        asked.append((name, dict(args)))
+        return False
+
+    agent = build_agent(
+        llm=_Once(call),
+        search=_search,
+        clock=_Clock(),
+        environ={"TICKETS_PATH": str(tmp_path / "tickets.jsonl")},
+        prompt_version="v1",
+        autonomy="confirm",
+        confirm=confirm,
+    )
+    trace = agent.run("File a details request.")
+    assert asked == [("request_more_details", {"title": "Rent roll", "body": "Need it."})]
+    assert trace.tool_calls[0].status == "blocked"
+    assert trace.tool_calls[0].result == "NOT DONE: request_more_details was not done. Do not retry."
+    assert trace.tool_calls[0].attempts == []
+    assert not (tmp_path / "tickets.jsonl").exists()
+
+
+def test_default_autonomy_is_confirm_and_declines_without_a_yes(tmp_path):
+    call = ToolCall(
+        id="c1",
+        name="request_more_details",
+        arguments=json.dumps({"title": "Rent roll", "body": "Need it."}),
+    )
+    agent = build_agent(
+        llm=_Once(call),
+        search=_search,
+        clock=_Clock(),
+        environ={"TICKETS_PATH": str(tmp_path / "tickets.jsonl")},
+        prompt_version="v1",
+    )
+    trace = agent.run("File a details request.")
+    assert "request_more_details" in agent.tool_names
+    assert trace.tool_calls[0].status == "blocked"
+    assert trace.tool_calls[0].result.startswith("NOT DONE:")
+    assert not (tmp_path / "tickets.jsonl").exists()
+
+
+def test_set_confirm_replaces_the_callable_the_guard_reads(tmp_path):
+    call = ToolCall(
+        id="c1",
+        name="request_more_details",
+        arguments=json.dumps({"title": "Rent roll", "body": "Need it."}),
+    )
+    ledger = tmp_path / "tickets.jsonl"
+    agent = build_agent(
+        llm=_Once(call),
+        search=_search,
+        clock=_Clock(),
+        environ={"TICKETS_PATH": str(ledger)},
+        prompt_version="v1",
+        autonomy="confirm",
+        confirm=lambda name, args: True,
+    )
+    allowed = agent.run("File a details request.")
+    assert allowed.tool_calls[0].status == "ok"
+    assert allowed.tool_calls[0].result == "created"
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
+    agent.set_confirm(lambda name, args: False)
+    declined = agent.run("File a details request.")
+    assert declined.tool_calls[0].status == "blocked"
+    assert declined.tool_calls[0].result.startswith("NOT DONE:")
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
+
+
 def test_calculate_can_be_omitted_from_the_specs():
     llm = _Answer()
     agent = build_agent(
@@ -154,8 +261,8 @@ def test_calculate_can_be_omitted_from_the_specs():
     )
     agent.run("What is the price?")
     names = [spec["function"]["name"] for spec in llm.specs]
-    assert names == ["search_corpus", "property_metrics"]
-    assert agent.tool_names == {"search_corpus", "property_metrics"}
+    assert names == ["search_corpus", "property_metrics", "request_more_details"]
+    assert agent.tool_names == {"search_corpus", "property_metrics", "request_more_details"}
 
 
 class _Hit:
@@ -331,6 +438,36 @@ def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
     assert (tmp_path / "a10-r1.json").is_file()
 
 
+def test_agent_eval_installs_confirm_from_the_task(monkeypatch, tmp_path):
+    from main import cmd_agent_eval
+    from src.agent.domain.trace import Trace
+
+    answers: list[bool] = []
+
+    class _Agent:
+        tool_names = {"search_corpus", "calculate", "property_metrics"}
+
+        def set_confirm(self, confirm) -> None:
+            answers.append(confirm("request_more_details", {"title": "Rent roll"}))
+
+        def run(self, question: str) -> Trace:
+            return Trace(question=question, answer="hello", stop="answer")
+
+        def close(self) -> None:
+            return None
+
+    def real_open():
+        raise AssertionError("the eval opened a real index")
+
+    monkeypatch.setattr("src.agent.app.wiring.build_agent", lambda **_kwargs: _Agent())
+    monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
+    monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", lambda tag, root=None: tmp_path)
+    with pytest.raises(SystemExit) as caught:
+        cmd_agent_eval(SimpleNamespace(only="a09", repeat=1, tag="scripted", autonomy="confirm"))
+    assert caught.value.code == 0
+    assert answers == [False]
+
+
 def _instant_pause(monkeypatch) -> None:
     """The policy still asks to sleep. This test does not wait out the backoff."""
     monkeypatch.setattr("src.agent.core.retry.time.sleep", lambda _delay: None)
@@ -384,6 +521,7 @@ def test_side_effect_spec_is_not_retried(monkeypatch):
         clock=_Clock(),
         environ={"FAULTS": "503"},
         prompt_version="v1",
+        autonomy="auto",
     )
     trace = agent.run("What is the price?")
     call = trace.tool_calls[0]

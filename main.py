@@ -185,10 +185,10 @@ def cmd_agent_lint(_args):
 
 
 def cmd_agent(args):
-    from src.agent.app.cli import agent_ask
+    from src.agent.app.cli import agent_ask, confirm_cli
     from src.agent.app.wiring import build_agent
 
-    agent = build_agent()
+    agent = build_agent(autonomy=args.autonomy, confirm=confirm_cli)
     try:
         code = agent_ask(args.ask, agent=agent)
     finally:
@@ -205,7 +205,7 @@ def cmd_agent_eval(args):
     from src.agent_eval.run import run_tasks
     from src.agent_eval.task_schema import load_tasks
 
-    agent = build_agent()
+    agent = build_agent(autonomy=getattr(args, "autonomy", "confirm"))
     try:
         tag = args.tag or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         directory = runs_dir(tag)
@@ -222,6 +222,7 @@ def cmd_agent_eval(args):
             write=write,
             available=agent.tool_names,
             only=only,
+            set_confirm=getattr(agent, "set_confirm", None),
         )
     finally:
         agent.close()
@@ -477,12 +478,32 @@ def main():
     sub.add_parser("agent-lint", help="Check evals/agent_tasks.json for chunk ids, leaked answers, and tool names").set_defaults(
         fn=cmd_agent_lint)
 
-    p = sub.add_parser("agent", help="Ask one question with the tool-calling agent")
+    p = sub.add_parser(
+        "agent",
+        help="Ask one question with the tool-calling agent",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
     p.add_argument("--ask", required=True, help="One user question")
+    p.add_argument(
+        "--autonomy",
+        default="confirm",
+        choices=["read_only", "confirm", "auto"],
+        help="read_only drops side effects, confirm asks, auto does not ask",
+    )
     p.set_defaults(fn=cmd_agent)
 
-    p = sub.add_parser("agent-eval", help="Run agent tasks and write traces under evals/runs")
+    p = sub.add_parser(
+        "agent-eval",
+        help="Run agent tasks and write traces under evals/runs",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
     p.add_argument("--only", help="Comma-separated task ids or kinds, for example a09 or no_tool")
+    p.add_argument(
+        "--autonomy",
+        default="confirm",
+        choices=["read_only", "confirm", "auto"],
+        help="read_only drops side effects, confirm asks, auto does not ask",
+    )
     p.add_argument("--repeat", type=int, default=1, help="How many times to run each selected task")
     p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
     p.set_defaults(fn=cmd_agent_eval)

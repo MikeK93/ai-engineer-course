@@ -1,8 +1,11 @@
 """Console trace: one block per step, with the tool result under that step."""
 
 import json
+import sys
 
-from src.agent.app.cli import agent_ask
+import pytest
+
+from src.agent.app.cli import agent_ask, confirm_cli
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 
 
@@ -100,3 +103,68 @@ def test_tool_calls_attach_in_order_and_a_missing_call_prints_the_step_only(caps
         "// STOP: max_steps\n"
         "ANSWER: \n"
     )
+
+
+def test_confirm_cli_accepts_only_y_or_yes(monkeypatch, capsys):
+    answers = iter(["y", "", "N", "yes", "yeah"])
+    prompts: list[str] = []
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    args = {"title": "Rent roll", "body": "Need it."}
+    assert confirm_cli("request_more_details", args) is True
+    assert confirm_cli("request_more_details", args) is False
+    assert confirm_cli("request_more_details", args) is False
+    assert confirm_cli("request_more_details", args) is True
+    assert confirm_cli("request_more_details", args) is False
+    assert prompts == ["  Allow? [y/N] "] * 5
+    assert "request_more_details" in capsys.readouterr().out
+
+
+def test_cmd_agent_passes_autonomy_and_the_interactive_confirm(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from main import cmd_agent
+
+    seen: dict = {}
+
+    class _Agent:
+        def run(self, question: str) -> Trace:
+            return Trace(question=question, answer="ok", stop="answer")
+
+        def close(self) -> None:
+            return None
+
+    def factory(**kwargs):
+        seen.update(kwargs)
+        return _Agent()
+
+    monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
+    with pytest.raises(SystemExit) as caught:
+        cmd_agent(SimpleNamespace(ask="Hello", autonomy="read_only"))
+    assert caught.value.code == 0
+    assert seen["autonomy"] == "read_only"
+    assert seen["confirm"] is confirm_cli
+    assert "ANSWER: ok" in capsys.readouterr().out
+
+
+def test_autonomy_flag_defaults_to_confirm(monkeypatch, capsys):
+    from main import main
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "agent", "--help"])
+    with pytest.raises(SystemExit) as caught:
+        main()
+    assert caught.value.code == 0
+    out = capsys.readouterr().out
+    assert "--autonomy" in out
+    assert "{read_only,confirm,auto}" in out
+    assert "default: confirm" in out
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "agent-eval", "--help"])
+    with pytest.raises(SystemExit) as caught:
+        main()
+    assert caught.value.code == 0
+    assert "--autonomy" in capsys.readouterr().out

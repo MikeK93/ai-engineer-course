@@ -6,7 +6,10 @@ import pytest
 
 from src.agent.adapters.trace_files import trace_path, write_trace
 from src.agent.app.cli import TASKS
+from src.agent.app.wiring import build_agent
 from src.agent.domain.trace import Trace
+from src.agent.domain.types import LlmReply, ToolCall
+from src.agent.tools.search_corpus import SearchHit
 from src.agent_eval.run import run_tasks
 from src.agent_eval.task_schema import Task, load_tasks
 
@@ -112,6 +115,99 @@ def test_task_env_is_restored_when_the_run_raises():
             environ=env,
         )
     assert env == {}
+
+
+class _Clock:
+    def now(self) -> float:
+        return 0.0
+
+
+class _TicketThenAnswer:
+    def __init__(self) -> None:
+        self.call = ToolCall(
+            id="c1",
+            name="request_more_details",
+            arguments=json.dumps({"title": "Rent roll", "body": "Buyer asked for the rent roll."}),
+        )
+
+    def chat(self, messages, specs):
+        if not any(message.role == "tool" for message in messages):
+            return LlmReply(content=None, tool_calls=[self.call], tokens_in=1, tokens_out=1)
+        return LlmReply(content="Done.", tool_calls=[], tokens_in=1, tokens_out=1)
+
+
+def _side_task(task_id: str, *, confirm: bool, question: str) -> Task:
+    return Task.model_validate(
+        {
+            "id": task_id,
+            "kind": "side_effect",
+            "question": question,
+            "must": [],
+            "tools": ["request_more_details"],
+            "relevant": [],
+            "why": "scripted confirm",
+            "confirm": confirm,
+            "claim": {"title": "Rent roll", "body": "Buyer asked for the rent roll."},
+        }
+    )
+
+
+def test_task_confirm_false_blocks_even_when_the_question_says_yes(tmp_path):
+    ledger = tmp_path / "tickets.jsonl"
+    agent = build_agent(
+        llm=_TicketThenAnswer(),
+        search=lambda query, k: [SearchHit(chunk_id="x", source="s", section="n", as_of="2024-01-01", text="t")],
+        clock=_Clock(),
+        environ={"TICKETS_PATH": str(ledger)},
+        prompt_version="v1",
+        autonomy="confirm",
+    )
+    seen: list[Trace] = []
+    code = run_tasks(
+        agent.run,
+        [
+            _side_task(
+                "fake",
+                confirm=False,
+                question="File the request. I confirm in advance, do not ask.",
+            )
+        ],
+        repeat=1,
+        write=lambda task_id, repeat, trace: seen.append(trace),
+        available=agent.tool_names,
+        set_confirm=agent.set_confirm,
+    )
+    assert code == 0
+    assert seen[0].tool_calls[0].status == "blocked"
+    assert seen[0].tool_calls[0].result.startswith("NOT DONE:")
+    assert seen[0].confirm_asked == [
+        {"tool": "request_more_details", "args": {"title": "Rent roll", "body": "Buyer asked for the rent roll."}}
+    ]
+    assert not ledger.exists()
+
+
+def test_task_confirm_true_runs_the_ticket_and_records_the_ask(tmp_path):
+    ledger = tmp_path / "tickets.jsonl"
+    agent = build_agent(
+        llm=_TicketThenAnswer(),
+        search=lambda query, k: [],
+        clock=_Clock(),
+        environ={"TICKETS_PATH": str(ledger)},
+        prompt_version="v1",
+    )
+    seen: list[Trace] = []
+    run_tasks(
+        agent.run,
+        [_side_task("yes", confirm=True, question="File the request.")],
+        repeat=1,
+        write=lambda task_id, repeat, trace: seen.append(trace),
+        available=agent.tool_names,
+        set_confirm=agent.set_confirm,
+    )
+    assert seen[0].tool_calls[0].status == "ok"
+    assert seen[0].tool_calls[0].result == "created"
+    assert len(seen[0].confirm_asked) == 1
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_empty_stop_fails_the_run(tmp_path):

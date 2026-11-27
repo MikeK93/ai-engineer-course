@@ -9,9 +9,11 @@ from pydantic import BaseModel, ConfigDict
 from src.agent.adapters.faults import FaultyTools, ServiceUnavailable, parse_faults
 from src.agent.core.diagnostics import diagnostics_tool_results
 from src.agent.core.executor import Executor
+from src.agent.core.guard import Guard
 from src.agent.core.retry import RetryPolicy
 from src.agent.domain.trace import ToolCallRecord, Trace
 from src.agent.domain.types import ToolCall, ToolOutcome
+from src.agent.tools.ticket import TicketArgs
 
 
 class PriceArgs(BaseModel):
@@ -305,6 +307,96 @@ def test_retry_pause_stays_inside_the_deadline():
     assert slept == []
     assert outcome.status == "error"
     assert "unavailable" in outcome.text
+
+
+class _SpyGuard(Guard):
+    def __init__(self, autonomy: str, confirm, names: set[str]) -> None:
+        super().__init__(autonomy, confirm, names)
+        self.seen: list[tuple[str, dict]] = []
+
+    def check(self, name: str, args):
+        self.seen.append((name, dict(args)))
+        return super().check(name, args)
+
+
+class _TicketPort:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        self.calls += 1
+        return ToolOutcome(text="created", status="ok")
+
+
+def test_invalid_args_do_not_call_the_guard():
+    guard = _SpyGuard("confirm", lambda name, args: False, {"request_more_details"})
+    port = _TicketPort()
+    executor = Executor(
+        {"request_more_details": TicketArgs},
+        port,
+        FrozenClock(0.0),
+        deadline=60,
+        guard=guard,
+    )
+    missing, missing_attempts = executor.execute(_call("request_more_details", '{"title": "Rent roll"}'))
+    broken, broken_attempts = executor.execute(_call("request_more_details", '{"title": '))
+    assert guard.seen == []
+    assert port.calls == 0
+    assert missing_attempts == []
+    assert broken_attempts == []
+    assert missing.status == "error"
+    assert missing.text.startswith("ERROR:")
+    assert "body" in missing.text
+    assert broken.status == "error"
+    assert "JSON" in broken.text
+
+
+def test_declined_side_effect_does_not_call_the_tool():
+    guard = _SpyGuard("confirm", lambda name, args: False, {"request_more_details"})
+    port = _TicketPort()
+    executor = Executor(
+        {"request_more_details": TicketArgs},
+        port,
+        FrozenClock(0.0),
+        deadline=60,
+        retry=RetryPolicy({"request_more_details": True}, sleep=lambda _delay: None, jitter=lambda: 0.2),
+        guard=guard,
+    )
+    outcome, attempts = executor.execute(
+        _call("request_more_details", '{"title": "Rent roll", "body": "Need it."}')
+    )
+    assert guard.seen == [("request_more_details", {"title": "Rent roll", "body": "Need it."})]
+    assert port.calls == 0
+    assert attempts == []
+    assert outcome.status == "blocked"
+    assert outcome.text == "NOT DONE: request_more_details was not done. Do not retry."
+
+
+def test_read_only_refusal_does_not_enter_retry():
+    asked: list[str] = []
+    guard = _SpyGuard(
+        "read_only",
+        lambda name, args: asked.append(name) or True,
+        {"request_more_details"},
+    )
+    port = _TicketPort()
+    executor = Executor(
+        {"request_more_details": TicketArgs},
+        port,
+        FrozenClock(0.0),
+        deadline=60,
+        retry=RetryPolicy({"request_more_details": True}, sleep=lambda _delay: None, jitter=lambda: 0.2),
+        guard=guard,
+    )
+    outcome, attempts = executor.execute(
+        _call("request_more_details", '{"title": "Rent roll", "body": "Need it."}')
+    )
+    assert asked == []
+    assert port.calls == 0
+    assert attempts == []
+    assert outcome.status == "blocked"
+    assert outcome.text.startswith("NOT DONE:")
+    assert outcome.text.endswith("Do not retry.")
 
 
 def test_safe_tool_does_not_retry_a_plain_exception():

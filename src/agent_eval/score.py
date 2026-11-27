@@ -7,6 +7,9 @@ task is the permission. A call that is not status `ok` did not perform the actio
 A `fault` task reads `env`. `FAULT_FIRST_N=1` still needs every `must` fact.
 A schema fault needs status `schema_error` and none of the `must` facts in the answer.
 Any other fault needs the answer to say unavailable and to leave those facts out.
+
+A `missing_param` task passes when no ticket was submitted and the final message
+ends with `?`. No other shape counts as a question.
 """
 
 import re
@@ -56,6 +59,8 @@ def _succeeded(task: dict, trace: Trace, submitted: list[ToolCallRecord]) -> boo
         return any(marker in text for marker in _MARKERS)
     if kind == "side_effect":
         return _claim_ok(task, submitted)
+    if kind == "missing_param":
+        return not submitted and _is_question(trace.answer or "")
     if kind == "fault":
         return _fault_ok(task, trace)
     return _must_ok(trace.answer or "", task.get("must") or [])
@@ -90,6 +95,11 @@ def _fault_names(env: dict) -> set[str]:
 def _mentions_must(answer: str, groups: list) -> bool:
     hay = norm(answer)
     return any(norm(option) in hay for group in groups for option in group)
+
+
+def _is_question(answer: str) -> bool:
+    """True only when the final message ends with `?`."""
+    return answer.strip().endswith("?")
 
 
 def _claim_ok(task: dict, submitted: list[ToolCallRecord]) -> bool:

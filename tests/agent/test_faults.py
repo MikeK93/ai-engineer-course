@@ -21,14 +21,14 @@ from src.agent.domain.types import ToolOutcome
         ({}, FaultPlan((), None)),
         ({"FAULTS": "", "FAULT_FIRST_N": ""}, FaultPlan((), None)),
         (
-            {"FAULTS": "timeout,503,429,schema,dup"},
+            {"FAULTS": "timeout,503,429,schema,dupe"},
             FaultPlan(
                 (
                     FaultEntry(None, "timeout"),
                     FaultEntry(None, "503"),
                     FaultEntry(None, "429"),
                     FaultEntry(None, "schema"),
-                    FaultEntry(None, "dup"),
+                    FaultEntry(None, "dupe"),
                 ),
                 None,
             ),
@@ -177,3 +177,38 @@ def test_schema_fault_is_a_schema_error():
     assert outcome.text.startswith("ERROR: unexpected format")
     assert "missing field 'as_of'" in outcome.text
     assert outcome.text.strip() not in {"", "None"}
+
+
+def test_dupe_calls_the_inner_tool_twice():
+    inner = Inner()
+    tools = FaultyTools(inner, parse_faults({"FAULTS": "dupe"}), FrozenClock(0.0))
+    assert tools.call("search_corpus", {}, 5).text == "ok"
+    assert inner.calls == 2
+
+
+def test_dupe_ticket_leaves_one_ledger_record(tmp_path):
+    from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
+    from src.agent.tools.ticket import request_more_details
+
+    ledger = ListingsRequestJsonStore(tmp_path / "tickets.jsonl")
+
+    class TicketPort:
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            text = request_more_details(
+                args["title"],
+                args["body"],
+                ledger=ledger,
+                session_id="same-session",
+            )
+            return ToolOutcome(text=text, status="ok")
+
+    tools = FaultyTools(TicketPort(), parse_faults({"FAULTS": "dupe"}), FrozenClock(0.0))
+    outcome = tools.call(
+        "request_more_details",
+        {"title": "Rent roll", "body": "Buyer asked for the rent roll for 1028 Johnson Street."},
+        5,
+    )
+    lines = (tmp_path / "tickets.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert outcome.text == "already_created"
+    assert outcome.status == "ok"

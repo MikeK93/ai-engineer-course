@@ -1,13 +1,15 @@
 """Run one tool call. Public API: `Executor`.
 
 A failure is a `ToolOutcome` with status `error` and text starting `ERROR:`.
+A guard refusal is status `blocked` and the guard's own text. It is not an exception.
 `execute` does not check the tool result and does not promise `schema_error`.
 That check is `src.agent.core.diagnostics.diagnostics_tool_results`.
 `execute` does not raise for a bad call, a tool exception, or a timeout.
 
-`execute` validates the call, then `retry_call` runs it. The attempt list
-comes back with the outcome. A call that fails validation never starts a try,
-so that list is empty.
+`execute` validates the call, asks the guard once, then `retry_call` runs one
+timed port call. A call that fails validation never reaches the guard or the
+tool, so the attempt list is empty. A refusal is a normal outcome with that
+same empty list: `retry_call` does not see it.
 
 A timed-out call leaves its daemon thread running until the tool returns.
 That leftover thread is accepted: it is a daemon, so process exit does not wait
@@ -22,6 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from src.agent.core.guard import Guard
 from src.agent.core.retry import RetryPolicy, retry_call
 from src.agent.domain.ports import Clock, ToolPort
 from src.agent.domain.trace import AttemptRecord
@@ -29,7 +32,7 @@ from src.agent.domain.types import ToolCall, ToolOutcome
 
 
 class Executor:
-    """Validate one call, then run it until the remaining deadline."""
+    """Validate one call, ask the guard once, then run it until the remaining deadline."""
 
     def __init__(
         self,
@@ -39,20 +42,26 @@ class Executor:
         deadline: float,
         *,
         retry: RetryPolicy | None = None,
+        guard: Guard | None = None,
     ) -> None:
         self._args_models = dict(args_models)
         self._tools = tools
         self._clock = clock
         self._deadline = deadline
         self._retry = retry
+        self._guard = guard
 
     def execute(self, call: ToolCall) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
-        """Unknown tool, broken JSON, a bad field, a tool exception, or a timeout."""
+        """Unknown tool, broken JSON, a bad field, a refusal, a tool exception, or a timeout."""
         prepared = self._prepare(call)
         if isinstance(prepared, ToolOutcome):
             return prepared, []
         name = call.name
         args = prepared
+        if self._guard is not None:
+            refusal = self._guard.check(name, args)
+            if refusal is not None:
+                return ToolOutcome(text=refusal, status="blocked"), []
         return retry_call(
             self._retry,
             name,

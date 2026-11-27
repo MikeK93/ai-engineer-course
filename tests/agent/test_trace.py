@@ -41,6 +41,12 @@ def test_trace_model_dump_roundtrip():
     )
     again = Trace.model_validate(trace.model_dump())
     assert again == trace
+    assert again.confirm_asked == []
+    asked = trace.model_copy(
+        update={"confirm_asked": [{"tool": "request_more_details", "args": {"title": "Rent roll"}}]}
+    )
+    restored = Trace.model_validate(asked.model_dump())
+    assert restored.confirm_asked == [{"tool": "request_more_details", "args": {"title": "Rent roll"}}]
     assert again.tool_calls[1].attempt is None
     assert [(step.index, step.kind, step.name) for step in again.steps] == [
         (1, "model", "chat"),

@@ -46,6 +46,7 @@ class Trace(BaseModel):
     """`steps` lists each model or tool call, in order. A run may leave it empty.
 
     `stop` is `answer`, or a limit name such as `max_steps`.
+    `confirm_asked` is each side effect the guard asked about, in order.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -55,6 +56,7 @@ class Trace(BaseModel):
     stop: str
     steps: list[StepRecord] = Field(default_factory=list)
     tool_calls: list[ToolCallRecord] = Field(default_factory=list)
+    confirm_asked: list[dict[str, Any]] = Field(default_factory=list)
     tokens_in: int = 0
     tokens_out: int = 0
     usd: float = 0.0

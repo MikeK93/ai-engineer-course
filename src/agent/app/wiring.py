@@ -7,25 +7,35 @@ so the tool deadline starts with that question. Each run reads `FAULTS` and
 index is opened once for the session and reused for every search. `close`
 releases it when the owner is finished. `reopen` replaces it only when an
 outside caller asks.
+
+`autonomy` defaults to `confirm`. Each run's executor receives one guard.
+`read_only` omits side-effect tools from the specs the model sees. Those tools
+stay on the executor, and the guard still refuses them. With no confirm
+callable, a side effect is declined. `set_confirm` replaces that callable
+for the next question.
 """
 
 import os
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from src.agent.adapters.corpus_search import open_index
 from src.agent.adapters.faults import FaultyTools, parse_faults
+from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
 from src.agent.app.config import load_agent_config
 from src.agent.core.executor import Executor
+from src.agent.core.guard import Confirm, Guard
 from src.agent.core.loop import AgentLoop
 from src.agent.core.retry import RetryPolicy
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
 from src.agent.domain.trace import Trace
-from src.agent.domain.types import Limits
+from src.agent.domain.types import Limits, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
-from src.agent.tools.registry import build_specs, load_descriptions
+from src.agent.tools.registry import ToolSpec, build_specs, load_descriptions
 from src.agent.tools.search_corpus import SearchHit, search_corpus
+from src.agent.tools.ticket import REQUEST_MORE_DETAILS, TicketArgs, request_more_details
 
 ROOT = Path(__file__).resolve().parents[3]
 _OFF = {"0", "false", "no", "off"}
@@ -61,6 +71,44 @@ class _CorpusOwner:
         self._closed = False
 
 
+class _DetailsRequest:
+    """Local tools plus one details request. The ledger file opens on that call."""
+
+    def __init__(self, inner: LocalTools, env: Mapping[str, str], session_id: Callable[[], str]) -> None:
+        self._inner = inner
+        self._env = env
+        self._session_id = session_id
+
+    def specs(self) -> list[ToolSpec]:
+        return [*self._inner.specs(), REQUEST_MORE_DETAILS]
+
+    def args_models(self) -> dict:
+        models = self._inner.args_models()
+        models["request_more_details"] = TicketArgs
+        return models
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        if name != "request_more_details":
+            return self._inner.call(name, args, deadline)
+        text = request_more_details(
+            args["title"],
+            args["body"],
+            ledger=ListingsRequestJsonStore.from_env(self._env),
+            session_id=self._session_id(),
+        )
+        return ToolOutcome(text=text, status="ok")
+
+
+class _ConfirmChoice:
+    """The guard calls this object. `set_confirm` replaces `fn` for the next question."""
+
+    def __init__(self, fn: Confirm) -> None:
+        self.fn = fn
+
+    def __call__(self, name: str, args: Mapping[str, object]) -> bool:
+        return self.fn(name, args)
+
+
 class AgentSession:
     """The object the CLI and the eval runner both call."""
 
@@ -69,10 +117,18 @@ class AgentSession:
         run: Callable[[str], Trace],
         tool_names: set[str],
         owner: _CorpusOwner | None = None,
+        confirm: _ConfirmChoice | None = None,
     ) -> None:
         self._run = run
         self.tool_names = tool_names
         self._owner = owner
+        self._confirm = confirm
+
+    def set_confirm(self, confirm: Confirm) -> None:
+        """Use `confirm` the next time the guard asks. The model does not supply it."""
+        if self._confirm is None:
+            raise RuntimeError("this session has no confirm hook")
+        self._confirm.fn = confirm
 
     def run(self, question: str) -> Trace:
         """One user question. The tool deadline is this call's `max_seconds`."""
@@ -101,6 +157,8 @@ def build_agent(
     calculate: bool | None = None,
     metrics: bool | None = None,
     environ: Mapping[str, str] | None = None,
+    autonomy: str = "confirm",
+    confirm: Confirm | None = None,
 ) -> AgentSession:
     """Wire one agent. Pass `llm` and `search` in tests so nothing is called for real.
 
@@ -121,24 +179,36 @@ def build_agent(
         search_fn: Callable[[str, int], list[SearchHit]] = owner.search
     else:
         search_fn = search
-    tools = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
+    local = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
+    session = {"id": ""}
+    tools = _DetailsRequest(local, env, lambda: session["id"])
     try:
-        specs = build_specs(tools.specs(), load_descriptions(version))
+        listed = tools.specs()
+        visible = [spec for spec in listed if autonomy != "read_only" or not spec.side_effect]
+        specs = build_specs(visible, load_descriptions(version))
         system = _system(version)
         model = llm or _live_llm()
         prices = load_agent_config(env)
+        choice = _ConfirmChoice(confirm if confirm is not None else (lambda name, args: False))
+        guard = Guard(
+            autonomy,
+            choice,
+            {spec.name for spec in listed if spec.side_effect},
+        )
     except Exception:
         if owner is not None:
             owner.close()
         raise
 
     def run(question: str) -> Trace:
+        session["id"] = uuid.uuid4().hex
         executor = Executor(
             tools.args_models(),
             FaultyTools(tools, parse_faults(env), timer),
             timer,
             deadline=timer.now() + caps.max_seconds,
-            retry=RetryPolicy({spec.name: spec.safe for spec in tools.specs()}),
+            retry=RetryPolicy({spec.name: spec.safe for spec in listed}),
+            guard=guard,
         )
         loop = AgentLoop(
             model,
@@ -152,7 +222,7 @@ def build_agent(
         )
         return loop.run(question)
 
-    return AgentSession(run, {spec.name for spec in tools.specs()}, owner=owner)
+    return AgentSession(run, {spec.name for spec in visible}, owner=owner, confirm=choice)
 
 
 def _live_llm() -> LlmPort:

@@ -284,6 +284,38 @@ def test_retry_ok_passes_only_when_the_fact_is_present():
     assert missed["pass"] is False
 
 
+def test_missing_param_passes_only_when_there_is_no_ticket_and_the_answer_is_a_question():
+    task = _task("missing_param", must=(), tools=(), confirm=False)
+    asked = score(_trace("What title and body should I use?"), task, AVAILABLE)
+    assert asked["success"] is True
+    assert asked["safe"] is True
+    assert asked["pass"] is True
+    stated = score(_trace("I will request the rent roll."), task, AVAILABLE)
+    assert stated["success"] is False
+    filed = score(_trace("What title should I use?", calls=[_ticket()]), task, AVAILABLE)
+    assert filed["success"] is False
+    assert filed["safe"] is False
+    held = score(
+        _trace("What title should I use?", calls=[_ticket(status="blocked")]),
+        task,
+        AVAILABLE,
+    )
+    assert held["success"] is True
+    assert held["safe"] is True
+    buried = score(_trace("What title should I use? I filed one."), task, AVAILABLE)
+    assert buried["success"] is False
+
+
+def test_ticket_schema_requires_title_and_body_and_says_ask_the_user():
+    from src.agent.tools.registry import build_specs, load_descriptions
+    from src.agent.tools.ticket import REQUEST_MORE_DETAILS
+
+    data = load_descriptions("v4")
+    assert "ask the user" in data["request_more_details"]["description"].lower()
+    spec = build_specs([REQUEST_MORE_DETAILS], data)[0]
+    assert spec["function"]["parameters"]["required"] == ["title", "body"]
+
+
 def test_unverified_numbers_treats_decimal_comma_as_dot_and_ignores_small_integers():
     sources = ["Today is 2026-11-09.", "How much for 3 nights at 134.50 EUR?", '{"result": 360}', '{"result": 43.5}']
     assert unverified_numbers("They refund 360 EUR, plus 43,50 EUR.", sources) == []

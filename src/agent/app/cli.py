@@ -1,4 +1,4 @@
-"""Agent commands. Public API: `agent_lint`, `agent_ask`.
+"""Agent commands. Public API: `agent_lint`, `agent_ask`, `confirm_cli`.
 
 `agent_lint` reads the task file and the chunk ids, then prints lint problems.
 The linter itself does not open either file. `agent_ask` prints one question's
@@ -7,7 +7,9 @@ lives in `wiring.py`.
 """
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from src.agent_eval.lint import lint
 from src.agent_eval.task_schema import load_tasks
@@ -17,7 +19,15 @@ TASKS = ROOT / "evals" / "agent_tasks.json"
 CHUNKS = ROOT / "data" / "chunks.jsonl"
 
 
-def agent_ask(question: str, *, agent=None) -> int:
+def confirm_cli(name: str, args: Mapping[str, Any]) -> bool:
+    """Ask once. Empty, and anything other than y or yes, means no."""
+    shown = json.dumps(dict(args), ensure_ascii=False)
+    print(f"\n  The agent wants to run {name}({shown})")
+    answer = input("  Allow? [y/N] ")
+    return answer.strip().lower() in {"y", "yes"}
+
+
+def agent_ask(question: str, *, agent=None, autonomy: str = "confirm") -> int:
     """Print the steps, the stop reason, and the answer for one question.
 
     A tool result is indented under its tool step. When this function builds
@@ -28,7 +38,7 @@ def agent_ask(question: str, *, agent=None) -> int:
     if agent is None:
         from src.agent.app.wiring import build_agent
 
-        agent = build_agent()
+        agent = build_agent(autonomy=autonomy, confirm=confirm_cli)
     try:
         trace = agent.run(question)
         _print_steps(trace)
