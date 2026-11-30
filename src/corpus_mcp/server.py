@@ -16,8 +16,10 @@ from mcp.server.mcpserver import MCPServer
 
 from src.corpus_mcp.config import Config
 from src.corpus_mcp.index_backend import IndexBackend, IndexUnavailable
+from src.corpus_mcp.audit import AuditLedger
 from src.corpus_mcp.ledger import JsonlLedger
 from src.corpus_mcp.policy import DENIED
+from src.corpus_mcp.roles import Role, role_from_env
 from src.corpus_mcp.tools import calculate as calculate_tool
 from src.corpus_mcp.tools import property_metrics as property_metrics_tool
 from src.corpus_mcp.tools import request_more_details as request_more_details_tool
@@ -52,13 +54,15 @@ def build_server(
     write_tools: tuple = WRITE_TOOLS,
     enable_write_tools: bool = False,
     ledger: JsonlLedger | None = None,
+    audit: AuditLedger | None = None,
     caller: str = "mcp",
+    role: Role = "writer",
     descriptions_path: Path | None = None,
 ) -> MCPServer:
     """One server over `backend`. `allowed_doc_types` None allows every kind.
 
     `tools` defaults to `TOOLS`. Pass an extended tuple in tests to register a dummy.
-    Write tools attach only when `enable_write_tools` is true (needs mcp-v2 descriptions).
+    Write tools attach only when `enable_write_tools` and `role` is `writer`.
     """
     if descriptions_path is not None:
         path = descriptions_path
@@ -72,18 +76,31 @@ def build_server(
         "descriptions": descriptions,
         "backend": backend,
         "allowed_doc_types": allowed_doc_types,
+        "role": role,
     }
     for register in tools:
         register(server, **deps)
-    if enable_write_tools:
+    if enable_write_tools and role == "writer":
         store = ledger or JsonlLedger.from_env()
-        write_deps = {**deps, "ledger": store, "caller": caller}
+        audit_store = audit or AuditLedger.from_env()
+        write_deps = {
+            **deps,
+            "ledger": store,
+            "caller": caller,
+            "audit": audit_store,
+        }
         for register in write_tools:
             register(server, **write_deps)
     return server
 
 
-def serve(config: Config, backend: SearchBackend, *, enable_write_tools: bool = False) -> None:
+def serve(
+    config: Config,
+    backend: SearchBackend,
+    *,
+    enable_write_tools: bool = False,
+    role: Role | None = None,
+) -> None:
     """Log, build and run the server on `backend`. Shared by `main` and the test entry.
 
     Stdio is the default. `transport=http` runs streamable-HTTP (one process, index once).
@@ -91,15 +108,19 @@ def serve(config: Config, backend: SearchBackend, *, enable_write_tools: bool = 
     """
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     allowed = config.allowed_doc_types
+    resolved = role if role is not None else role_from_env()
     log.info(
-        "corpus-mcp: starting, backend=%s, index=%s, transport=%s, allowed_doc_types=%s, write_tools=%s",
+        "corpus-mcp: starting, backend=%s, index=%s, transport=%s, allowed_doc_types=%s, write_tools=%s, role=%s",
         config.backend,
         config.index_dir or "default",
         config.transport,
         ",".join(allowed) if allowed else "all",
         enable_write_tools,
+        resolved,
     )
-    server = build_server(backend, allowed, enable_write_tools=enable_write_tools)
+    server = build_server(
+        backend, allowed, enable_write_tools=enable_write_tools, role=resolved
+    )
     if config.transport == "http":
         url = config.listen_url()
         log.info("corpus-mcp: ready, streamable-http at %s (Ctrl+C to stop)", url)
@@ -119,7 +140,7 @@ def main() -> None:
     except IndexUnavailable as exc:
         log.error("corpus-mcp: %s", exc)
         raise SystemExit(1) from None
-    serve(config, backend, enable_write_tools=enable_write)
+    serve(config, backend, enable_write_tools=enable_write, role=role_from_env())
 
 
 if __name__ == "__main__":

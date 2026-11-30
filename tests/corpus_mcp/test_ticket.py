@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from mcp import Client
+from mcp import Client, types
 from mcp.server.mcpserver import MCPServer
 
 from src.corpus_mcp.ledger import JsonlLedger
@@ -19,6 +19,10 @@ def _descriptions() -> dict:
     }
 
 
+async def _accept_yes(_ctx, _params):
+    return types.ElicitResult(action="accept", content={"confirm": True})
+
+
 def test_same_call_twice_stores_one_record(tmp_path: Path):
     ledger = JsonlLedger(tmp_path / "tickets.jsonl")
     server = MCPServer("ticket-test")
@@ -30,7 +34,7 @@ def test_same_call_twice_stores_one_record(tmp_path: Path):
     )
 
     async def go():
-        async with Client(server) as client:
+        async with Client(server, elicitation_callback=_accept_yes, mode="legacy") as client:
             first = await client.call_tool(
                 "request_more_details",
                 {"title": "Rent roll", "body": "Need it."},
@@ -51,9 +55,6 @@ def test_same_call_twice_stores_one_record(tmp_path: Path):
 
 
 def test_key_is_not_an_argument():
-    import inspect
-
-    # Model schema on the registered tool has no key field.
     server = MCPServer("ticket-schema")
     ticket_mod.register(
         server,

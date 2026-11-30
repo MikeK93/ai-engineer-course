@@ -27,6 +27,7 @@ def register(
     descriptions: dict,
     backend: SearchBackend,
     allowed_doc_types: tuple[str, ...] | None = None,
+    **_unused,
 ) -> None:
     """Attach `search_corpus` to `server`. Descriptions are loaded by the composition root."""
     text = descriptions["search_corpus"]

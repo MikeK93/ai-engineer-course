@@ -203,3 +203,10 @@ Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue; $env:AGENT_CALCUL
 - P5.13a | asked: open/closed tool registration list | agent: `src/corpus_mcp/tools/*.py` with `register(server, **deps)`; `TOOLS` tuple in server.py; SearchBackend moved beside search tool; descriptions loaded once in root | rewritten: | verified: corpus_mcp 69 passed
 - P5.14 | asked: server ledger + ticket tool module (not enabled) | agent: `JsonlLedger` (CORPUS_LEDGER); `tools/request_more_details.py` calls tools_core | rewritten: | verified: test_ticket.py
 - P5.15 | asked: register write tools behind ENABLE_WRITE_TOOLS=1 | agent: WRITE_TOOLS + mcp-v2.json; four annotations; absent without env | rewritten: | verified: test_write_tools.py
+- P5.16 | asked: server-owned confirm via ctx.elicit | agent: `confirm.py`; write tools async+Context; accept confirm=True only; fail closed | rewritten: | verified: test_confirm.py
+- P5.17 | asked: propose/commit token fallback | agent: `TokenStore` with TTL; note: if propose returns the token in the tool result the model can read it — weaker than out-of-band host display; document CONFIRM_MODE=token as weaker | rewritten: | verified: test_tokens.py
+- P5.18 | asked: idempotency across server restart | agent: ledger keys already in tools_core; restart test | rewritten: | verified: test_idempotency.py
+- P5.19 | asked: ROLE-scoped tools/list and call | agent: `roles.py` + `visible_tools`/`authorize` in policy; generic denial | rewritten: | verified: test_roles.py
+- P5.19a | asked: policy owns confirmation rule | agent: `needs_confirmation`; handlers call policy only | rewritten: | verified: test_policy.py
+- P5.20 | asked: append-only audit ledger | agent: `audit.py` CORPUS_AUDIT; no raw args | rewritten: | verified: test_audit.py
+- P5.21 | asked: injection cannot confirm | agent: poisoned text still needs elicit; audit shows real decision | rewritten: | verified: test_write_injection.py

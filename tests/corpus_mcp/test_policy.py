@@ -1,34 +1,61 @@
-"""Access rule table: which doc types a call may search. Pure; no mcp import."""
+"""P5.19a: role and confirmation rules live in pure policy (no mcp)."""
+
+import ast
+from pathlib import Path
 
 import pytest
 
-from src.corpus_mcp.policy import Denied, resolve_doc_types
-
-
-@pytest.mark.parametrize(
-    ("requested", "allowed", "expected"),
-    [
-        (None, None, None),
-        (None, ("listing", "other"), ("listing", "other")),
-        ("listing", None, ("listing",)),
-        ("listing", ("listing",), ("listing",)),
-        ("listing", ("listing", "other"), ("listing",)),
-    ],
+from src.corpus_mcp.policy import (
+    DENIED,
+    Denied,
+    authorize,
+    needs_confirmation,
+    visible_tools,
 )
-def test_allowed_requests_resolve(requested, allowed, expected):
-    assert resolve_doc_types(requested, allowed) == expected
+
+POLICY = Path(__file__).resolve().parents[2] / "src" / "corpus_mcp" / "policy.py"
+
+_CASES = [
+    # role, tool, visible, authorized, needs_confirm
+    ("reader", "search_corpus", True, True, False),
+    ("reader", "calculate", True, True, False),
+    ("reader", "property_metrics", True, True, False),
+    ("reader", "request_more_details", False, False, True),
+    ("reader", "submit_offer", False, False, True),
+    ("writer", "search_corpus", True, True, False),
+    ("writer", "calculate", True, True, False),
+    ("writer", "property_metrics", True, True, False),
+    ("writer", "request_more_details", True, True, True),
+    ("writer", "submit_offer", True, True, True),
+]
 
 
-@pytest.mark.parametrize("requested", ["fund_om", "nonexistent", ""])
-def test_a_type_outside_the_allow_list_is_denied(requested):
-    with pytest.raises(Denied):
-        resolve_doc_types(requested, ("listing",))
+@pytest.mark.parametrize("role,tool,visible,ok,confirm", _CASES)
+def test_role_tool_table(role, tool, visible, ok, confirm):
+    assert (tool in visible_tools(role)) is visible
+    assert needs_confirmation(tool) is confirm
+    if ok:
+        authorize(role, tool)
+    else:
+        with pytest.raises(Denied) as exc:
+            authorize(role, tool)
+        assert str(exc.value) == DENIED
 
 
-def test_denied_text_is_the_same_for_forbidden_and_unknown():
-    messages = set()
-    for requested in ("fund_om", "nonexistent"):
-        with pytest.raises(Denied) as err:
-            resolve_doc_types(requested, ("listing",))
-        messages.add(str(err.value))
-    assert len(messages) == 1
+def test_unknown_role_and_unknown_tool_same_denied_text():
+    with pytest.raises(Denied) as a:
+        authorize("nope", "search_corpus")
+    with pytest.raises(Denied) as b:
+        authorize("writer", "not_a_tool")
+    assert str(a.value) == str(b.value) == DENIED
+
+
+def test_policy_imports_no_mcp():
+    source = POLICY.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("mcp")
+        if isinstance(node, ast.ImportFrom) and node.module:
+            assert not node.module.startswith("mcp")
