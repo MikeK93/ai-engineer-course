@@ -1,18 +1,24 @@
 """MCP client edge. Public API: `McpTools`.
 
-`McpTools` is a `ToolPort` over one server subprocess (stdio). `start` spawns it, shakes hands,
-and reads `tools/list`; the tool specs the model sees come from that list, never from this repo.
-`call` never raises: a server error, a timeout, a dead connection, or an odd reply is an
-`ERROR:` outcome. `start` and `warm_up` raise `McpStartError` with the command and the tail of
-the server's stderr, because a server that cannot start should stop the run, not hide in a trace.
+`McpTools` is a `ToolPort` over one MCP server. Two transports:
 
-Sync over async: `ToolPort.call` is sync and the `mcp` client is async. One daemon thread runs
-one event loop for the life of the client. A single task on that loop owns the connection
-(anyio needs one task to enter and leave it); callers hand work to the loop with
-`run_coroutine_threadsafe` and wait with a timeout.
+- stdio: `command` + `cwd` + `env` spawn a subprocess (unit tests, optional local use).
+- HTTP: `url` connects to a shared streamable-HTTP server (Cursor / `main.py agent`).
 
-The server gets the library's small allow-list of environment variables (PATH, SYSTEMROOT, ...)
-plus only the `env` passed in. The agent's other variables, such as API keys, do not reach it.
+`start` shakes hands and reads `tools/list`; the tool specs the model sees come from that
+list, never from this repo. `call` never raises: a server error, a timeout, a dead
+connection, or an odd reply is an `ERROR:` outcome. `start` and `warm_up` raise
+`McpStartError` with the command or URL and, for stdio, the tail of the server's stderr,
+because a server that cannot start should stop the run, not hide in a trace.
+
+Sync over async: `ToolPort.call` is sync and the `mcp` client is async. One daemon thread
+runs one event loop for the life of the client. A single task on that loop owns the
+connection (anyio needs one task to enter and leave it); callers hand work to the loop
+with `run_coroutine_threadsafe` and wait with a timeout.
+
+For stdio, the server gets the library's small allow-list of environment variables
+(PATH, SYSTEMROOT, ...) plus only the `env` passed in. The agent's other variables,
+such as API keys, do not reach it.
 """
 
 import asyncio
@@ -34,7 +40,7 @@ from src.agent.tools.registry import ToolSpec
 
 
 class McpStartError(RuntimeError):
-    """The server did not start or failed its warm-up. The text names the command and its stderr."""
+    """The server did not start or failed its warm-up. The text names the command/URL and stderr."""
 
 
 class McpArgs(BaseModel):
@@ -48,14 +54,30 @@ class McpResult(RootModel[Any]):
 
 
 class McpTools:
-    """A `ToolPort` backed by one MCP server process."""
+    """A `ToolPort` backed by one MCP server (stdio subprocess or HTTP URL)."""
 
-    def __init__(self, command: Sequence[str], *, cwd: Path, env: Mapping[str, str], clock: Clock) -> None:
-        self._params = StdioServerParameters(
-            command=command[0], args=list(command[1:]), env=dict(env), cwd=cwd
-        )
+    def __init__(
+        self,
+        command: Sequence[str] | None = None,
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        clock: Clock,
+        url: str | None = None,
+    ) -> None:
+        if (url is None) == (command is None):
+            raise ValueError("pass exactly one of command or url")
+        self._url = url
+        self._params: StdioServerParameters | None = None
+        self._errlog = None
+        if command is not None:
+            if cwd is None or env is None:
+                raise ValueError("stdio mode requires cwd and env")
+            self._params = StdioServerParameters(
+                command=command[0], args=list(command[1:]), env=dict(env), cwd=cwd
+            )
+            self._errlog = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         self._clock = clock
-        self._errlog = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._client: Client | None = None
@@ -64,7 +86,7 @@ class McpTools:
         self._main: concurrent.futures.Future | None = None
 
     def start(self, timeout: float = 60.0) -> None:
-        """Spawn the server and read its tool list. Raises `McpStartError` if it cannot."""
+        """Connect and read the tool list. Raises `McpStartError` if it cannot."""
         self._thread.start()
         ready: concurrent.futures.Future = concurrent.futures.Future()
         self._main = asyncio.run_coroutine_threadsafe(self._run(ready), self._loop)
@@ -85,6 +107,9 @@ class McpTools:
             raise McpStartError(self._start_failure(f"warm-up call {name} failed: {outcome.text}"))
 
     def _start_failure(self, reason: str) -> str:
+        if self._url is not None:
+            return f"MCP server failed to start ({reason}).\nurl: {self._url}"
+        assert self._params is not None and self._errlog is not None
         command = shlex.join([self._params.command, *self._params.args])
         self._errlog.flush()
         self._errlog.seek(0)
@@ -93,7 +118,12 @@ class McpTools:
 
     async def _run(self, ready: concurrent.futures.Future) -> None:
         try:
-            async with Client(stdio_client(self._params, errlog=self._errlog)) as client:
+            if self._url is not None:
+                transport: Any = self._url
+            else:
+                assert self._params is not None and self._errlog is not None
+                transport = stdio_client(self._params, errlog=self._errlog)
+            async with Client(transport) as client:
                 self._client = client
                 self._tools = list((await client.list_tools()).tools)
                 self._stop = asyncio.Event()
@@ -158,7 +188,7 @@ class McpTools:
         return ToolOutcome(text=text, status="ok")
 
     def close(self) -> None:
-        """Stop the server and the loop thread. Safe to call twice or after a failed start."""
+        """Stop the connection and the loop thread. Safe to call twice or after a failed start."""
         if self._stop is not None:
             self._loop.call_soon_threadsafe(self._stop.set)
         if self._main is not None and self._stop is None:
@@ -172,7 +202,8 @@ class McpTools:
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join(5)
         self._client = None
-        self._errlog.close()
+        if self._errlog is not None:
+            self._errlog.close()
 
 
 def _error(message: str) -> ToolOutcome:

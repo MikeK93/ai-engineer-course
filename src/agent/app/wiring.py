@@ -1,9 +1,10 @@
-"""Composition root. Public API: `build_agent`, `open_mcp_stdio`.
+"""Composition root. Public API: `build_agent`, `open_mcp`, `open_mcp_stdio`, `open_mcp_http`.
 
 This is the only module that names the litellm client, the corpus adapter, the MCP
 client, and the local tools together. Pass an already-started `mcp` for production
-(`search_corpus` over MCP). `open_mcp_stdio` is the composition-root spawn helper:
-only `main.py`, the CLI, and tests call it — `build_agent` never starts a process.
+(`search_corpus` over MCP). `open_mcp` prefers `MCP_URL` (shared HTTP server) and
+falls back to spawning stdio via `open_mcp_stdio`. Only `main.py`, the CLI, and
+tests call these helpers — `build_agent` never starts a process or opens a URL.
 The stub and opener paths are for tests (local corpus, no MCP). One executor and
 one fault wrapper cover every tool. `run` answers one question and builds a new
 executor so the tool deadline starts with that question. Each run reads `FAULTS`
@@ -122,6 +123,16 @@ class _Routed:
         return self._local.call(name, args, deadline)
 
 
+def _warm_mcp(client: McpTools) -> McpTools:
+    try:
+        client.start()
+        client.warm_up("search_corpus", {"query": "warm up", "k": 1})
+    except BaseException:
+        client.close()
+        raise
+    return client
+
+
 def open_mcp_stdio(
     env: Mapping[str, str] | None = None,
     clock: Clock | None = None,
@@ -142,13 +153,25 @@ def open_mcp_stdio(
         env=passed,
         clock=clock or _MonotonicClock(),
     )
-    try:
-        client.start()
-        client.warm_up("search_corpus", {"query": "warm up", "k": 1})
-    except BaseException:
-        client.close()
-        raise
-    return client
+    return _warm_mcp(client)
+
+
+def open_mcp_http(url: str, clock: Clock | None = None) -> McpTools:
+    """Connect to a shared streamable-HTTP corpus server. Does not spawn a process."""
+    client = McpTools(url=url, clock=clock or _MonotonicClock())
+    return _warm_mcp(client)
+
+
+def open_mcp(
+    env: Mapping[str, str] | None = None,
+    clock: Clock | None = None,
+) -> McpTools:
+    """Prefer `MCP_URL` (shared HTTP); otherwise spawn stdio. Composition-root only."""
+    source = os.environ if env is None else env
+    url = (source.get("MCP_URL") or "").strip()
+    if url:
+        return open_mcp_http(url, clock)
+    return open_mcp_stdio(env, clock)
 
 
 class AgentSession:
@@ -209,10 +232,11 @@ def build_agent(
 ) -> AgentSession:
     """Wire one agent. Pass `llm` and `search`/`mcp` in tests so nothing is called for real.
 
-    Production passes an already-started `mcp` from `open_mcp_stdio`. Without
-    `mcp`, local search uses `search` or `opener` (tests); with neither, a local
-    index is opened once and reused. With no prompt version and no
-    `AGENT_PROMPT`, the newest complete pair under `prompts/agent/` is loaded.
+    Production passes an already-started `mcp` from `open_mcp` (URL if `MCP_URL`
+    is set, else stdio spawn). Without `mcp`, local search uses `search` or
+    `opener` (tests); with neither, a local index is opened once and reused.
+    With no prompt version and no `AGENT_PROMPT`, the newest complete pair under
+    `prompts/agent/` is loaded.
     """
     if llm is None and environ is None:
         _load_dotenv()

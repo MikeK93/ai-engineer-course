@@ -188,11 +188,11 @@ def test_cmd_agent_passes_autonomy_and_asks_when_the_run_pauses(monkeypatch, cap
         return "y"
 
     mcp = _Mcp()
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp_stdio", lambda: mcp)
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: mcp)
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
     monkeypatch.setattr("builtins.input", _answer)
     with pytest.raises(SystemExit) as caught:
-        cmd_agent(SimpleNamespace(ask="Hello", autonomy="read_only"))
+        cmd_agent(SimpleNamespace(ask="Hello", autonomy="read_only", mcp_url=None))
     assert caught.value.code == 0
     assert seen["kwargs"] == {"mcp": mcp, "autonomy": "read_only"}
     assert seen["allowed"] is True
@@ -255,16 +255,30 @@ class _ValidTicket:
         )
 
 
+class _StubMcp:
+    """No tools; keeps `main.py agent` off a real corpus process (this test is about confirm)."""
+
+    def tool_specs(self):
+        return []
+
+    def function_specs(self):
+        return []
+
+    def close(self) -> None:
+        return None
+
+
 @pytest.mark.parametrize("answer", ["y", "n"])
 def test_main_agent_ask_prints_confirm_for_a_valid_ticket(answer, monkeypatch, tmp_path, capsys):
     """`main.py agent --ask` parses args, wires `confirm_cli`, and asks on stdin."""
     ledger = tmp_path / "tickets.jsonl"
-    for name in ("AGENT_PROMPT", "AGENT_MAX_STEPS", "FAULTS", "FAULT_FIRST_N"):
+    for name in ("AGENT_PROMPT", "AGENT_MAX_STEPS", "FAULTS", "FAULT_FIRST_N", "MCP_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TICKETS_PATH", str(ledger))
     model = _ValidTicket()
     monkeypatch.setattr("src.agent.app.wiring._live_llm", lambda: model)
     monkeypatch.setattr("src.agent.app.wiring.open_index", lambda: _NoSearch())
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: _StubMcp())
     from src.agent.core.executor import Executor
 
     depth = {"n": 0}

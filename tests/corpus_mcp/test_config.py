@@ -9,7 +9,14 @@ from src.corpus_mcp.config import Config
 
 
 def test_defaults_when_env_is_empty():
-    assert Config.from_env({}) == Config(backend="index", index_dir=None, allowed_doc_types=None)
+    assert Config.from_env({}) == Config(
+        backend="index",
+        index_dir=None,
+        allowed_doc_types=None,
+        transport="stdio",
+        host="127.0.0.1",
+        port=8000,
+    )
 
 
 def test_reads_index_dir_and_allow_list():
@@ -30,3 +37,28 @@ def test_empty_index_value_means_default():
 def test_config_is_frozen():
     with pytest.raises(dataclasses.FrozenInstanceError):
         Config.from_env({}).backend = "fake"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("http", "http"),
+        ("HTTP", "http"),
+        ("streamable-http", "http"),
+        ("streamable_http", "http"),
+        ("stdio", "stdio"),
+        ("", "stdio"),
+    ],
+)
+def test_transport_from_env(raw, expected):
+    assert Config.from_env({"CORPUS_MCP_TRANSPORT": raw}).transport == expected
+
+
+def test_host_and_port_from_env():
+    cfg = Config.from_env({"CORPUS_MCP_HOST": "0.0.0.0", "CORPUS_MCP_PORT": "9001"})
+    assert (cfg.host, cfg.port) == ("0.0.0.0", 9001)
+
+
+def test_listen_url_for_http():
+    cfg = Config.from_env({"CORPUS_MCP_TRANSPORT": "http", "CORPUS_MCP_PORT": "8123"})
+    assert cfg.listen_url() == "http://127.0.0.1:8123/mcp"

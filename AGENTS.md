@@ -77,9 +77,11 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 
 ## MCP server
 
-- `src/corpus_mcp/` is outside the agent layers. It is its own deployable: any MCP host (Cursor, the agent) can run `python -m src.corpus_mcp.server`.
+- `src/corpus_mcp/` is outside the agent layers. It is its own deployable: any MCP host (Cursor, the agent) can run `python -m src.corpus_mcp.server` or `python main.py mcp-server`.
 - It imports only stdlib, `mcp`, `pydantic`, and `src.rag`. It never imports `src.agent`. `tests/corpus_mcp/test_imports.py` checks this.
-- The agent talks to it only over stdio, through `src/agent/adapters/mcp_client.py`. Spawning the stdio child is composition-root only (`open_mcp_stdio` from `main.py` / tests); `build_agent` receives an already-started client and never starts a process.
+- Transports: **stdio** (default; unit tests and optional local use) and **streamable-HTTP** (`CORPUS_MCP_TRANSPORT=http` or `main.py mcp-server --http [--host] [--port]`). One HTTP process opens the embedded Qdrant index once; many clients share it. Do not migrate to Qdrant server mode unless required. Never `print()`; logs go to stderr (HTTP listen URL is logged there).
+- The agent talks to it through `src/agent/adapters/mcp_client.py` (`McpTools` over stdio or a URL). Connect/spawn is composition-root only: `open_mcp` prefers `MCP_URL` / `--mcp-url`, else `open_mcp_stdio`; `open_mcp_http(url)` connects without spawning. `build_agent` / the session never start a process.
+- Cursor remote config uses `"url"` (not stdio): see `.cursor/mcp.json.example`.
 - Server descriptions live in `prompts/mcp/` (version in the filename, changelog in `prompts/mcp/CHANGELOG.md`). This is an allowed exception to "descriptions in `prompts/agent/`".
 - src.rag is allowed only in src/agent/adapters/corpus_search.py (until Phase 5 removes it) and src/corpus_mcp/index_backend.py. Enforced by `tests/agent/test_rag_imports.py`.
 - `src/contracts/` is a neutral layer shared by the agent and the server: stdlib and pydantic only (`SearchHit`, `format_hits`). domain, core, tools, adapters and `src/corpus_mcp` may import it. `tests/corpus_mcp/test_contracts.py` checks it.

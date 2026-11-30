@@ -58,4 +58,24 @@ Later prompt versions require an abstain when a figure is not written in the sou
 
 1. Address the reranking and embedding misses. Some evidence chunks are retrieved by one search method and then dropped before the answer, so the model never sees them. The known case is 849 N Bunker Hill amenities (chunk pdfs__gs03_849_N_Bunker_Hill_OM#3): rerank leaves it outside the top 5 even though hybrid ranks it higher.
 2. Add a few samples whose saved answers are wrong, so the hand labels and the report include clear failures and not only near-misses.
+
+# HW03
+
+## Shared corpus MCP (streamable-HTTP)
+
+One process holds the embedded Qdrant index; Cursor and `main.py agent` connect by URL (stdio remains for tests). Transport: mcp 2.3 **streamable-HTTP** (not legacy SSE). Auth not wired (YAGNI).
+
+1. Start the server: `python main.py mcp-server --http` (or `CORPUS_MCP_TRANSPORT=http`, optional `CORPUS_MCP_HOST` / `CORPUS_MCP_PORT`). Stderr logs `http://127.0.0.1:8000/mcp`.
+2. Agent: set `MCP_URL=http://127.0.0.1:8000/mcp` or pass `--mcp-url` to `agent` / `agent-eval`. If unset, the agent still spawns a stdio child.
+3. Cursor: copy `.cursor/mcp.json.example` to `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "hw03-corpus": {
+      "url": "http://127.0.0.1:8000/mcp"
+    }
+  }
+}
+```
  

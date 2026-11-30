@@ -39,9 +39,9 @@ def agent_ask(question: str, *, agent=None, autonomy: str = "confirm") -> int:
     own = agent is None
     mcp = None
     if agent is None:
-        from src.agent.app.wiring import build_agent, open_mcp_stdio
+        from src.agent.app.wiring import build_agent, open_mcp
 
-        mcp = open_mcp_stdio()
+        mcp = open_mcp()
         agent = build_agent(mcp=mcp, autonomy=autonomy)
     try:
         trace = agent.run(question)

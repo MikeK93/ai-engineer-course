@@ -231,3 +231,7 @@ index/, .cache/, output/   rebuilt locally, not committed
 ```
 
 `prompts/rag/` holds versioned answer prompts (`v1` through `v5`) and the judge prompts (`judge-v1`). Their history is [`RAG_CHANGELOG.md`](RAG_CHANGELOG.md). `prompts/rag/` has no `CHANGELOG.md`. `evals/` holds `testset.json`, `labels.json`, `baseline.json`, and `baseline.source-metadata.json`. `index/`, `.cache/`, and `output/` are rebuilt locally and are not committed.
+
+# HW03
+
+Tool-calling agent with a shared corpus MCP server (`src/corpus_mcp`). Prefer one streamable-HTTP process so Cursor and the agent share the index: `python main.py mcp-server --http`, then `MCP_URL=http://127.0.0.1:8000/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md) `# HW03`, [`AGENTS.md`](AGENTS.md) MCP section.

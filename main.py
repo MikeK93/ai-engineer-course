@@ -184,17 +184,34 @@ def cmd_agent_lint(_args):
     raise SystemExit(agent_lint())
 
 
-def cmd_mcp_server(_args):
+def cmd_mcp_server(args):
+    import os
+
+    if getattr(args, "http", False):
+        os.environ["CORPUS_MCP_TRANSPORT"] = "http"
+    if getattr(args, "host", None):
+        os.environ["CORPUS_MCP_HOST"] = args.host
+    if getattr(args, "port", None) is not None:
+        os.environ["CORPUS_MCP_PORT"] = str(args.port)
     from src.corpus_mcp.server import main as serve
 
     serve()
 
 
+def _apply_mcp_url(args) -> None:
+    import os
+
+    url = getattr(args, "mcp_url", None)
+    if url:
+        os.environ["MCP_URL"] = url
+
+
 def cmd_agent(args):
     from src.agent.app.cli import agent_ask
-    from src.agent.app.wiring import build_agent, open_mcp_stdio
+    from src.agent.app.wiring import build_agent, open_mcp
 
-    mcp = open_mcp_stdio()
+    _apply_mcp_url(args)
+    mcp = open_mcp()
     try:
         agent = build_agent(mcp=mcp, autonomy=args.autonomy)
         try:
@@ -211,11 +228,12 @@ def cmd_agent_eval(args):
 
     from src.agent.adapters.trace_files import runs_dir, trace_path, write_trace
     from src.agent.app.cli import TASKS
-    from src.agent.app.wiring import build_agent, open_mcp_stdio
+    from src.agent.app.wiring import build_agent, open_mcp
     from src.agent_eval.run import run_tasks
     from src.agent_eval.task_schema import load_tasks
 
-    mcp = open_mcp_stdio()
+    _apply_mcp_url(args)
+    mcp = open_mcp()
     try:
         agent = build_agent(mcp=mcp, autonomy=getattr(args, "autonomy", "confirm"))
         try:
@@ -492,8 +510,14 @@ def main():
     sub.add_parser("agent-lint", help="Check evals/agent_tasks.json for chunk ids, leaked answers, and tool names").set_defaults(
         fn=cmd_agent_lint)
 
-    sub.add_parser("mcp-server", help="Run the corpus MCP server on stdio (stdout is the protocol)").set_defaults(
-        fn=cmd_mcp_server)
+    p = sub.add_parser(
+        "mcp-server",
+        help="Run the corpus MCP server (stdio by default; --http for shared streamable-HTTP)",
+    )
+    p.add_argument("--http", action="store_true", help="Serve streamable-HTTP (one process, many clients)")
+    p.add_argument("--host", default=None, help="HTTP bind host (default 127.0.0.1 / CORPUS_MCP_HOST)")
+    p.add_argument("--port", type=int, default=None, help="HTTP bind port (default 8000 / CORPUS_MCP_PORT)")
+    p.set_defaults(fn=cmd_mcp_server)
 
     p = sub.add_parser(
         "agent",
@@ -507,6 +531,7 @@ def main():
         choices=["read_only", "confirm", "auto"],
         help="read_only drops side effects, confirm asks, auto does not ask",
     )
+    p.add_argument("--mcp-url", default=None, help="Shared corpus MCP URL (sets MCP_URL; else stdio spawn)")
     p.set_defaults(fn=cmd_agent)
 
     p = sub.add_parser(
@@ -515,6 +540,7 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--only", help="Comma-separated task ids or kinds, for example a09 or no_tool")
+    p.add_argument("--mcp-url", default=None, help="Shared corpus MCP URL (sets MCP_URL; else stdio spawn)")
     p.add_argument(
         "--autonomy",
         default="confirm",

@@ -67,22 +67,32 @@ def build_server(backend: SearchBackend, allowed_doc_types: tuple[str, ...] | No
 
 
 def serve(config: Config, backend: SearchBackend) -> None:
-    """Log, build and run the stdio server on `backend`. Shared by `main` and the test entry."""
+    """Log, build and run the server on `backend`. Shared by `main` and the test entry.
+
+    Stdio is the default. `transport=http` runs streamable-HTTP (one process, index once).
+    Stdout stays clean: never `print()`; logs go to stderr.
+    """
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     allowed = config.allowed_doc_types
     log.info(
-        "corpus-mcp: starting, backend=%s, index=%s, allowed_doc_types=%s",
+        "corpus-mcp: starting, backend=%s, index=%s, transport=%s, allowed_doc_types=%s",
         config.backend,
         config.index_dir or "default",
+        config.transport,
         ",".join(allowed) if allowed else "all",
     )
     server = build_server(backend, allowed)
+    if config.transport == "http":
+        url = config.listen_url()
+        log.info("corpus-mcp: ready, streamable-http at %s (Ctrl+C to stop)", url)
+        server.run(transport="streamable-http", host=config.host, port=config.port)
+        return
     log.info("corpus-mcp: ready, waiting for JSON-RPC on stdin (Ctrl+C to stop)")
     server.run()
 
 
 def main() -> None:
-    """Run the server on stdio with the index and allow-list from env, read once."""
+    """Run the server with the index, transport, and allow-list from env, read once."""
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     config = Config.from_env(os.environ)
     try:

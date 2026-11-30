@@ -508,12 +508,12 @@ def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
     def real_open():
         raise AssertionError("the eval opened a real index")
 
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp_stdio", lambda: _Mcp())
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: _Mcp())
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
     monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
     monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", runs)
     with pytest.raises(SystemExit) as caught:
-        cmd_agent_eval(SimpleNamespace(only="a09,a10", repeat=1, tag="open-once"))
+        cmd_agent_eval(SimpleNamespace(only="a09,a10", repeat=1, tag="open-once", mcp_url=None))
     assert caught.value.code == 0
     assert len(built) == 2
     assert built[0].runs == 2
@@ -576,12 +576,14 @@ def test_agent_eval_resumes_with_the_task_confirm(monkeypatch, tmp_path):
     def real_open():
         raise AssertionError("the eval opened a real index")
 
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp_stdio", lambda: _Mcp())
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: _Mcp())
     monkeypatch.setattr("src.agent.app.wiring.build_agent", lambda **_kwargs: _Agent())
     monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
     monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", lambda tag, root=None: tmp_path)
     with pytest.raises(SystemExit) as caught:
-        cmd_agent_eval(SimpleNamespace(only="a09", repeat=1, tag="scripted", autonomy="confirm"))
+        cmd_agent_eval(
+            SimpleNamespace(only="a09", repeat=1, tag="scripted", autonomy="confirm", mcp_url=None)
+        )
     assert caught.value.code == 0
     assert answers == [False]
     saved = json.loads((tmp_path / "a09-r1.json").read_text(encoding="utf-8"))
@@ -744,6 +746,8 @@ def test_build_agent_without_mcp_does_not_spawn(monkeypatch):
         raise AssertionError("build_agent must not start MCP")
 
     monkeypatch.setattr(wiring, "open_mcp_stdio", boom)
+    monkeypatch.setattr(wiring, "open_mcp_http", boom)
+    monkeypatch.setattr(wiring, "open_mcp", boom)
     monkeypatch.setattr(wiring, "McpTools", boom)
     agent = build_agent(llm=_Answer(), search=_search, clock=_Clock(), environ={}, prompt_version="v1")
     assert "search_corpus" in agent.tool_names
@@ -791,3 +795,44 @@ def test_a_failed_warm_up_closes_the_client_and_raises(monkeypatch):
     with pytest.raises(RuntimeError, match="warm-up failed"):
         wiring.open_mcp_stdio({}, _Clock())
     assert made[0].closed == 1
+
+
+def test_open_mcp_prefers_url_and_does_not_spawn(monkeypatch):
+    from src.agent.app import wiring
+
+    events: list[str] = []
+
+    def boom(*_a, **_k):
+        raise AssertionError("stdio spawn must not run when MCP_URL is set")
+
+    class _Http(_FakeMcp):
+        def __init__(self, command=None, *, cwd=None, env=None, clock, url=None):
+            super().__init__()
+            events.append(f"url={url}")
+
+        def start(self, timeout=60.0):
+            events.append("start")
+
+        def warm_up(self, name, args):
+            events.append(f"warm_up {name}")
+
+    monkeypatch.setattr(wiring, "open_mcp_stdio", boom)
+    monkeypatch.setattr(wiring, "McpTools", _Http)
+    client = wiring.open_mcp({"MCP_URL": "http://127.0.0.1:8000/mcp"}, _Clock())
+    assert events == ["url=http://127.0.0.1:8000/mcp", "start", "warm_up search_corpus"]
+    assert isinstance(client, _Http)
+
+
+def test_open_mcp_falls_back_to_stdio_when_url_unset(monkeypatch):
+    from src.agent.app import wiring
+
+    called: list[str] = []
+
+    def fake_stdio(env=None, clock=None):
+        called.append("stdio")
+        return _FakeMcp()
+
+    monkeypatch.setattr(wiring, "open_mcp_stdio", fake_stdio)
+    client = wiring.open_mcp({}, _Clock())
+    assert called == ["stdio"]
+    assert isinstance(client, _FakeMcp)

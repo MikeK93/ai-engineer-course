@@ -16,4 +16,14 @@ if __name__ == "__main__":
     import os
 
     env_config = Config.from_env(os.environ)
-    serve(Config("fake", None, env_config.allowed_doc_types), FakeBackend())
+    serve(
+        Config(
+            "fake",
+            None,
+            env_config.allowed_doc_types,
+            transport=env_config.transport,
+            host=env_config.host,
+            port=env_config.port,
+        ),
+        FakeBackend(),
+    )
