@@ -82,4 +82,5 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - The agent talks to it only over stdio, through `src/agent/adapters/mcp_client.py`.
 - Server descriptions live in `prompts/mcp/` (version in the filename, changelog in `prompts/mcp/CHANGELOG.md`). This is an allowed exception to "descriptions in `prompts/agent/`".
 - src.rag is allowed only in src/agent/adapters/corpus_search.py (until Phase 5 removes it) and src/corpus_mcp/index_backend.py. Enforced by `tests/agent/test_rag_imports.py`.
-- src/contracts/ is a neutral layer shared by the agent and the server: stdlib and pydantic only (SearchHit, ormat_hits). domain, core, tools, adapters and src/corpus_mcp may import it. 	ests/corpus_mcp/test_contracts.py checks it.
+- `src/contracts/` is a neutral layer shared by the agent and the server: stdlib and pydantic only (`SearchHit`, `format_hits`). domain, core, tools, adapters and `src/corpus_mcp` may import it. `tests/corpus_mcp/test_contracts.py` checks it.
+- Server layout: `config.py` (frozen `Config` read once in `main`), `policy.py` (pure access rule, no `mcp` import), `server.py` (composition root, `serve`), `index_backend.py`. The fake backend is test-only: `tests/corpus_mcp/fake_server.py`; production code has no fake mode.

@@ -1,0 +1,19 @@
+"""Test entry: the real `serve` over a fake backend. Run as `python -m tests.corpus_mcp.fake_server`."""
+
+from src.contracts.search_hit import SearchHit
+from src.corpus_mcp.config import Config
+from src.corpus_mcp.server import serve
+
+
+class FakeBackend:
+    """One fixed hit. Lets the stdio test run without an index."""
+
+    def search(self, query, k, *, doc_types, as_of_min):
+        return [SearchHit(chunk_id="fake#0", source="fake.pdf", section="S", as_of="2024-01-01", text=query)]
+
+
+if __name__ == "__main__":
+    import os
+
+    env_config = Config.from_env(os.environ)
+    serve(Config("fake", None, env_config.allowed_doc_types), FakeBackend())

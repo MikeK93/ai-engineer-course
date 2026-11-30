@@ -112,8 +112,8 @@ def test_extra_arguments_cannot_widen_access():
 
 
 def test_stdio_stdout_carries_only_json_rpc():
-    """Spawns the real entry with the fake backend. A stray print() breaks the parse."""
-    env = {**os.environ, "CORPUS_BACKEND": "fake", "PYTHONPATH": str(ROOT)}
+    """Spawns the fake entry, which shares `serve` with the real one. A stray print() breaks the parse."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
     init = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -132,7 +132,7 @@ def test_stdio_stdout_carries_only_json_rpc():
         "params": {"name": "search_corpus", "arguments": {"query": "rent"}},
     }
     proc = subprocess.Popen(
-        [sys.executable, "-m", "src.corpus_mcp.server"],
+        [sys.executable, "-m", "tests.corpus_mcp.fake_server"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -162,3 +162,41 @@ def test_stdio_stdout_carries_only_json_rpc():
     assert "starting, backend=fake" in stderr and "ready, waiting for JSON-RPC" in stderr
     assert all(m.get("jsonrpc") == "2.0" for m in messages)
     assert json.loads(messages[-1]["result"]["content"][0]["text"])[0]["chunk_id"] == "fake#0"
+
+
+def test_real_main_writes_nothing_to_stdout_even_when_the_index_is_missing(tmp_path):
+    """The real entry (not the fake one): a print() in `main` would reach stdout before it fails."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "CORPUS_INDEX_DIR": str(tmp_path / "no-index")}
+    done = subprocess.run(
+        [sys.executable, "-m", "src.corpus_mcp.server"],
+        input="",
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env=env,
+        timeout=60,
+    )
+    assert done.stdout == ""
+    assert "starting, backend=index" in done.stderr
+
+
+def test_doc_type_literal_matches_the_index_vocabulary():
+    """Tests may import `src.rag`; the server may not. This keeps the two lists equal."""
+    from typing import get_args
+
+    from src.corpus_mcp.server import DocType
+    from src.rag.meta import DOC_TYPES
+
+    assert get_args(DocType) == DOC_TYPES
+
+
+class _Broken:
+    def search(self, query, k, *, doc_types, as_of_min):
+        raise RuntimeError("boom at C:\\secret\\index\\lock.db line 42")
+
+
+def test_a_backend_failure_does_not_leak_paths_to_the_model():
+    result = _run(_call(build_server(_Broken()), {"query": "rent"}))
+    assert result.is_error
+    text = result.content[0].text
+    assert "secret" not in text and "lock.db" not in text and "RuntimeError" not in text

@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal, Protocol
 
@@ -20,12 +19,13 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 
 from src.contracts.search_hit import SearchHit, format_hits
+from src.corpus_mcp.config import Config
 from src.corpus_mcp.index_backend import IndexBackend
+from src.corpus_mcp.policy import DENIED, Denied, resolve_doc_types
 
 log = logging.getLogger("corpus_mcp")
 ROOT = Path(__file__).resolve().parents[2]
 DESCRIPTIONS = ROOT / "prompts" / "mcp" / "mcp-v1.json"
-DENIED = "not available for this account"
 DocType = Literal["listing", "single_asset_om", "fund_om", "other"]
 
 
@@ -57,52 +57,34 @@ def build_server(backend: SearchBackend, allowed_doc_types: tuple[str, ...] | No
         ] = None,
         k: Annotated[int, Field(ge=1, le=8, description=params["k"])] = 5,
     ) -> str:
-        if doc_type is None:
-            doc_types = allowed_doc_types
-        elif allowed_doc_types is not None and doc_type not in allowed_doc_types:
-            raise ToolError(DENIED)
-        else:
-            doc_types = (doc_type,)
+        try:
+            doc_types = resolve_doc_types(doc_type, allowed_doc_types)
+        except Denied:
+            raise ToolError(DENIED) from None
         return format_hits(backend.search(query, k, doc_types=doc_types, as_of_min=as_of_min))
 
     return server
 
 
-class _FakeBackend:
-    """One fixed hit. Lets the stdio test run without an index."""
-
-    def search(self, query, k, *, doc_types, as_of_min):
-        return [SearchHit(chunk_id="fake#0", source="fake.pdf", section="S", as_of="2024-01-01", text=query)]
-
-
-def allowed_from_env(env: Mapping[str, str]) -> tuple[str, ...] | None:
-    """`ALLOWED_DOC_TYPES=a,b` as a tuple. Unset or empty means every kind."""
-    names = tuple(n.strip() for n in env.get("ALLOWED_DOC_TYPES", "").split(",") if n.strip())
-    return names or None
-
-
-def backend_from_env(env: Mapping[str, str]) -> SearchBackend:
-    """`CORPUS_BACKEND=fake` for tests; otherwise the index at `HW03_INDEX` (default `index/`)."""
-    if env.get("CORPUS_BACKEND") == "fake":
-        return _FakeBackend()
-    index_dir = env.get("HW03_INDEX")
-    return IndexBackend(Path(index_dir) if index_dir else None)
+def serve(config: Config, backend: SearchBackend) -> None:
+    """Log, build and run the stdio server on `backend`. Shared by `main` and the test entry."""
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    allowed = config.allowed_doc_types
+    log.info(
+        "corpus-mcp: starting, backend=%s, index=%s, allowed_doc_types=%s",
+        config.backend,
+        config.index_dir or "default",
+        ",".join(allowed) if allowed else "all",
+    )
+    server = build_server(backend, allowed)
+    log.info("corpus-mcp: ready, waiting for JSON-RPC on stdin (Ctrl+C to stop)")
+    server.run()
 
 
 def main() -> None:
-    """Run the server on stdio with the backend and allow-list from env."""
-    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
-    allowed = allowed_from_env(os.environ)
-    fake = os.environ.get("CORPUS_BACKEND") == "fake"
-    log.info(
-        "corpus-mcp: starting, backend=%s, index=%s, allowed_doc_types=%s",
-        "fake" if fake else "index",
-        os.environ.get("HW03_INDEX") or "default",
-        ",".join(allowed) if allowed else "all",
-    )
-    server = build_server(backend_from_env(os.environ), allowed)
-    log.info("corpus-mcp: ready, waiting for JSON-RPC on stdin (Ctrl+C to stop)")
-    server.run()
+    """Run the server on stdio with the index and allow-list from env, read once."""
+    config = Config.from_env(os.environ)
+    serve(config, IndexBackend(config.index_dir))
 
 
 if __name__ == "__main__":

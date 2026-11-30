@@ -27,8 +27,20 @@ def test_the_checker_flags_a_bad_import():
     assert _agent_imports("from src.contracts.search_hit import SearchHit\n") == []
 
 
+def offenders(root: Path) -> dict[str, list[str]]:
+    """Files under `root` (nested too) that import `src.agent`, by relative path."""
+    files = sorted(root.rglob("*.py"))
+    bad = {f.relative_to(root).as_posix(): _agent_imports(f.read_text(encoding="utf-8")) for f in files}
+    return {k: v for k, v in bad.items() if v}
+
+
+def test_a_nested_file_importing_src_agent_is_flagged(tmp_path: Path):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "ok.py").write_text("import json\n", encoding="utf-8")
+    (tmp_path / "tools" / "bad.py").write_text("from src.agent.core import loop\n", encoding="utf-8")
+    assert offenders(tmp_path) == {"tools/bad.py": ["src.agent.core"]}
+
+
 def test_corpus_mcp_never_imports_src_agent():
-    files = sorted(SERVER.glob("*.py"))
-    assert files
-    bad = {f.name: _agent_imports(f.read_text(encoding="utf-8")) for f in files}
-    assert {k: v for k, v in bad.items() if v} == {}
+    assert list(SERVER.glob("*.py"))
+    assert offenders(SERVER) == {}
