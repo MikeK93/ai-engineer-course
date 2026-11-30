@@ -1,5 +1,6 @@
 """MCP client adapter against the fake-backend server entry (a real stdio subprocess)."""
 
+import inspect
 import json
 import sys
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from src.agent.adapters.mcp_client import McpStartError, McpTools
+from src.agent.adapters.mcp_client import McpStartError, McpTools, _format_mcp_exception
 from src.agent.domain.ports import ToolPort
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -151,6 +152,70 @@ def test_warm_up_runs_one_search_and_reports_a_failure():
         assert "warm-up" in str(err.value)
     finally:
         client.close()
+
+
+def test_warm_up_uses_long_default_deadline_for_cold_embedder():
+    """First real search may load SentenceTransformer; 60s timed out with MCPError -32001."""
+    default = inspect.signature(McpTools.warm_up).parameters["timeout"].default
+    assert default >= 180.0
+
+    client = _tools()
+    client.start()
+    seen: list[float] = []
+
+    def capture(name, args, deadline):
+        seen.append(deadline - client._clock.now())
+        from src.agent.domain.types import ToolOutcome
+
+        return ToolOutcome(text="[]", status="ok")
+
+    try:
+        client.call = capture  # type: ignore[method-assign]
+        client.warm_up("search_corpus", {"query": "warm up", "k": 1})
+        assert seen and seen[0] >= 180.0
+    finally:
+        client.close()
+
+
+def test_call_surfaces_nested_mcp_exception_message():
+    class Boom(Exception):
+        code = -32001
+
+        def __str__(self) -> str:
+            return "Request 'tools/call' timed out"
+
+    async def boom(*_a, **_k):
+        raise Boom() from TimeoutError()
+
+    client = _tools()
+    client.start()
+    try:
+        client._client.call_tool = boom  # type: ignore[method-assign]
+        outcome = client.call("search_corpus", {"query": "rent"}, _deadline())
+        assert outcome.status == "error"
+        assert "Boom(-32001: Request 'tools/call' timed out)" in outcome.text
+        assert "TimeoutError" in outcome.text
+    finally:
+        client.close()
+
+
+def test_format_mcp_exception_includes_code_message_and_cause():
+    class FakeMcpError(Exception):
+        def __init__(self, code: int, message: str):
+            self.code = code
+            super().__init__(code, message)
+
+        def __str__(self) -> str:
+            return self.args[1]
+
+    try:
+        raise FakeMcpError(-32001, "Request 'tools/call' timed out") from TimeoutError()
+    except FakeMcpError as exc:
+        text = _format_mcp_exception(exc)
+    assert text == (
+        "MCP call failed (FakeMcpError(-32001: Request 'tools/call' timed out); "
+        "cause: TimeoutError)"
+    )
 
 
 def test_close_stops_the_loop_thread_and_a_second_close_is_harmless():

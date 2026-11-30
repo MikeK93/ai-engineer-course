@@ -824,7 +824,7 @@ def test_build_agent_without_mcp_does_not_spawn(monkeypatch):
     assert "search_corpus" in agent.tool_names
 
 
-def test_open_mcp_stdio_warms_up_then_returns_the_client(monkeypatch):
+def test_open_mcp_stdio_warms_up_then_returns_the_client(monkeypatch, caplog):
     from src.agent.app import wiring
 
     events: list[str] = []
@@ -841,9 +841,38 @@ def test_open_mcp_stdio_warms_up_then_returns_the_client(monkeypatch):
             events.append(f"warm_up {name}")
 
     monkeypatch.setattr(wiring, "McpTools", _Started)
-    client = wiring.open_mcp_stdio({"CORPUS_INDEX_DIR": "idx", "OPENROUTER_API_KEY": "secret"}, _Clock())
+    with caplog.at_level("INFO", logger="agent.mcp"):
+        client = wiring.open_mcp_stdio(
+            {"CORPUS_INDEX_DIR": "idx", "OPENROUTER_API_KEY": "secret"}, _Clock()
+        )
     assert events == ["env=['CORPUS_INDEX_DIR', 'PYTHONPATH']", "start", "warm_up search_corpus"]
     assert isinstance(client, _Started)
+    joined = "\n".join(caplog.messages)
+    assert "starting stdio MCP" in joined
+    assert "warm-up search_corpus starting" in joined
+    assert "warm-up done" in joined
+
+
+def test_open_mcp_http_logs_connect_and_warm_up(monkeypatch, caplog):
+    from src.agent.app import wiring
+
+    class _Http(_FakeMcp):
+        def __init__(self, command=None, *, cwd=None, env=None, clock, url=None):
+            super().__init__()
+
+        def start(self, timeout=60.0):
+            pass
+
+        def warm_up(self, name, args):
+            pass
+
+    monkeypatch.setattr(wiring, "McpTools", _Http)
+    with caplog.at_level("INFO", logger="agent.mcp"):
+        wiring.open_mcp_http("http://127.0.0.1:8000/mcp", _Clock())
+    joined = "\n".join(caplog.messages)
+    assert "connecting to MCP_URL http://127.0.0.1:8000/mcp" in joined
+    assert "warm-up search_corpus starting" in joined
+    assert "warm-up done" in joined
 
 
 def test_a_failed_warm_up_closes_the_client_and_raises(monkeypatch):

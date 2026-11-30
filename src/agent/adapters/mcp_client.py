@@ -95,13 +95,19 @@ class McpTools:
         except concurrent.futures.TimeoutError:
             reason = f"timed out after {timeout:.0f} s"
         except BaseException as exc:
-            reason = type(exc).__name__
+            # Include message (and ExceptionGroup children) — type name alone hid "Connection closed".
+            reason = _format_exception_brief(exc)
         else:
             return
         raise McpStartError(self._start_failure(reason))
 
-    def warm_up(self, name: str, args: dict[str, Any], timeout: float = 60.0) -> None:
-        """One real call so the first question does not pay for it. Raises `McpStartError` on an error."""
+    def warm_up(self, name: str, args: dict[str, Any], timeout: float = 300.0) -> None:
+        """One real call so the first question does not pay for it.
+
+        Default timeout is generous: the first search_corpus may load the embedder
+        (SentenceTransformer / HF) inside the server process. Raises `McpStartError`
+        on an error.
+        """
         outcome = self.call(name, args, self._clock.now() + timeout)
         if outcome.status != "ok":
             raise McpStartError(self._start_failure(f"warm-up call {name} failed: {outcome.text}"))
@@ -181,7 +187,7 @@ class McpTools:
             future.cancel()
             return _error(f"{name} timed out after {remaining:.0f} s")
         except Exception as exc:
-            return _error(f"MCP call failed ({type(exc).__name__})")
+            return _error(_format_mcp_exception(exc))
         text = "".join(block.text for block in result.content if getattr(block, "type", "") == "text")
         if result.is_error:
             # The mcp library prefixes ToolError with "Error executing tool {name}: ".
@@ -215,3 +221,35 @@ class McpTools:
 
 def _error(message: str) -> ToolOutcome:
     return ToolOutcome(text=f"ERROR: {message}", status="error")
+
+
+def _format_exception_brief(exc: BaseException) -> str:
+    """Type, optional MCP code, message, and nested cause — no 'MCP call failed' wrapper."""
+    name = type(exc).__name__
+    code = getattr(exc, "code", None)
+    message = str(exc).strip()
+    if isinstance(exc, BaseExceptionGroup):
+        # First line only; the full group dump is huge and stderr usually has the root cause.
+        message = message.splitlines()[0] if message else ""
+        children = ", ".join(_format_exception_brief(child) for child in exc.exceptions[:3])
+        if children:
+            message = f"{message}; {children}" if message else children
+    if code is not None and message:
+        head = f"{name}({code}: {message})"
+    elif message:
+        head = f"{name}: {message}"
+    else:
+        head = name
+    cause = exc.__cause__ or exc.__context__
+    if cause is not None and cause is not exc:
+        nested = str(cause).strip() or type(cause).__name__
+        if nested != type(cause).__name__:
+            head = f"{head}; cause: {type(cause).__name__}: {nested}"
+        else:
+            head = f"{head}; cause: {nested}"
+    return head
+
+
+def _format_mcp_exception(exc: BaseException) -> str:
+    """Surface type, code, message, and nested cause so warm-up / call failures are diagnosable."""
+    return f"MCP call failed ({_format_exception_brief(exc)})"

@@ -20,7 +20,9 @@ loop and leaves the pending call on this session. `resume` continues it.
 `auto` runs the tool.
 """
 
+import logging
 import os
+import shlex
 import sys
 import time
 import uuid
@@ -46,6 +48,13 @@ from src.agent.tools.ticket import REQUEST_MORE_DETAILS, TicketArgs, request_mor
 
 ROOT = Path(__file__).resolve().parents[3]
 _OFF = {"0", "false", "no", "off"}
+log = logging.getLogger("agent.mcp")
+
+
+def _ensure_agent_logging() -> None:
+    """Make INFO logs visible in a terminal when the CLI has not configured logging."""
+    if not logging.getLogger().handlers:
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
 
 class _MonotonicClock:
@@ -126,7 +135,14 @@ class _Routed:
 def _warm_mcp(client: McpTools) -> McpTools:
     try:
         client.start()
+        names = [spec.name for spec in client.tool_specs()]
+        log.info("agent.mcp: started, tools=%s", ",".join(names) or "(none)")
+        log.info(
+            "agent.mcp: warm-up search_corpus starting (cold embedder load may take minutes)"
+        )
+        began = time.monotonic()
         client.warm_up("search_corpus", {"query": "warm up", "k": 1})
+        log.info("agent.mcp: warm-up done in %.1fs", time.monotonic() - began)
     except BaseException:
         client.close()
         raise
@@ -142,13 +158,16 @@ def open_mcp_stdio(
     The server gets only the vars it reads, not the full agent environment.
     Caller owns lifecycle: close the returned client when finished.
     """
+    _ensure_agent_logging()
     source = os.environ if env is None else env
+    command = [sys.executable, "-m", "src.corpus_mcp.server"]
+    log.info("agent.mcp: starting stdio MCP (%s)", shlex.join(command))
     passed = {"PYTHONPATH": str(ROOT)}
     for name in ("CORPUS_INDEX_DIR", "ALLOWED_DOC_TYPES"):
         if source.get(name):
             passed[name] = source[name]
     client = McpTools(
-        [sys.executable, "-m", "src.corpus_mcp.server"],
+        command,
         cwd=ROOT,
         env=passed,
         clock=clock or _MonotonicClock(),
@@ -158,6 +177,8 @@ def open_mcp_stdio(
 
 def open_mcp_http(url: str, clock: Clock | None = None) -> McpTools:
     """Connect to a shared streamable-HTTP corpus server. Does not spawn a process."""
+    _ensure_agent_logging()
+    log.info("agent.mcp: connecting to MCP_URL %s", url)
     client = McpTools(url=url, clock=clock or _MonotonicClock())
     return _warm_mcp(client)
 
@@ -167,6 +188,7 @@ def open_mcp(
     clock: Clock | None = None,
 ) -> McpTools:
     """Prefer `MCP_URL` (shared HTTP); otherwise spawn stdio. Composition-root only."""
+    _ensure_agent_logging()
     source = os.environ if env is None else env
     url = (source.get("MCP_URL") or "").strip()
     if url:

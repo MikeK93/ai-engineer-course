@@ -207,9 +207,14 @@ def _apply_mcp_url(args) -> None:
 
 
 def cmd_agent(args):
+    import logging
+    import sys
+
     from src.agent.app.cli import agent_ask
     from src.agent.app.wiring import build_agent, open_mcp
 
+    if not logging.getLogger().handlers:
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     _apply_mcp_url(args)
     mcp = open_mcp()
     try:
@@ -239,6 +244,8 @@ def cmd_agent_report(args):
 
 
 def cmd_agent_eval(args):
+    import logging
+    import sys
     from datetime import datetime, timezone
 
     from src.agent.adapters.trace_files import runs_dir, trace_path, write_trace
@@ -247,6 +254,8 @@ def cmd_agent_eval(args):
     from src.agent_eval.run import run_tasks
     from src.agent_eval.task_schema import load_tasks
 
+    if not logging.getLogger().handlers:
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     _apply_mcp_url(args)
     mcp = open_mcp()
     try:
