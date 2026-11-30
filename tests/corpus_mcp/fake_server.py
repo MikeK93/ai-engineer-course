@@ -16,6 +16,7 @@ if __name__ == "__main__":
     import os
 
     env_config = Config.from_env(os.environ)
+    enable_write = (os.environ.get("ENABLE_WRITE_TOOLS", "") or "").strip() == "1"
     serve(
         Config(
             "fake",
@@ -26,4 +27,5 @@ if __name__ == "__main__":
             port=env_config.port,
         ),
         FakeBackend(),
+        enable_write_tools=enable_write,
     )
