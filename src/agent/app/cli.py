@@ -33,14 +33,16 @@ def agent_ask(question: str, *, agent=None, autonomy: str = "confirm") -> int:
 
     A tool result is indented under its tool step. A `confirm` stop prints the
     ask, reads stdin, and resumes. When this function builds the agent, it
-    closes the index after the question. A caller that passes `agent` owns that
-    close.
+    starts MCP, wires the agent, and closes both after the question. A caller
+    that passes `agent` owns that lifecycle.
     """
     own = agent is None
+    mcp = None
     if agent is None:
-        from src.agent.app.wiring import build_agent
+        from src.agent.app.wiring import build_agent, open_mcp_stdio
 
-        agent = build_agent(autonomy=autonomy)
+        mcp = open_mcp_stdio()
+        agent = build_agent(mcp=mcp, autonomy=autonomy)
     try:
         trace = agent.run(question)
         while trace.stop == "confirm":
@@ -56,6 +58,8 @@ def agent_ask(question: str, *, agent=None, autonomy: str = "confirm") -> int:
     finally:
         if own:
             agent.close()
+            if mcp is not None:
+                mcp.close()
 
 
 def _print_steps(trace) -> None:

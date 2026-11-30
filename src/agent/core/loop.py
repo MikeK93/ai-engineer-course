@@ -20,6 +20,7 @@ trace.
 """
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from src.agent.core.executor import Executor
@@ -43,6 +44,7 @@ class AgentLoop:
         limits: Limits | None = None,
         price_in: float = 0.15,
         price_out: float = 0.60,
+        transports: Mapping[str, str] | None = None,
     ) -> None:
         self._llm = llm
         self._executor = executor
@@ -52,6 +54,7 @@ class AgentLoop:
         self._limits = limits or Limits()
         self._price_in = price_in
         self._price_out = price_out
+        self._transports = dict(transports or {})
         self.pending: PendingCall | None = None
         self._pending_tool: ToolCall | None = None
         self._question = ""
@@ -162,6 +165,7 @@ class AgentLoop:
                 status=status,
                 ms=int((self._clock.now() - before) * 1000),
                 result=text,
+                transport=self._transports.get(call.name),
                 attempts=list(attempts),
             )
         )

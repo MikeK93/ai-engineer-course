@@ -175,6 +175,10 @@ def test_cmd_agent_passes_autonomy_and_asks_when_the_run_pauses(monkeypatch, cap
         def close(self) -> None:
             return None
 
+    class _Mcp:
+        def close(self) -> None:
+            seen["mcp_closed"] = seen.get("mcp_closed", 0) + 1
+
     def factory(**kwargs):
         seen["kwargs"] = kwargs
         return _Agent()
@@ -183,13 +187,16 @@ def test_cmd_agent_passes_autonomy_and_asks_when_the_run_pauses(monkeypatch, cap
         sys.stdout.write(prompt)
         return "y"
 
+    mcp = _Mcp()
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp_stdio", lambda: mcp)
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
     monkeypatch.setattr("builtins.input", _answer)
     with pytest.raises(SystemExit) as caught:
         cmd_agent(SimpleNamespace(ask="Hello", autonomy="read_only"))
     assert caught.value.code == 0
-    assert seen["kwargs"] == {"autonomy": "read_only"}
+    assert seen["kwargs"] == {"mcp": mcp, "autonomy": "read_only"}
     assert seen["allowed"] is True
+    assert seen["mcp_closed"] == 1
     out = capsys.readouterr().out
     assert "Allow? [y/N]" in out
     assert "ANSWER: ok" in out

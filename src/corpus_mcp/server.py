@@ -20,7 +20,7 @@ from pydantic import Field
 
 from src.contracts.search_hit import SearchHit, format_hits
 from src.corpus_mcp.config import Config
-from src.corpus_mcp.index_backend import IndexBackend
+from src.corpus_mcp.index_backend import IndexBackend, IndexUnavailable
 from src.corpus_mcp.policy import DENIED, Denied, resolve_doc_types
 
 log = logging.getLogger("corpus_mcp")
@@ -83,8 +83,14 @@ def serve(config: Config, backend: SearchBackend) -> None:
 
 def main() -> None:
     """Run the server on stdio with the index and allow-list from env, read once."""
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     config = Config.from_env(os.environ)
-    serve(config, IndexBackend(config.index_dir))
+    try:
+        backend = IndexBackend(config.index_dir)
+    except IndexUnavailable as exc:
+        log.error("corpus-mcp: %s", exc)
+        raise SystemExit(1) from None
+    serve(config, backend)
 
 
 if __name__ == "__main__":

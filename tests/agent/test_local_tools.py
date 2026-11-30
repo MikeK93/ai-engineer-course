@@ -166,3 +166,11 @@ def test_tools_local_port_uses_stub_search_without_adapter_imports():
     outcome = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
     assert outcome.status == "ok"
     assert json.loads(outcome.text)[0]["chunk_id"] == "html__doc#0"
+
+
+def test_without_a_search_the_local_tools_omit_search_corpus():
+    tools = LocalTools(None)
+    assert [spec.name for spec in tools.specs()] == ["calculate", "property_metrics"]
+    assert "search_corpus" not in tools.args_models()
+    assert tools.call("search_corpus", {"query": "rent"}, 0.0).status == "error"
+    assert [spec.name for spec in LocalTools(lambda query, k: []).specs()][0] == "search_corpus"

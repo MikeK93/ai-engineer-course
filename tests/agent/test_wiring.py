@@ -501,18 +501,24 @@ def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
         assert tag == "open-once"
         return tmp_path
 
+    class _Mcp:
+        def close(self) -> None:
+            built.append("mcp_closed")
+
     def real_open():
         raise AssertionError("the eval opened a real index")
 
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp_stdio", lambda: _Mcp())
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
     monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
     monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", runs)
     with pytest.raises(SystemExit) as caught:
         cmd_agent_eval(SimpleNamespace(only="a09,a10", repeat=1, tag="open-once"))
     assert caught.value.code == 0
-    assert len(built) == 1
+    assert len(built) == 2
     assert built[0].runs == 2
     assert built[0].closed is True
+    assert built[1] == "mcp_closed"
     assert (tmp_path / "a09-r1.json").is_file()
     assert (tmp_path / "a10-r1.json").is_file()
 
@@ -563,9 +569,14 @@ def test_agent_eval_resumes_with_the_task_confirm(monkeypatch, tmp_path):
         def close(self) -> None:
             return None
 
+    class _Mcp:
+        def close(self) -> None:
+            return None
+
     def real_open():
         raise AssertionError("the eval opened a real index")
 
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp_stdio", lambda: _Mcp())
     monkeypatch.setattr("src.agent.app.wiring.build_agent", lambda **_kwargs: _Agent())
     monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
     monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", lambda tag, root=None: tmp_path)
@@ -638,3 +649,145 @@ def test_side_effect_spec_is_not_retried(monkeypatch):
     assert [item.attempt for item in call.attempts] == [1]
     assert call.attempts[0].error_class == "ServiceUnavailable"
     assert "unavailable" not in call.result
+
+
+class _FakeMcp:
+    """Stands in for `McpTools`: the server's specs, a recorded call, and a close counter."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.closed = 0
+
+    def function_specs(self):
+        schema = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+        return [
+            {
+                "type": "function",
+                "function": {"name": "search_corpus", "description": "FROM THE SERVER", "parameters": schema},
+            }
+        ]
+
+    def tool_specs(self):
+        from src.agent.adapters.mcp_client import McpArgs, McpResult
+        from src.agent.tools.registry import ToolSpec
+
+        return [
+            ToolSpec(name="search_corpus", args_model=McpArgs, tool_result=McpResult, safe=True, side_effect=False)
+        ]
+
+    def call(self, name, args, deadline):
+        from src.agent.domain.types import ToolOutcome
+
+        self.calls.append((name, args))
+        return ToolOutcome(text='[{"chunk_id": "fake#0"}]', status="ok")
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+class _TwoCalls:
+    def __init__(self) -> None:
+        self.specs: list = []
+
+    def chat(self, messages, specs):
+        self.specs = specs
+        if any(message.role == "tool" for message in messages):
+            return LlmReply(content="Done.", tool_calls=[], tokens_in=1, tokens_out=1)
+        calls = [
+            ToolCall(id="c1", name="search_corpus", arguments='{"query": "rent"}'),
+            ToolCall(id="c2", name="calculate", arguments='{"expression": "1+1"}'),
+        ]
+        return LlmReply(content=None, tool_calls=calls, tokens_in=1, tokens_out=1)
+
+
+def test_search_goes_over_mcp_and_the_other_tools_stay_local():
+    mcp, llm = _FakeMcp(), _TwoCalls()
+    agent = build_agent(llm=llm, mcp=mcp, clock=_Clock(), environ={}, prompt_version="v1")
+    trace = agent.run("Rent?")
+    assert [(c.name, c.status, c.transport) for c in trace.tool_calls] == [
+        ("search_corpus", "ok", "mcp"),
+        ("calculate", "ok", None),
+    ]
+    assert mcp.calls == [("search_corpus", {"query": "rent"})]
+    names = [spec["function"]["name"] for spec in llm.specs]
+    assert names == ["search_corpus", "calculate", "property_metrics", "request_more_details"]
+    assert llm.specs[0]["function"]["description"] == "FROM THE SERVER"
+    assert agent.tool_names == set(names)
+
+
+def test_faults_wrap_the_mcp_port_and_the_same_retry_applies():
+    mcp = _FakeMcp()
+    agent = build_agent(
+        llm=_TwoCalls(),
+        mcp=mcp,
+        clock=_Clock(),
+        environ={"FAULTS": "search_corpus:503", "FAULT_FIRST_N": "1"},
+        prompt_version="v1",
+    )
+    call = agent.run("Rent?").tool_calls[0]
+    assert call.status == "ok"
+    assert [a.error_class for a in call.attempts] == ["ServiceUnavailable", None]
+    assert len(mcp.calls) == 1
+
+
+def test_session_close_does_not_close_mcp_the_caller_owns():
+    mcp = _FakeMcp()
+    agent = build_agent(llm=_TwoCalls(), mcp=mcp, clock=_Clock(), environ={}, prompt_version="v1")
+    agent.close()
+    assert mcp.closed == 0
+
+
+def test_build_agent_without_mcp_does_not_spawn(monkeypatch):
+    from src.agent.app import wiring
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("build_agent must not start MCP")
+
+    monkeypatch.setattr(wiring, "open_mcp_stdio", boom)
+    monkeypatch.setattr(wiring, "McpTools", boom)
+    agent = build_agent(llm=_Answer(), search=_search, clock=_Clock(), environ={}, prompt_version="v1")
+    assert "search_corpus" in agent.tool_names
+
+
+def test_open_mcp_stdio_warms_up_then_returns_the_client(monkeypatch):
+    from src.agent.app import wiring
+
+    events: list[str] = []
+
+    class _Started(_FakeMcp):
+        def __init__(self, command, *, cwd, env, clock):
+            super().__init__()
+            events.append(f"env={sorted(env)}")
+
+        def start(self, timeout=60.0):
+            events.append("start")
+
+        def warm_up(self, name, args):
+            events.append(f"warm_up {name}")
+
+    monkeypatch.setattr(wiring, "McpTools", _Started)
+    client = wiring.open_mcp_stdio({"CORPUS_INDEX_DIR": "idx", "OPENROUTER_API_KEY": "secret"}, _Clock())
+    assert events == ["env=['CORPUS_INDEX_DIR', 'PYTHONPATH']", "start", "warm_up search_corpus"]
+    assert isinstance(client, _Started)
+
+
+def test_a_failed_warm_up_closes_the_client_and_raises(monkeypatch):
+    from src.agent.app import wiring
+
+    made: list = []
+
+    class _Fails(_FakeMcp):
+        def __init__(self, command, *, cwd, env, clock):
+            super().__init__()
+            made.append(self)
+
+        def start(self, timeout=60.0):
+            pass
+
+        def warm_up(self, name, args):
+            raise RuntimeError("warm-up failed")
+
+    monkeypatch.setattr(wiring, "McpTools", _Fails)
+    with pytest.raises(RuntimeError, match="warm-up failed"):
+        wiring.open_mcp_stdio({}, _Clock())
+    assert made[0].closed == 1

@@ -1,0 +1,179 @@
+"""MCP client edge. Public API: `McpTools`.
+
+`McpTools` is a `ToolPort` over one server subprocess (stdio). `start` spawns it, shakes hands,
+and reads `tools/list`; the tool specs the model sees come from that list, never from this repo.
+`call` never raises: a server error, a timeout, a dead connection, or an odd reply is an
+`ERROR:` outcome. `start` and `warm_up` raise `McpStartError` with the command and the tail of
+the server's stderr, because a server that cannot start should stop the run, not hide in a trace.
+
+Sync over async: `ToolPort.call` is sync and the `mcp` client is async. One daemon thread runs
+one event loop for the life of the client. A single task on that loop owns the connection
+(anyio needs one task to enter and leave it); callers hand work to the loop with
+`run_coroutine_threadsafe` and wait with a timeout.
+
+The server gets the library's small allow-list of environment variables (PATH, SYSTEMROOT, ...)
+plus only the `env` passed in. The agent's other variables, such as API keys, do not reach it.
+"""
+
+import asyncio
+import concurrent.futures
+import shlex
+import tempfile
+import threading
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters, stdio_client
+from pydantic import BaseModel, ConfigDict, RootModel
+
+from src.agent.domain.ports import Clock
+from src.agent.domain.types import ToolOutcome
+from src.agent.tools.registry import ToolSpec
+
+
+class McpStartError(RuntimeError):
+    """The server did not start or failed its warm-up. The text names the command and its stderr."""
+
+
+class McpArgs(BaseModel):
+    """Arguments for a server tool. The server owns the schema and checks it; any field passes here."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class McpResult(RootModel[Any]):
+    """A server tool's reply is not checked by the agent."""
+
+
+class McpTools:
+    """A `ToolPort` backed by one MCP server process."""
+
+    def __init__(self, command: Sequence[str], *, cwd: Path, env: Mapping[str, str], clock: Clock) -> None:
+        self._params = StdioServerParameters(
+            command=command[0], args=list(command[1:]), env=dict(env), cwd=cwd
+        )
+        self._clock = clock
+        self._errlog = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
+        self._client: Client | None = None
+        self._tools: list[Any] = []
+        self._stop: asyncio.Event | None = None
+        self._main: concurrent.futures.Future | None = None
+
+    def start(self, timeout: float = 60.0) -> None:
+        """Spawn the server and read its tool list. Raises `McpStartError` if it cannot."""
+        self._thread.start()
+        ready: concurrent.futures.Future = concurrent.futures.Future()
+        self._main = asyncio.run_coroutine_threadsafe(self._run(ready), self._loop)
+        try:
+            ready.result(timeout)
+        except concurrent.futures.TimeoutError:
+            reason = f"timed out after {timeout:.0f} s"
+        except BaseException as exc:
+            reason = type(exc).__name__
+        else:
+            return
+        raise McpStartError(self._start_failure(reason))
+
+    def warm_up(self, name: str, args: dict[str, Any], timeout: float = 60.0) -> None:
+        """One real call so the first question does not pay for it. Raises `McpStartError` on an error."""
+        outcome = self.call(name, args, self._clock.now() + timeout)
+        if outcome.status != "ok":
+            raise McpStartError(self._start_failure(f"warm-up call {name} failed: {outcome.text}"))
+
+    def _start_failure(self, reason: str) -> str:
+        command = shlex.join([self._params.command, *self._params.args])
+        self._errlog.flush()
+        self._errlog.seek(0)
+        tail = "\n".join(self._errlog.read().splitlines()[-15:]) or "(no output)"
+        return f"MCP server failed to start ({reason}).\ncommand: {command}\nstderr tail:\n{tail}"
+
+    async def _run(self, ready: concurrent.futures.Future) -> None:
+        try:
+            async with Client(stdio_client(self._params, errlog=self._errlog)) as client:
+                self._client = client
+                self._tools = list((await client.list_tools()).tools)
+                self._stop = asyncio.Event()
+                ready.set_result(None)
+                await self._stop.wait()
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            self._client = None
+
+    def function_specs(self) -> list[dict[str, Any]]:
+        """OpenAI function specs, straight from the server's `tools/list`."""
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "parameters": tool.input_schema,
+                },
+            }
+            for tool in self._tools
+        ]
+
+    def tool_specs(self) -> list[ToolSpec]:
+        """Executor specs. A tool is `safe` (retried) when the server marks it read-only."""
+        specs = []
+        for tool in self._tools:
+            read_only = bool(tool.annotations and tool.annotations.read_only_hint)
+            specs.append(
+                ToolSpec(
+                    name=tool.name,
+                    args_model=McpArgs,
+                    tool_result=McpResult,
+                    safe=read_only,
+                    side_effect=not read_only,
+                )
+            )
+        return specs
+
+    def call(self, name: str, args: dict[str, Any], deadline: float) -> ToolOutcome:
+        """Run one tool on the server. `deadline` is absolute (`Clock.now`)."""
+        remaining = deadline - self._clock.now()
+        if remaining <= 0:
+            return _error("deadline passed before the call")
+        client = self._client
+        if client is None:
+            return _error("MCP server is not running")
+        future = asyncio.run_coroutine_threadsafe(
+            client.call_tool(name, args, read_timeout_seconds=remaining), self._loop
+        )
+        try:
+            result = future.result(remaining + 1.0)
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            return _error(f"{name} timed out after {remaining:.0f} s")
+        except Exception as exc:
+            return _error(f"MCP call failed ({type(exc).__name__})")
+        text = "".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+        if result.is_error:
+            return _error(text or "tool failed")
+        return ToolOutcome(text=text, status="ok")
+
+    def close(self) -> None:
+        """Stop the server and the loop thread. Safe to call twice or after a failed start."""
+        if self._stop is not None:
+            self._loop.call_soon_threadsafe(self._stop.set)
+        if self._main is not None and self._stop is None:
+            self._main.cancel()
+        if self._main is not None:
+            try:
+                self._main.result(10)
+            except Exception:
+                pass
+        if self._thread.is_alive():
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(5)
+        self._client = None
+        self._errlog.close()
+
+
+def _error(message: str) -> ToolOutcome:
+    return ToolOutcome(text=f"ERROR: {message}", status="error")

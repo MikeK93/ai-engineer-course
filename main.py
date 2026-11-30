@@ -184,15 +184,25 @@ def cmd_agent_lint(_args):
     raise SystemExit(agent_lint())
 
 
+def cmd_mcp_server(_args):
+    from src.corpus_mcp.server import main as serve
+
+    serve()
+
+
 def cmd_agent(args):
     from src.agent.app.cli import agent_ask
-    from src.agent.app.wiring import build_agent
+    from src.agent.app.wiring import build_agent, open_mcp_stdio
 
-    agent = build_agent(autonomy=args.autonomy)
+    mcp = open_mcp_stdio()
     try:
-        code = agent_ask(args.ask, agent=agent)
+        agent = build_agent(mcp=mcp, autonomy=args.autonomy)
+        try:
+            code = agent_ask(args.ask, agent=agent)
+        finally:
+            agent.close()
     finally:
-        agent.close()
+        mcp.close()
     raise SystemExit(code)
 
 
@@ -201,31 +211,35 @@ def cmd_agent_eval(args):
 
     from src.agent.adapters.trace_files import runs_dir, trace_path, write_trace
     from src.agent.app.cli import TASKS
-    from src.agent.app.wiring import build_agent
+    from src.agent.app.wiring import build_agent, open_mcp_stdio
     from src.agent_eval.run import run_tasks
     from src.agent_eval.task_schema import load_tasks
 
-    agent = build_agent(autonomy=getattr(args, "autonomy", "confirm"))
+    mcp = open_mcp_stdio()
     try:
-        tag = args.tag or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        directory = runs_dir(tag)
-        only = [part.strip() for part in args.only.split(",")] if args.only else None
+        agent = build_agent(mcp=mcp, autonomy=getattr(args, "autonomy", "confirm"))
+        try:
+            tag = args.tag or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            directory = runs_dir(tag)
+            only = [part.strip() for part in args.only.split(",")] if args.only else None
 
-        def write(task_id: str, repeat: int, trace) -> None:
-            write_trace(trace_path(directory, task_id, repeat), trace)
+            def write(task_id: str, repeat: int, trace) -> None:
+                write_trace(trace_path(directory, task_id, repeat), trace)
 
-        print(f"run: {directory}")
-        code = run_tasks(
-            agent.run,
-            load_tasks(TASKS),
-            repeat=args.repeat,
-            write=write,
-            available=agent.tool_names,
-            only=only,
-            resume=getattr(agent, "resume", None),
-        )
+            print(f"run: {directory}")
+            code = run_tasks(
+                agent.run,
+                load_tasks(TASKS),
+                repeat=args.repeat,
+                write=write,
+                available=agent.tool_names,
+                only=only,
+                resume=getattr(agent, "resume", None),
+            )
+        finally:
+            agent.close()
     finally:
-        agent.close()
+        mcp.close()
     raise SystemExit(code)
 
 
@@ -477,6 +491,9 @@ def main():
 
     sub.add_parser("agent-lint", help="Check evals/agent_tasks.json for chunk ids, leaked answers, and tool names").set_defaults(
         fn=cmd_agent_lint)
+
+    sub.add_parser("mcp-server", help="Run the corpus MCP server on stdio (stdout is the protocol)").set_defaults(
+        fn=cmd_mcp_server)
 
     p = sub.add_parser(
         "agent",

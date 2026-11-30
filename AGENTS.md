@@ -79,7 +79,7 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 
 - `src/corpus_mcp/` is outside the agent layers. It is its own deployable: any MCP host (Cursor, the agent) can run `python -m src.corpus_mcp.server`.
 - It imports only stdlib, `mcp`, `pydantic`, and `src.rag`. It never imports `src.agent`. `tests/corpus_mcp/test_imports.py` checks this.
-- The agent talks to it only over stdio, through `src/agent/adapters/mcp_client.py`.
+- The agent talks to it only over stdio, through `src/agent/adapters/mcp_client.py`. Spawning the stdio child is composition-root only (`open_mcp_stdio` from `main.py` / tests); `build_agent` receives an already-started client and never starts a process.
 - Server descriptions live in `prompts/mcp/` (version in the filename, changelog in `prompts/mcp/CHANGELOG.md`). This is an allowed exception to "descriptions in `prompts/agent/`".
 - src.rag is allowed only in src/agent/adapters/corpus_search.py (until Phase 5 removes it) and src/corpus_mcp/index_backend.py. Enforced by `tests/agent/test_rag_imports.py`.
 - `src/contracts/` is a neutral layer shared by the agent and the server: stdlib and pydantic only (`SearchHit`, `format_hits`). domain, core, tools, adapters and `src/corpus_mcp` may import it. `tests/corpus_mcp/test_contracts.py` checks it.

@@ -164,9 +164,17 @@ def test_stdio_stdout_carries_only_json_rpc():
     assert json.loads(messages[-1]["result"]["content"][0]["text"])[0]["chunk_id"] == "fake#0"
 
 
-def test_real_main_writes_nothing_to_stdout_even_when_the_index_is_missing(tmp_path):
+def _empty_built_index(path):
+    """A Qdrant folder that was initialised and holds nothing: enough for the server to start."""
+    from qdrant_client import QdrantClient
+
+    QdrantClient(path=str(path)).close()
+    return path
+
+
+def test_real_main_writes_nothing_to_stdout_with_an_empty_index(tmp_path):
     """The real entry (not the fake one): a print() in `main` would reach stdout before it fails."""
-    env = {**os.environ, "PYTHONPATH": str(ROOT), "CORPUS_INDEX_DIR": str(tmp_path / "no-index")}
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "CORPUS_INDEX_DIR": str(_empty_built_index(tmp_path / "idx"))}
     done = subprocess.run(
         [sys.executable, "-m", "src.corpus_mcp.server"],
         input="",

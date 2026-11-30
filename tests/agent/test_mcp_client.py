@@ -1,0 +1,133 @@
+"""MCP client adapter against the fake-backend server entry (a real stdio subprocess)."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from src.agent.adapters.mcp_client import McpStartError, McpTools
+from src.agent.domain.ports import ToolPort
+
+ROOT = Path(__file__).resolve().parents[2]
+FAKE = [sys.executable, "-m", "tests.corpus_mcp.fake_server"]
+# The fake server, plus a thread that exits the process when a sentinel file appears.
+DIES_ON_FILE = [
+    sys.executable,
+    "-c",
+    "import os, threading, time\n"
+    "def watch():\n"
+    "    while not os.path.exists(os.environ['KILL_FILE']):\n"
+    "        time.sleep(0.05)\n"
+    "    os._exit(1)\n"
+    "threading.Thread(target=watch, daemon=True).start()\n"
+    "import runpy; runpy.run_module('tests.corpus_mcp.fake_server', run_name='__main__')\n",
+]
+
+
+class _Clock:
+    def now(self) -> float:
+        return time.monotonic()
+
+
+def _tools(command=FAKE, **env) -> McpTools:
+    return McpTools(command, cwd=ROOT, env={"PYTHONPATH": str(ROOT), **env}, clock=_Clock())
+
+
+@pytest.fixture(scope="module")
+def tools():
+    client = _tools()
+    client.start()
+    yield client
+    client.close()
+
+
+def _deadline(seconds: float = 20.0) -> float:
+    return time.monotonic() + seconds
+
+
+def test_it_is_a_tool_port(tools):
+    assert isinstance(tools, ToolPort)
+
+
+def test_specs_come_from_the_server_not_from_the_agent(tools):
+    written = json.loads((ROOT / "prompts" / "mcp" / "mcp-v1.json").read_text(encoding="utf-8"))
+    (function,) = [s["function"] for s in tools.function_specs()]
+    assert function["name"] == "search_corpus"
+    assert function["description"] == written["search_corpus"]["description"]
+    assert set(function["parameters"]["properties"]) == {"query", "doc_type", "as_of_min", "k"}
+    (spec,) = tools.tool_specs()
+    assert (spec.name, spec.safe, spec.side_effect) == ("search_corpus", True, False)
+
+
+def test_a_good_call_returns_the_hit_json(tools):
+    outcome = tools.call("search_corpus", {"query": "rent"}, _deadline())
+    assert outcome.status == "ok"
+    assert json.loads(outcome.text)[0]["chunk_id"] == "fake#0"
+
+
+def test_a_server_error_becomes_an_error_outcome(tools):
+    outcome = tools.call("search_corpus", {"query": "rent", "k": 999}, _deadline())
+    assert outcome.status == "error"
+    assert outcome.text.startswith("ERROR:")
+
+
+def test_a_passed_deadline_is_an_error_outcome_not_an_exception(tools):
+    outcome = tools.call("search_corpus", {"query": "rent"}, time.monotonic() - 1)
+    assert outcome.status == "error" and outcome.text.startswith("ERROR:")
+
+
+def test_a_dead_connection_is_an_error_outcome_not_an_exception(tmp_path):
+    kill = tmp_path / "kill"
+    client = _tools(DIES_ON_FILE, KILL_FILE=str(kill))
+    client.start()
+    try:
+        assert client.call("search_corpus", {"query": "rent"}, _deadline()).status == "ok"
+        kill.write_text("x", encoding="utf-8")
+        time.sleep(1.0)
+        for _ in range(2):
+            outcome = client.call("search_corpus", {"query": "rent"}, _deadline(10))
+            assert outcome.status == "error" and outcome.text.startswith("ERROR:")
+    finally:
+        client.close()
+
+
+def test_a_server_that_exits_at_start_is_reported_with_the_command_and_stderr():
+    command = [sys.executable, "-c", "import sys; sys.stderr.write('boom: no index\\n'); sys.exit(3)"]
+    client = _tools(command)
+    with pytest.raises(McpStartError) as err:
+        client.start()
+    client.close()
+    text = str(err.value)
+    assert "-c" in text and "boom: no index" in text
+
+
+def test_a_server_that_never_answers_times_out_with_a_clear_message():
+    client = _tools([sys.executable, "-c", "import time; time.sleep(60)"])
+    with pytest.raises(McpStartError) as err:
+        client.start(timeout=1.0)
+    client.close()
+    assert "timed out" in str(err.value)
+    assert not client._thread.is_alive()
+
+
+def test_warm_up_runs_one_search_and_reports_a_failure():
+    client = _tools()
+    client.start()
+    try:
+        client.warm_up("search_corpus", {"query": "warm up", "k": 1})
+        with pytest.raises(McpStartError) as err:
+            client.warm_up("search_corpus", {"query": "warm up", "k": 999})
+        assert "warm-up" in str(err.value)
+    finally:
+        client.close()
+
+
+def test_close_stops_the_loop_thread_and_a_second_close_is_harmless():
+    client = _tools()
+    client.start()
+    client.close()
+    client.close()
+    assert not client._thread.is_alive()
+    assert client.call("search_corpus", {"query": "rent"}, _deadline()).status == "error"

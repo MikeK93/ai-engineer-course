@@ -44,6 +44,7 @@ class ToolCallRecord(BaseModel):
     ms: int
     result: str
     attempt: int | None = None
+    transport: str | None = None
     attempts: list[AttemptRecord] = Field(default_factory=list)
 
 

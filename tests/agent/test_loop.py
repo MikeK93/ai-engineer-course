@@ -490,3 +490,28 @@ def test_a_read_runs_and_the_following_ticket_pauses(monkeypatch):
     assert port.names == ["search_corpus", "request_more_details"]
     assert done.stop == "answer"
     assert [step.kind for step in done.steps] == ["model", "tool", "confirm", "tool", "model"]
+
+
+def test_the_loop_stamps_transport_from_the_wiring_map():
+    calls = [
+        ToolCall(id="c1", name="search_corpus", arguments='{"query": "p"}'),
+        ToolCall(id="c2", name="other", arguments='{"query": "p"}'),
+        ToolCall(id="c3", name="search_corpus", arguments="not json"),
+    ]
+    llm = ScriptedLlm(
+        [
+            LlmReply(content=None, tool_calls=calls, tokens_in=1, tokens_out=1),
+            LlmReply(content="Done.", tool_calls=[], tokens_in=1, tokens_out=1),
+        ]
+    )
+    models = {"search_corpus": SearchArgs, "other": SearchArgs}
+    executor = Executor(models, SearchTools(), FrozenClock(), deadline=60)
+    loop = AgentLoop(
+        llm, executor, [], system="S", clock=FrozenClock(), transports={"search_corpus": "mcp"}
+    )
+    trace = loop.run("q")
+    assert [(c.name, c.status, c.transport) for c in trace.tool_calls] == [
+        ("search_corpus", "ok", "mcp"),
+        ("other", "ok", None),
+        ("search_corpus", "error", "mcp"),
+    ]

@@ -21,7 +21,7 @@ class LocalTools:
 
     def __init__(
         self,
-        search: Callable[[str, int], list[SearchHit]],
+        search: Callable[[str, int], list[SearchHit]] | None,
         *,
         calculate: bool = True,
         metrics: bool = True,
@@ -32,7 +32,7 @@ class LocalTools:
 
     def specs(self) -> list[ToolSpec]:
         """The tools the model may see. Order is stable."""
-        tools = [SEARCH_CORPUS]
+        tools = [SEARCH_CORPUS] if self._search is not None else []
         if self._calculate:
             tools.append(CALCULATE)
         if self._metrics:
@@ -52,7 +52,7 @@ class LocalTools:
     def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
         """Run one known tool. `deadline` is the executor's request deadline."""
         del deadline
-        if name == "search_corpus":
+        if name == "search_corpus" and self._search is not None:
             return run_search(self._search, args)
         if name == "calculate" and self._calculate:
             return run_calculate(args)

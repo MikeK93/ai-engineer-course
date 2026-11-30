@@ -1,12 +1,16 @@
-"""Composition root. Public API: `build_agent`.
+"""Composition root. Public API: `build_agent`, `open_mcp_stdio`.
 
-This is the only module that names the litellm client, the corpus adapter, and
-the local tools together. `run` answers one question and builds a new executor
-so the tool deadline starts with that question. Each run reads `FAULTS` and
-`FAULT_FIRST_N`, and retries a tool only when its spec is safe. The corpus
+This is the only module that names the litellm client, the corpus adapter, the MCP
+client, and the local tools together. Pass an already-started `mcp` for production
+(`search_corpus` over MCP). `open_mcp_stdio` is the composition-root spawn helper:
+only `main.py`, the CLI, and tests call it — `build_agent` never starts a process.
+The stub and opener paths are for tests (local corpus, no MCP). One executor and
+one fault wrapper cover every tool. `run` answers one question and builds a new
+executor so the tool deadline starts with that question. Each run reads `FAULTS`
+and `FAULT_FIRST_N`, and retries a tool only when its spec is safe. The corpus
 index is opened once for the session and reused for every search. `close`
-releases it when the owner is finished. `reopen` replaces it only when an
-outside caller asks.
+releases a local index when the owner is finished; the caller that started MCP
+closes the client. `reopen` replaces the index only when an outside caller asks.
 
 `autonomy` defaults to `confirm`. Each run's executor receives one guard.
 `read_only` omits side-effect tools from the specs the model sees. Those tools
@@ -16,6 +20,7 @@ loop and leaves the pending call on this session. `resume` continues it.
 """
 
 import os
+import sys
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -24,6 +29,7 @@ from pathlib import Path
 from src.agent.adapters.corpus_search import open_index
 from src.agent.adapters.faults import FaultyTools, parse_faults
 from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
+from src.agent.adapters.mcp_client import McpTools
 from src.agent.app.config import load_agent_config
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
@@ -99,6 +105,52 @@ class _DetailsRequest:
         return ToolOutcome(text=text, status="ok")
 
 
+class _Routed:
+    """One ToolPort for the executor: MCP tools go to the server, the rest stay local."""
+
+    def __init__(self, local: _DetailsRequest, mcp: McpTools | None, mcp_specs: list[ToolSpec]) -> None:
+        self._local = local
+        self._mcp = mcp
+        self._mcp_specs = mcp_specs
+
+    def args_models(self) -> dict:
+        return {**self._local.args_models(), **{spec.name: spec.args_model for spec in self._mcp_specs}}
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        if self._mcp is not None and name in {spec.name for spec in self._mcp_specs}:
+            return self._mcp.call(name, args, deadline)
+        return self._local.call(name, args, deadline)
+
+
+def open_mcp_stdio(
+    env: Mapping[str, str] | None = None,
+    clock: Clock | None = None,
+) -> McpTools:
+    """Spawn the corpus server over stdio. Composition-root API for main and tests.
+
+    The server gets only the vars it reads, not the full agent environment.
+    Caller owns lifecycle: close the returned client when finished.
+    """
+    source = os.environ if env is None else env
+    passed = {"PYTHONPATH": str(ROOT)}
+    for name in ("CORPUS_INDEX_DIR", "ALLOWED_DOC_TYPES"):
+        if source.get(name):
+            passed[name] = source[name]
+    client = McpTools(
+        [sys.executable, "-m", "src.corpus_mcp.server"],
+        cwd=ROOT,
+        env=passed,
+        clock=clock or _MonotonicClock(),
+    )
+    try:
+        client.start()
+        client.warm_up("search_corpus", {"query": "warm up", "k": 1})
+    except BaseException:
+        client.close()
+        raise
+    return client
+
+
 class AgentSession:
     """The object the CLI and the eval runner both call."""
 
@@ -130,7 +182,7 @@ class AgentSession:
         return trace
 
     def close(self) -> None:
-        """Release the corpus index. Searches do not call this."""
+        """Release a local corpus index. Does not close MCP; the caller that started it does."""
         if self._owner is not None:
             self._owner.close()
 
@@ -146,6 +198,7 @@ def build_agent(
     llm: LlmPort | None = None,
     search: Callable[[str, int], list[SearchHit]] | None = None,
     opener: Callable[[], CorpusIndex] | None = None,
+    mcp: McpTools | None = None,
     clock: Clock | None = None,
     limits: Limits | None = None,
     prompt_version: str | None = None,
@@ -154,10 +207,11 @@ def build_agent(
     environ: Mapping[str, str] | None = None,
     autonomy: str = "confirm",
 ) -> AgentSession:
-    """Wire one agent. Pass `llm` and `search` in tests so nothing is called for real.
+    """Wire one agent. Pass `llm` and `search`/`mcp` in tests so nothing is called for real.
 
-    With no `search` stub, the corpus index is opened once here and reused for
-    every question this session runs. With no prompt version and no
+    Production passes an already-started `mcp` from `open_mcp_stdio`. Without
+    `mcp`, local search uses `search` or `opener` (tests); with neither, a local
+    index is opened once and reused. With no prompt version and no
     `AGENT_PROMPT`, the newest complete pair under `prompts/agent/` is loaded.
     """
     if llm is None and environ is None:
@@ -169,18 +223,26 @@ def build_agent(
     caps = _limits(env, limits)
     timer = clock or _MonotonicClock()
     owner: _CorpusOwner | None = None
-    if search is None:
-        owner = _CorpusOwner(opener or open_index)
-        search_fn: Callable[[str, int], list[SearchHit]] = owner.search
-    else:
-        search_fn = search
+    search_fn: Callable[[str, int], list[SearchHit]] | None = None
+    if mcp is None:
+        if search is None:
+            owner = _CorpusOwner(opener or open_index)
+            search_fn = owner.search
+        else:
+            search_fn = search
     local = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
     session = {"id": ""}
-    tools = _DetailsRequest(local, env, lambda: session["id"])
+    details = _DetailsRequest(local, env, lambda: session["id"])
+    mcp_specs = mcp.tool_specs() if mcp is not None else []
+    tools = _Routed(details, mcp, mcp_specs)
     try:
-        listed = tools.specs()
+        listed = [*mcp_specs, *details.specs()]
         visible = [spec for spec in listed if autonomy != "read_only" or not spec.side_effect]
-        specs = build_specs(visible, load_descriptions(version))
+        remote = {spec.name for spec in mcp_specs}
+        local_visible = [spec for spec in visible if spec.name not in remote]
+        shown = {spec.name for spec in visible}
+        mcp_function_specs = [s for s in (mcp.function_specs() if mcp else []) if s["function"]["name"] in shown]
+        specs = [*mcp_function_specs, *build_specs(local_visible, load_descriptions(version))]
         system = _system(version)
         model = llm or _live_llm()
         prices = load_agent_config(env)
@@ -212,6 +274,7 @@ def build_agent(
             limits=caps,
             price_in=prices.price_in,
             price_out=prices.price_out,
+            transports={name: "mcp" for name in remote},
         )
 
     return AgentSession(start, {spec.name for spec in visible}, owner=owner)
