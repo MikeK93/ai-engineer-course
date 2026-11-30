@@ -5,9 +5,16 @@ asks `check_limits`. Before a tool runs, the same tool and parsed arguments may
 already have run `max_repeats` times; one more stops with `max_repeats` and does
 not run. A reply with no tool calls stops as `answer`. A limit stops with that
 reason and a code-made partial answer: the limit name plus the tool text already
-retrieved. That summary is not another model call. Every model call and every
-tool call that runs is one step. The tool row keeps that call's attempt records.
-Token totals and usd are recorded on the trace.
+retrieved. That summary is not another model call.
+
+A side effect the guard must ask about stops as `confirm`. The last step is that
+call, and `pending` holds it. `resume` takes yes or no and continues the same
+loop. Yes runs the tool. No records the guard's refusal. The model loop then
+continues until an answer, another confirm pause, or a limit.
+
+Every model call, confirm pause, and tool call that runs is one step. The tool
+row keeps that call's attempt records. Token totals and usd are recorded on the
+trace.
 
 `price_in` and `price_out` are USD per million tokens. They only fill `trace.usd`.
 """
@@ -16,14 +23,15 @@ import json
 from typing import Any
 
 from src.agent.core.executor import Executor
+from src.agent.core.guard import Guard
 from src.agent.core.limits import check_limits, repeat_blocked
 from src.agent.domain.ports import Clock, LlmPort
-from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
-from src.agent.domain.types import Limits, Message, ToolCall
+from src.agent.domain.trace import AttemptRecord, StepRecord, ToolCallRecord, Trace
+from src.agent.domain.types import Limits, Message, PendingCall, ToolCall, ToolOutcome
 
 
 class AgentLoop:
-    """One question in, one trace out. The constructor takes ports and config."""
+    """One question in, one trace out. `resume` continues a confirm pause."""
 
     def __init__(
         self,
@@ -44,94 +52,139 @@ class AgentLoop:
         self._limits = limits or Limits()
         self._price_in = price_in
         self._price_out = price_out
+        self.pending: PendingCall | None = None
+        self._pending_tool: ToolCall | None = None
+        self._question = ""
+        self._messages: list[Message] = []
+        self._steps: list[StepRecord] = []
+        self._calls: list[ToolCallRecord] = []
+        self._asked: list[dict[str, Any]] = []
+        self._tokens_in = 0
+        self._tokens_out = 0
+        self._started = 0.0
+        self._queue: list[ToolCall] = []
+        self._model_step = 0
 
     def run(self, question: str) -> Trace:
-        """Model calls, tool calls that run, then an answer or a limit reason."""
-        started = self._clock.now()
-        messages = [
+        """Model calls and tool calls, then an answer, a confirm pause, or a limit."""
+        self._question = question
+        self._started = self._clock.now()
+        self._messages = [
             Message(role="system", content=self._system),
             Message(role="user", content=question),
         ]
-        steps: list[StepRecord] = []
-        calls: list[ToolCallRecord] = []
-        tokens_in = 0
-        tokens_out = 0
+        self._steps = []
+        self._calls = []
+        self._asked = []
+        self._tokens_in = 0
+        self._tokens_out = 0
+        self.pending = None
+        self._pending_tool = None
+        self._queue = []
+        self._model_step = 0
+        return self._drive()
+
+    def resume(self, allowed: bool) -> Trace:
+        """Continue after `confirm`. Yes runs the tool. No records the refusal."""
+        pending = self.pending
+        call = self._pending_tool
+        if pending is None or call is None:
+            raise RuntimeError("no pending call")
+        self.pending = None
+        self._pending_tool = None
+        before = self._clock.now()
+        if allowed:
+            outcome, attempts = self._executor.perform(call)
+        else:
+            outcome = ToolOutcome(text=Guard.refusal(call.name), status="blocked")
+            attempts = []
+        self._record(call, outcome, attempts, before)
+        return self._drive()
+
+    def _drive(self) -> Trace:
         while True:
-            reason = self._stop_reason(question, steps, calls, tokens_in, tokens_out, started)
+            paused = self._drain()
+            if paused is not None:
+                return paused
+            reason = self._stop_reason()
             if reason is not None:
-                summary = _partial(calls, reason)
-                return self._finish(question, summary, reason, steps, calls, tokens_in, tokens_out, started)
-            reply = self._llm.chat(messages, self._specs)
-            tokens_in += reply.tokens_in
-            tokens_out += reply.tokens_out
-            model_step = len(steps) + 1
-            steps.append(StepRecord(index=model_step, kind="model", name="llm"))
+                return self._finish(_partial(self._calls, reason), reason)
+            reply = self._llm.chat(self._messages, self._specs)
+            self._tokens_in += reply.tokens_in
+            self._tokens_out += reply.tokens_out
+            self._model_step = len(self._steps) + 1
+            self._steps.append(StepRecord(index=self._model_step, kind="model", name="llm"))
             if not reply.tool_calls:
-                text = reply.content or ""
-                return self._finish(question, text, "answer", steps, calls, tokens_in, tokens_out, started)
-            messages.append(
+                return self._finish(reply.content or "", "answer")
+            self._messages.append(
                 Message(role="assistant", content=reply.content or "", tool_calls=list(reply.tool_calls))
             )
-            for call in reply.tool_calls:
-                if repeat_blocked(calls, call.name, _parsed_args(call.arguments), self._limits.max_repeats):
-                    summary = _partial(calls, "max_repeats")
-                    return self._finish(
-                        question, summary, "max_repeats", steps, calls, tokens_in, tokens_out, started
+            self._queue = list(reply.tool_calls)
+
+    def _drain(self) -> Trace | None:
+        while self._queue:
+            call = self._queue.pop(0)
+            if repeat_blocked(self._calls, call.name, _parsed_args(call.arguments), self._limits.max_repeats):
+                self._queue.clear()
+                return self._finish(_partial(self._calls, "max_repeats"), "max_repeats")
+            before = self._clock.now()
+            outcome, attempts = self._executor.execute(call)
+            if isinstance(outcome, PendingCall):
+                self.pending = outcome
+                self._pending_tool = call
+                self._asked.append({"tool": outcome.name, "args": dict(outcome.args)})
+                self._steps.append(
+                    StepRecord(
+                        index=len(self._steps) + 1,
+                        kind="confirm",
+                        name=outcome.name,
+                        args=dict(outcome.args),
                     )
-                record, text = _run_one(self._executor, self._clock, call, model_step)
-                calls.append(record)
-                steps.append(StepRecord(index=len(steps) + 1, kind="tool", name=call.name))
-                messages.append(Message(role="tool", content=text, tool_call_id=call.id))
+                )
+                return self._finish(None, "confirm")
+            self._record(call, outcome, attempts, before)
+        return None
 
-    def _stop_reason(
+    def _record(
         self,
-        question: str,
-        steps: list[StepRecord],
-        calls: list[ToolCallRecord],
-        tokens_in: int,
-        tokens_out: int,
-        started: float,
-    ) -> str | None:
-        snapshot = self._finish(question, None, "", steps, calls, tokens_in, tokens_out, started)
-        return check_limits(snapshot, self._limits, self._clock, started)
+        call: ToolCall,
+        outcome: ToolOutcome | None,
+        attempts: list[AttemptRecord],
+        before: float,
+    ) -> None:
+        text = "" if outcome is None else outcome.text
+        status = "error" if outcome is None else outcome.status
+        self._calls.append(
+            ToolCallRecord(
+                step=self._model_step,
+                name=call.name,
+                args=_parsed_args(call.arguments),
+                status=status,
+                ms=int((self._clock.now() - before) * 1000),
+                result=text,
+                attempts=list(attempts),
+            )
+        )
+        self._steps.append(StepRecord(index=len(self._steps) + 1, kind="tool", name=call.name))
+        self._messages.append(Message(role="tool", content=text, tool_call_id=call.id))
 
-    def _finish(
-        self,
-        question: str,
-        answer: str | None,
-        stop: str,
-        steps: list[StepRecord],
-        calls: list[ToolCallRecord],
-        tokens_in: int,
-        tokens_out: int,
-        started: float,
-    ) -> Trace:
+    def _stop_reason(self) -> str | None:
+        snapshot = self._finish(None, "")
+        return check_limits(snapshot, self._limits, self._clock, self._started)
+
+    def _finish(self, answer: str | None, stop: str) -> Trace:
         return Trace(
-            question=question,
+            question=self._question,
             answer=answer,
             stop=stop,
-            steps=steps,
-            tool_calls=calls,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            usd=(tokens_in * self._price_in + tokens_out * self._price_out) / 1_000_000,
-            seconds=self._clock.now() - started,
+            steps=list(self._steps),
+            tool_calls=list(self._calls),
+            confirm_asked=[dict(item) for item in self._asked],
+            tokens_in=self._tokens_in,
+            tokens_out=self._tokens_out,
+            usd=(self._tokens_in * self._price_in + self._tokens_out * self._price_out) / 1_000_000,
+            seconds=self._clock.now() - self._started,
         )
-
-
-def _run_one(executor: Executor, clock: Clock, call: ToolCall, step: int) -> tuple[ToolCallRecord, str]:
-    before = clock.now()
-    outcome, attempts = executor.execute(call)
-    record = ToolCallRecord(
-        step=step,
-        name=call.name,
-        args=_parsed_args(call.arguments),
-        status=outcome.status,
-        ms=int((clock.now() - before) * 1000),
-        result=outcome.text,
-        attempts=list(attempts),
-    )
-    return record, outcome.text
 
 
 def _partial(calls: list[ToolCallRecord], reason: str) -> str:

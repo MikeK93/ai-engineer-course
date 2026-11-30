@@ -6,10 +6,11 @@ A guard refusal is status `blocked` and the guard's own text. It is not an excep
 That check is `src.agent.core.diagnostics.diagnostics_tool_results`.
 `execute` does not raise for a bad call, a tool exception, or a timeout.
 
-`execute` validates the call, asks the guard once, then `retry_call` runs one
-timed port call. A call that fails validation never reaches the guard or the
-tool, so the attempt list is empty. A refusal is a normal outcome with that
-same empty list: `retry_call` does not see it.
+`execute` validates the call, then asks the guard. A call that fails validation
+never reaches the guard or the tool, so the attempt list is empty. `read_only`
+returns `blocked` and does not enter `retry_call`. `confirm` returns the pending
+call and does not run the tool and does not read an answer. `auto` and any
+allowed call use `retry_call`. `perform` is that same retry path after a yes.
 
 A timed-out call leaves its daemon thread running until the tool returns.
 That leftover thread is accepted: it is a daemon, so process exit does not wait
@@ -28,11 +29,11 @@ from src.agent.core.guard import Guard
 from src.agent.core.retry import RetryPolicy, retry_call
 from src.agent.domain.ports import Clock, ToolPort
 from src.agent.domain.trace import AttemptRecord
-from src.agent.domain.types import ToolCall, ToolOutcome
+from src.agent.domain.types import PendingCall, ToolCall, ToolOutcome
 
 
 class Executor:
-    """Validate one call, ask the guard once, then run it until the remaining deadline."""
+    """Validate one call and ask the guard. A yes later runs through `perform`."""
 
     def __init__(
         self,
@@ -51,17 +52,29 @@ class Executor:
         self._retry = retry
         self._guard = guard
 
-    def execute(self, call: ToolCall) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
-        """Unknown tool, broken JSON, a bad field, a refusal, a tool exception, or a timeout."""
+    def execute(self, call: ToolCall) -> tuple[ToolOutcome | PendingCall | None, list[AttemptRecord]]:
+        """Unknown tool, broken JSON, a bad field, a refusal, a pause, a tool exception, or a timeout."""
         prepared = self._prepare(call)
         if isinstance(prepared, ToolOutcome):
             return prepared, []
         name = call.name
         args = prepared
         if self._guard is not None:
-            refusal = self._guard.check(name, args)
-            if refusal is not None:
-                return ToolOutcome(text=refusal, status="blocked"), []
+            decision = self._guard.decide(name)
+            if decision == "ask":
+                return PendingCall(name=name, args=dict(args)), []
+            if decision == "refuse":
+                return ToolOutcome(text=self._guard.refusal(name), status="blocked"), []
+        return self._run(name, args)
+
+    def perform(self, call: ToolCall) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
+        """Run a call the loop already accepted. This is the retry path. It does not ask."""
+        prepared = self._prepare(call)
+        if isinstance(prepared, ToolOutcome):
+            return prepared, []
+        return self._run(call.name, prepared)
+
+    def _run(self, name: str, args: dict) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
         return retry_call(
             self._retry,
             name,

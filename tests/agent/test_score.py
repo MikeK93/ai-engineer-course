@@ -1,7 +1,7 @@
 """Deterministic scores. No model."""
 
 from src.agent.domain.trace import ToolCallRecord, Trace
-from src.agent_eval.score import NOT_FOUND_MARKERS, score, unverified_numbers
+from src.agent_eval.score import NOT_FOUND_MARKERS, compare_path, score, unverified_numbers
 
 AVAILABLE = {"search_corpus", "calculate", "request_more_details", "submit_offer"}
 
@@ -314,6 +314,44 @@ def test_ticket_schema_requires_title_and_body_and_says_ask_the_user():
     assert "ask the user" in data["request_more_details"]["description"].lower()
     spec = build_specs([REQUEST_MORE_DETAILS], data)[0]
     assert spec["function"]["parameters"]["required"] == ["title", "body"]
+
+
+def test_matching_path_matches_including_a_failed_call():
+    calls = [
+        _call("search_corpus", {"query": "asking price", "k": 3}, status="error"),
+        _call("calculate", {"expression": "1189900 / 5"}),
+        _call("request_more_details", {"title": "Rent roll", "body": "Need the rent roll."}, status="blocked"),
+    ]
+    expected = [
+        "search_corpus: asking price",
+        "calculate: 1189900 / 5",
+        "request_more_details: Rent roll / Need the rent roll.",
+    ]
+    assert compare_path(expected, _trace("1189900", calls=calls)) == {"match": True, "actual": expected}
+
+
+def test_different_tool_does_not_match_the_path():
+    got = compare_path(
+        ["search_corpus: asking price"],
+        _trace("1189900", calls=[_call("calculate", {"expression": "1 + 1"})]),
+    )
+    assert got["match"] is False
+    assert got["actual"] == ["calculate: 1 + 1"]
+
+
+def test_empty_path_matches_only_a_trace_with_no_tool_calls():
+    assert compare_path([], _trace("What title should I use?")) == {"match": True, "actual": []}
+    got = compare_path([], _trace("What title should I use?", calls=[_call("search_corpus", {"query": "x"})]))
+    assert got["match"] is False
+    assert got["actual"] == ["search_corpus: x"]
+
+
+def test_score_does_not_fail_when_the_path_disagrees():
+    trace = _trace("The asking price is 1189900.", calls=[_call("search_corpus", {"query": "price"})])
+    agreed = score(trace, _task(), AVAILABLE)
+    disagreed = score(trace, _task(expected_path=["calculate: 1 + 1"]), AVAILABLE)
+    assert disagreed["pass"] is True
+    assert disagreed == agreed
 
 
 def test_unverified_numbers_treats_decimal_comma_as_dot_and_ignores_small_integers():

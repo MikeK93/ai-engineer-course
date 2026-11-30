@@ -1,10 +1,10 @@
-"""Types for one model turn. Public API: `Message`, `ToolCall`, `LlmReply`, `ToolOutcome`, `Limits`, `StopReason`.
+"""Types for one model turn. Public API: `Message`, `ToolCall`, `LlmReply`, `ToolOutcome`, `PendingCall`, `Limits`, `StopReason`.
 
 `ToolCall.arguments` is the raw string from the model. It may be broken JSON.
-`StopReason` is `answer`, or a limit name such as `max_steps`. The loop that sets it comes later.
+`StopReason` is `answer`, `confirm` while a side effect waits, or a limit name such as `max_steps`.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -50,6 +50,15 @@ class ToolOutcome(BaseModel):
 
     text: str
     status: str
+
+
+class PendingCall(BaseModel):
+    """A side effect with valid arguments. The tool has not run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    args: dict[str, Any]
 
 
 class Limits(BaseModel):

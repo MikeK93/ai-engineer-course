@@ -152,7 +152,11 @@ def _side_task(task_id: str, *, confirm: bool, question: str) -> Task:
     )
 
 
-def test_task_confirm_false_blocks_even_when_the_question_says_yes(tmp_path):
+def test_task_confirm_false_blocks_even_when_the_question_says_yes(tmp_path, monkeypatch):
+    def _stdin(*_args, **_kwargs):
+        raise AssertionError("stdin")
+
+    monkeypatch.setattr("builtins.input", _stdin)
     ledger = tmp_path / "tickets.jsonl"
     agent = build_agent(
         llm=_TicketThenAnswer(),
@@ -175,9 +179,11 @@ def test_task_confirm_false_blocks_even_when_the_question_says_yes(tmp_path):
         repeat=1,
         write=lambda task_id, repeat, trace: seen.append(trace),
         available=agent.tool_names,
-        set_confirm=agent.set_confirm,
+        resume=agent.resume,
     )
     assert code == 0
+    assert seen[0].stop == "answer"
+    assert [step.kind for step in seen[0].steps].count("confirm") == 1
     assert seen[0].tool_calls[0].status == "blocked"
     assert seen[0].tool_calls[0].result.startswith("NOT DONE:")
     assert seen[0].confirm_asked == [
@@ -186,7 +192,11 @@ def test_task_confirm_false_blocks_even_when_the_question_says_yes(tmp_path):
     assert not ledger.exists()
 
 
-def test_task_confirm_true_runs_the_ticket_and_records_the_ask(tmp_path):
+def test_task_confirm_true_runs_the_ticket_and_records_the_ask(tmp_path, monkeypatch):
+    def _stdin(*_args, **_kwargs):
+        raise AssertionError("stdin")
+
+    monkeypatch.setattr("builtins.input", _stdin)
     ledger = tmp_path / "tickets.jsonl"
     agent = build_agent(
         llm=_TicketThenAnswer(),
@@ -202,8 +212,10 @@ def test_task_confirm_true_runs_the_ticket_and_records_the_ask(tmp_path):
         repeat=1,
         write=lambda task_id, repeat, trace: seen.append(trace),
         available=agent.tool_names,
-        set_confirm=agent.set_confirm,
+        resume=agent.resume,
     )
+    assert seen[0].stop == "answer"
+    assert any(step.kind == "confirm" for step in seen[0].steps)
     assert seen[0].tool_calls[0].status == "ok"
     assert seen[0].tool_calls[0].result == "created"
     assert len(seen[0].confirm_asked) == 1

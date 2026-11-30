@@ -174,18 +174,16 @@ def test_read_only_drops_side_effect_tools_from_the_specs():
     assert "request_more_details" in confirming.tool_names
 
 
-def test_declined_confirm_blocks_the_ticket_and_skips_the_ledger(tmp_path):
+def test_resume_no_blocks_the_ticket_and_skips_the_ledger(tmp_path, monkeypatch):
+    def _stdin(*_args, **_kwargs):
+        raise AssertionError("stdin")
+
+    monkeypatch.setattr("builtins.input", _stdin)
     call = ToolCall(
         id="c1",
         name="request_more_details",
         arguments=json.dumps({"title": "Rent roll", "body": "Need it."}),
     )
-    asked: list[tuple[str, dict]] = []
-
-    def confirm(name, args):
-        asked.append((name, dict(args)))
-        return False
-
     agent = build_agent(
         llm=_Once(call),
         search=_search,
@@ -193,17 +191,23 @@ def test_declined_confirm_blocks_the_ticket_and_skips_the_ledger(tmp_path):
         environ={"TICKETS_PATH": str(tmp_path / "tickets.jsonl")},
         prompt_version="v1",
         autonomy="confirm",
-        confirm=confirm,
     )
-    trace = agent.run("File a details request.")
-    assert asked == [("request_more_details", {"title": "Rent roll", "body": "Need it."})]
+    paused = agent.run("File a details request.")
+    assert paused.stop == "confirm"
+    assert agent.pending is not None
+    assert agent.pending.name == "request_more_details"
+    assert agent.pending.args == {"title": "Rent roll", "body": "Need it."}
+    assert paused.tool_calls == []
+    assert not (tmp_path / "tickets.jsonl").exists()
+    trace = agent.resume(False)
     assert trace.tool_calls[0].status == "blocked"
     assert trace.tool_calls[0].result == "NOT DONE: request_more_details was not done. Do not retry."
     assert trace.tool_calls[0].attempts == []
     assert not (tmp_path / "tickets.jsonl").exists()
+    assert agent.pending is None
 
 
-def test_default_autonomy_is_confirm_and_declines_without_a_yes(tmp_path):
+def test_default_autonomy_is_confirm_and_pauses_before_the_tool(tmp_path):
     call = ToolCall(
         id="c1",
         name="request_more_details",
@@ -218,12 +222,13 @@ def test_default_autonomy_is_confirm_and_declines_without_a_yes(tmp_path):
     )
     trace = agent.run("File a details request.")
     assert "request_more_details" in agent.tool_names
-    assert trace.tool_calls[0].status == "blocked"
-    assert trace.tool_calls[0].result.startswith("NOT DONE:")
+    assert trace.stop == "confirm"
+    assert trace.tool_calls == []
+    assert agent.pending is not None
     assert not (tmp_path / "tickets.jsonl").exists()
 
 
-def test_set_confirm_replaces_the_callable_the_guard_reads(tmp_path):
+def test_resume_yes_writes_one_ledger_line_and_a_later_no_does_not(tmp_path):
     call = ToolCall(
         id="c1",
         name="request_more_details",
@@ -237,14 +242,16 @@ def test_set_confirm_replaces_the_callable_the_guard_reads(tmp_path):
         environ={"TICKETS_PATH": str(ledger)},
         prompt_version="v1",
         autonomy="confirm",
-        confirm=lambda name, args: True,
     )
-    allowed = agent.run("File a details request.")
+    paused = agent.run("File a details request.")
+    assert paused.stop == "confirm"
+    allowed = agent.resume(True)
     assert allowed.tool_calls[0].status == "ok"
     assert allowed.tool_calls[0].result == "created"
     assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
-    agent.set_confirm(lambda name, args: False)
-    declined = agent.run("File a details request.")
+    paused = agent.run("File a details request.")
+    assert paused.stop == "confirm"
+    declined = agent.resume(False)
     assert declined.tool_calls[0].status == "blocked"
     assert declined.tool_calls[0].result.startswith("NOT DONE:")
     assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
@@ -438,20 +445,48 @@ def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
     assert (tmp_path / "a10-r1.json").is_file()
 
 
-def test_agent_eval_installs_confirm_from_the_task(monkeypatch, tmp_path):
+def test_agent_eval_resumes_with_the_task_confirm(monkeypatch, tmp_path):
     from main import cmd_agent_eval
-    from src.agent.domain.trace import Trace
+    from src.agent.domain.trace import StepRecord, Trace
 
     answers: list[bool] = []
 
     class _Agent:
-        tool_names = {"search_corpus", "calculate", "property_metrics"}
-
-        def set_confirm(self, confirm) -> None:
-            answers.append(confirm("request_more_details", {"title": "Rent roll"}))
+        tool_names = {"search_corpus", "calculate", "property_metrics", "request_more_details"}
 
         def run(self, question: str) -> Trace:
-            return Trace(question=question, answer="hello", stop="answer")
+            return Trace(
+                question=question,
+                answer=None,
+                stop="confirm",
+                steps=[
+                    StepRecord(
+                        index=1,
+                        kind="confirm",
+                        name="request_more_details",
+                        args={"title": "Rent roll"},
+                    )
+                ],
+                confirm_asked=[{"tool": "request_more_details", "args": {"title": "Rent roll"}}],
+            )
+
+        def resume(self, allowed: bool) -> Trace:
+            answers.append(allowed)
+            return Trace(
+                question="q",
+                answer="no ticket",
+                stop="answer",
+                steps=[
+                    StepRecord(
+                        index=1,
+                        kind="confirm",
+                        name="request_more_details",
+                        args={"title": "Rent roll"},
+                    ),
+                    StepRecord(index=2, kind="tool", name="request_more_details"),
+                ],
+                confirm_asked=[{"tool": "request_more_details", "args": {"title": "Rent roll"}}],
+            )
 
         def close(self) -> None:
             return None
@@ -466,6 +501,8 @@ def test_agent_eval_installs_confirm_from_the_task(monkeypatch, tmp_path):
         cmd_agent_eval(SimpleNamespace(only="a09", repeat=1, tag="scripted", autonomy="confirm"))
     assert caught.value.code == 0
     assert answers == [False]
+    saved = json.loads((tmp_path / "a09-r1.json").read_text(encoding="utf-8"))
+    assert any(step["kind"] == "confirm" for step in saved["steps"])
 
 
 def _instant_pause(monkeypatch) -> None:

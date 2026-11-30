@@ -10,13 +10,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class StepRecord(BaseModel):
-    """One model or tool call. `kind` is `model` or `tool`. `name` is the model or the tool."""
+    """One model call, one tool call, or one confirm pause.
+
+    `kind` is `model`, `tool`, or `confirm`. `name` is the model or the tool.
+    A confirm step's `args` are the call that is waiting.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     index: int
-    kind: Literal["model", "tool"]
+    kind: Literal["model", "tool", "confirm"]
     name: str
+    args: dict[str, Any] = Field(default_factory=dict)
 
 
 class AttemptRecord(BaseModel):
@@ -45,8 +50,8 @@ class ToolCallRecord(BaseModel):
 class Trace(BaseModel):
     """`steps` lists each model or tool call, in order. A run may leave it empty.
 
-    `stop` is `answer`, or a limit name such as `max_steps`.
-    `confirm_asked` is each side effect the guard asked about, in order.
+    `stop` is `answer`, `confirm` when a side effect is waiting, or a limit name such as `max_steps`.
+    `confirm_asked` is each side effect the loop paused to ask about, in order.
     """
 
     model_config = ConfigDict(extra="forbid")

@@ -185,10 +185,10 @@ def cmd_agent_lint(_args):
 
 
 def cmd_agent(args):
-    from src.agent.app.cli import agent_ask, confirm_cli
+    from src.agent.app.cli import agent_ask
     from src.agent.app.wiring import build_agent
 
-    agent = build_agent(autonomy=args.autonomy, confirm=confirm_cli)
+    agent = build_agent(autonomy=args.autonomy)
     try:
         code = agent_ask(args.ask, agent=agent)
     finally:
@@ -222,7 +222,7 @@ def cmd_agent_eval(args):
             write=write,
             available=agent.tool_names,
             only=only,
-            set_confirm=getattr(agent, "set_confirm", None),
+            resume=getattr(agent, "resume", None),
         )
     finally:
         agent.close()

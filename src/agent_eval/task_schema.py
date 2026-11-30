@@ -1,8 +1,9 @@
 """Task records for the agent eval. Public API: `Task`, `load_tasks`.
 
 `must` is a list of OR-groups: every group must match, and one string inside a group is enough.
-`confirm` and `claim` are for side-effect tasks. `expected_path` is the hand-written tool order
-for a few tasks. `env` is the process environment for that task. `sessions` waits for a later phase.
+`confirm` and `claim` are for side-effect tasks. `expected_path` is the tool order. Some tasks were
+written by hand; others may be copied from a run. `env` is the process environment for that task.
+`sessions` waits for a later phase.
 """
 
 import json

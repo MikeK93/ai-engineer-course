@@ -2,7 +2,8 @@
 
 `agent_lint` reads the task file and the chunk ids, then prints lint problems.
 The linter itself does not open either file. `agent_ask` prints one question's
-steps, with each tool result under its tool step, then the answer. The wiring
+steps, with each tool result under its tool step, then the answer. When a run
+stops on `confirm`, `confirm_cli` asks on stdin and the run resumes. The wiring
 lives in `wiring.py`.
 """
 
@@ -30,17 +31,24 @@ def confirm_cli(name: str, args: Mapping[str, Any]) -> bool:
 def agent_ask(question: str, *, agent=None, autonomy: str = "confirm") -> int:
     """Print the steps, the stop reason, and the answer for one question.
 
-    A tool result is indented under its tool step. When this function builds
-    the agent, it closes the index after the question. A caller that passes
-    `agent` owns that close.
+    A tool result is indented under its tool step. A `confirm` stop prints the
+    ask, reads stdin, and resumes. When this function builds the agent, it
+    closes the index after the question. A caller that passes `agent` owns that
+    close.
     """
     own = agent is None
     if agent is None:
         from src.agent.app.wiring import build_agent
 
-        agent = build_agent(autonomy=autonomy, confirm=confirm_cli)
+        agent = build_agent(autonomy=autonomy)
     try:
         trace = agent.run(question)
+        while trace.stop == "confirm":
+            pending = agent.pending
+            if pending is None:
+                raise RuntimeError("confirm stop without a pending call")
+            allowed = confirm_cli(pending.name, pending.args)
+            trace = agent.resume(allowed)
         _print_steps(trace)
         print(f"// STOP: {trace.stop}")
         print(f"ANSWER: {trace.answer or ''}")

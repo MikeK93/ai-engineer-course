@@ -5,16 +5,15 @@ Does not import adapters or construct the model. The caller writes each trace.
 and `a09` selects that id. A task's `env` replaces those keys for that task
 and the previous values are restored afterwards, including when the run raises.
 
-When `set_confirm` is passed, each repeat installs a confirm callable that
-returns that task's `confirm` field and records the ask on `trace.confirm_asked`.
-The question text is not consulted.
+When a run stops on `confirm`, `resume` is called with that task's `confirm`
+field. The question text is not the permission. The written trace is the one
+after that answer, and it still contains the pause step.
 """
 
 import os
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
-from typing import Any, Protocol
+from typing import Protocol
 
-from src.agent.core.guard import Confirm
 from src.agent.domain.trace import Trace
 from src.agent_eval.score import score
 
@@ -37,7 +36,7 @@ def run_tasks(
     available: set[str],
     only: Sequence[str] | None = None,
     environ: MutableMapping[str, str] | None = None,
-    set_confirm: Callable[[Confirm], None] | None = None,
+    resume: Callable[[bool], Trace] | None = None,
 ) -> int:
     """Run the selected tasks `repeat` times. Returns 1 when a trace has an empty stop."""
     if repeat < 1:
@@ -53,11 +52,11 @@ def run_tasks(
         previous = _apply_env(env, _task_env(task))
         try:
             for k in range(1, repeat + 1):
-                asked: list[dict[str, Any]] = []
-                if set_confirm is not None:
-                    set_confirm(_scripted(task, asked))
                 trace = run_question(task.question)
-                trace = trace.model_copy(update={"confirm_asked": asked})
+                while trace.stop == "confirm":
+                    if resume is None:
+                        raise RuntimeError("confirm pause with no resume")
+                    trace = resume(bool(getattr(task, "confirm", False)))
                 write(task.id, k, trace)
                 if not trace.stop:
                     missing = True
@@ -68,16 +67,6 @@ def run_tasks(
             _restore_env(env, previous)
     _print_table(rows)
     return 1 if missing else 0
-
-
-def _scripted(task: _Task, asked: list[dict[str, Any]]) -> Confirm:
-    """Return the task's `confirm` flag. The question text is ignored."""
-
-    def confirm(name: str, args: Mapping[str, Any]) -> bool:
-        asked.append({"tool": name, "args": dict(args)})
-        return bool(getattr(task, "confirm", False))
-
-    return confirm
 
 
 def _task_env(task: _Task) -> Mapping[str, str]:

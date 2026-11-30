@@ -5,8 +5,13 @@ import sys
 
 import pytest
 
-from src.agent.app.cli import agent_ask, confirm_cli
+from src.agent.app.cli import ROOT, agent_ask, confirm_cli
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
+from src.agent.domain.types import LlmReply, ToolCall
+
+_TICKET_TITLE = "Financial details for 1028 Johnson Street"
+_TICKET_BODY = "Need the rent roll and expenses for 1028 Johnson Street."
+_ASK = "Create request to get more of finantial details for 1028 Johnson Street"
 
 
 class _FixedTrace:
@@ -124,7 +129,7 @@ def test_confirm_cli_accepts_only_y_or_yes(monkeypatch, capsys):
     assert "request_more_details" in capsys.readouterr().out
 
 
-def test_cmd_agent_passes_autonomy_and_the_interactive_confirm(monkeypatch, capsys):
+def test_cmd_agent_passes_autonomy_and_asks_when_the_run_pauses(monkeypatch, capsys):
     from types import SimpleNamespace
 
     from main import cmd_agent
@@ -132,23 +137,52 @@ def test_cmd_agent_passes_autonomy_and_the_interactive_confirm(monkeypatch, caps
     seen: dict = {}
 
     class _Agent:
+        def __init__(self) -> None:
+            self.pending = SimpleNamespace(
+                name="request_more_details",
+                args={"title": "Rent roll", "body": "Need it."},
+            )
+
         def run(self, question: str) -> Trace:
-            return Trace(question=question, answer="ok", stop="answer")
+            return Trace(
+                question=question,
+                answer=None,
+                stop="confirm",
+                steps=[
+                    StepRecord(
+                        index=1,
+                        kind="confirm",
+                        name="request_more_details",
+                        args={"title": "Rent roll", "body": "Need it."},
+                    )
+                ],
+            )
+
+        def resume(self, allowed: bool) -> Trace:
+            seen["allowed"] = allowed
+            return Trace(question="Hello", answer="ok", stop="answer")
 
         def close(self) -> None:
             return None
 
     def factory(**kwargs):
-        seen.update(kwargs)
+        seen["kwargs"] = kwargs
         return _Agent()
 
+    def _answer(prompt: str = "") -> str:
+        sys.stdout.write(prompt)
+        return "y"
+
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
+    monkeypatch.setattr("builtins.input", _answer)
     with pytest.raises(SystemExit) as caught:
         cmd_agent(SimpleNamespace(ask="Hello", autonomy="read_only"))
     assert caught.value.code == 0
-    assert seen["autonomy"] == "read_only"
-    assert seen["confirm"] is confirm_cli
-    assert "ANSWER: ok" in capsys.readouterr().out
+    assert seen["kwargs"] == {"autonomy": "read_only"}
+    assert seen["allowed"] is True
+    out = capsys.readouterr().out
+    assert "Allow? [y/N]" in out
+    assert "ANSWER: ok" in out
 
 
 def test_autonomy_flag_defaults_to_confirm(monkeypatch, capsys):
@@ -168,3 +202,114 @@ def test_autonomy_flag_defaults_to_confirm(monkeypatch, capsys):
         main()
     assert caught.value.code == 0
     assert "--autonomy" in capsys.readouterr().out
+
+
+class _NoSearch:
+    """Stands in for the corpus index. `search` must not run."""
+
+    def search(self, query: str, k: int):
+        raise AssertionError("live search")
+
+    def close(self) -> None:
+        return None
+
+
+class _ValidTicket:
+    """One valid details request, then an answer. No network."""
+
+    def __init__(self) -> None:
+        self.system = ""
+        self.specs: list = []
+
+    def chat(self, messages, specs):
+        self.system = messages[0].content
+        self.specs = specs
+        if any(message.role == "tool" for message in messages):
+            return LlmReply(content="The request is filed.", tool_calls=[])
+        return LlmReply(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    name="request_more_details",
+                    arguments=json.dumps({"title": _TICKET_TITLE, "body": _TICKET_BODY}),
+                )
+            ],
+        )
+
+
+@pytest.mark.parametrize("answer", ["y", "n"])
+def test_main_agent_ask_prints_confirm_for_a_valid_ticket(answer, monkeypatch, tmp_path, capsys):
+    """`main.py agent --ask` parses args, wires `confirm_cli`, and asks on stdin."""
+    ledger = tmp_path / "tickets.jsonl"
+    for name in ("AGENT_PROMPT", "AGENT_MAX_STEPS", "FAULTS", "FAULT_FIRST_N"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TICKETS_PATH", str(ledger))
+    model = _ValidTicket()
+    monkeypatch.setattr("src.agent.app.wiring._live_llm", lambda: model)
+    monkeypatch.setattr("src.agent.app.wiring.open_index", lambda: _NoSearch())
+    from src.agent.core.executor import Executor
+
+    depth = {"n": 0}
+    seen = {"inputs": 0}
+    real_execute = Executor.execute
+    real_perform = getattr(Executor, "perform", None)
+
+    def execute(self, call):
+        depth["n"] += 1
+        try:
+            return real_execute(self, call)
+        finally:
+            depth["n"] -= 1
+
+    def perform(self, call):
+        depth["n"] += 1
+        try:
+            return real_perform(self, call)
+        finally:
+            depth["n"] -= 1
+
+    def spy_input(prompt: str = "") -> str:
+        if depth["n"]:
+            raise AssertionError("stdin inside the executor")
+        seen["inputs"] += 1
+        sys.stdout.write(prompt)
+        return answer
+
+    monkeypatch.setattr(Executor, "execute", execute)
+    if real_perform is not None:
+        monkeypatch.setattr(Executor, "perform", perform)
+    monkeypatch.setattr("builtins.input", spy_input)
+    monkeypatch.setattr(sys, "argv", ["main.py", "agent", "--ask", _ASK])
+
+    from main import main
+
+    with pytest.raises(SystemExit) as caught:
+        main()
+    assert caught.value.code == 0
+
+    out = capsys.readouterr().out
+    shown = json.dumps({"title": _TICKET_TITLE, "body": _TICKET_BODY}, ensure_ascii=False)
+    confirm = f"The agent wants to run request_more_details({shown})"
+    assert confirm in out
+    assert "Allow? [y/N]" in out
+    assert seen["inputs"] == 1
+    assert out.index(confirm) < out.index("// AGENT TRACE:")
+    assert model.system == (ROOT / "prompts" / "agent" / "v1" / "system.txt").read_text(encoding="utf-8").strip()
+    descriptions = {spec["function"]["name"]: spec["function"]["description"] for spec in model.specs}
+    assert descriptions["request_more_details"] == "Request details."
+
+    if answer == "y":
+        assert "[ok] request_more_details" in out
+        assert "\n    created\n" in out
+        lines = ledger.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 1
+        record = json.loads(lines[0])
+        assert record["tool"] == "request_more_details"
+        assert record["title"] == _TICKET_TITLE
+        assert record["body"] == _TICKET_BODY
+        return
+
+    assert "[blocked] request_more_details" in out
+    assert "NOT DONE: request_more_details was not done. Do not retry." in out
+    assert not ledger.exists()

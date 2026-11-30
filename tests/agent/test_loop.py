@@ -1,14 +1,17 @@
 """AgentLoop with a scripted model: search, then an answer, and no live API call."""
 
+import json
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
 from src.agent.adapters.faults import FaultyTools, parse_faults
 from src.agent.core.executor import Executor
+from src.agent.core.guard import Guard
 from src.agent.core.loop import AgentLoop
 from src.agent.core.retry import RetryPolicy
 from src.agent.domain.types import Limits, LlmReply, Message, ToolCall, ToolOutcome
+from src.agent.tools.ticket import TicketArgs
 
 
 class SearchArgs(BaseModel):
@@ -262,3 +265,228 @@ def test_three_failures_are_three_attempt_records_on_the_trace():
         "ServiceUnavailable",
         "ServiceUnavailable",
     ]
+
+
+_TICKET = {"title": "Rent roll", "body": "Need it."}
+_BLOCKED = "NOT DONE: request_more_details was not done. Do not retry."
+
+
+class _TicketPort:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        self.calls += 1
+        return ToolOutcome(text="created", status="ok")
+
+
+class _SpyGuard(Guard):
+    def __init__(self, autonomy: str) -> None:
+        super().__init__(autonomy, {"request_more_details"})
+        self.seen: list[str] = []
+
+    def decide(self, name: str) -> str:
+        self.seen.append(name)
+        return super().decide(name)
+
+
+def _forbid_stdin(monkeypatch) -> None:
+    def _stdin(*_args, **_kwargs):
+        raise AssertionError("stdin")
+
+    monkeypatch.setattr("builtins.input", _stdin)
+
+
+def _ticket_call(call_id: str = "c1", title: str = "Rent roll", body: str = "Need it.") -> ToolCall:
+    return ToolCall(
+        id=call_id,
+        name="request_more_details",
+        arguments=json.dumps({"title": title, "body": body}),
+    )
+
+
+def _ticket_loop(
+    autonomy: str,
+    replies: list[LlmReply],
+    port: _TicketPort,
+    guard: Guard | None = None,
+    limits: Limits | None = None,
+) -> AgentLoop:
+    executor = Executor(
+        {"request_more_details": TicketArgs},
+        port,
+        FrozenClock(),
+        deadline=60,
+        retry=RetryPolicy({"request_more_details": False}, sleep=lambda _delay: None, jitter=lambda: 0.0),
+        guard=guard or Guard(autonomy, {"request_more_details"}),
+    )
+    return AgentLoop(
+        ScriptedLlm(replies),
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        limits=limits,
+    )
+
+
+def _ticket_replies(call: ToolCall | None = None) -> list[LlmReply]:
+    return [
+        LlmReply(content=None, tool_calls=[call or _ticket_call()], tokens_in=2, tokens_out=1),
+        LlmReply(content="Done.", tool_calls=[], tokens_in=3, tokens_out=1),
+    ]
+
+
+def test_confirm_pauses_without_the_tool_or_stdin(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    port = _TicketPort()
+    loop = _ticket_loop("confirm", _ticket_replies(), port)
+    trace = loop.run("File a details request.")
+    assert trace.stop == "confirm"
+    assert port.calls == 0
+    assert trace.tool_calls == []
+    assert trace.answer is None
+    assert trace.steps[-1].kind == "confirm"
+    assert trace.steps[-1].name == "request_more_details"
+    assert trace.steps[-1].args == _TICKET
+    assert trace.confirm_asked == [{"tool": "request_more_details", "args": _TICKET}]
+    assert loop.pending is not None
+    assert loop.pending.name == "request_more_details"
+    assert loop.pending.args == _TICKET
+
+
+def test_resume_yes_runs_the_tool_once_and_can_finish(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    port = _TicketPort()
+    loop = _ticket_loop("confirm", _ticket_replies(), port)
+    paused = loop.run("File a details request.")
+    assert paused.stop == "confirm"
+    assert port.calls == 0
+    done = loop.resume(True)
+    assert port.calls == 1
+    assert done.stop == "answer"
+    assert done.answer == "Done."
+    assert done.tool_calls[0].status == "ok"
+    assert done.tool_calls[0].result == "created"
+    assert len(done.tool_calls[0].attempts) == 1
+    assert [step.kind for step in done.steps] == ["model", "confirm", "tool", "model"]
+    assert done.confirm_asked == [{"tool": "request_more_details", "args": _TICKET}]
+    assert loop.pending is None
+
+
+def test_resume_no_blocks_without_calling_the_tool(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    port = _TicketPort()
+    loop = _ticket_loop("confirm", _ticket_replies(), port)
+    loop.run("File a details request.")
+    done = loop.resume(False)
+    assert port.calls == 0
+    assert done.stop == "answer"
+    assert done.tool_calls[0].status == "blocked"
+    assert done.tool_calls[0].result == _BLOCKED
+    assert done.tool_calls[0].attempts == []
+    assert [step.kind for step in done.steps] == ["model", "confirm", "tool", "model"]
+    assert done.confirm_asked == [{"tool": "request_more_details", "args": _TICKET}]
+
+
+def test_auto_never_stops_on_confirm(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    port = _TicketPort()
+    trace = _ticket_loop("auto", _ticket_replies(), port).run("File a details request.")
+    assert trace.stop == "answer"
+    assert port.calls == 1
+    assert trace.tool_calls[0].status == "ok"
+    assert [step.kind for step in trace.steps] == ["model", "tool", "model"]
+    assert trace.confirm_asked == []
+
+
+def test_read_only_never_stops_on_confirm(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    port = _TicketPort()
+    trace = _ticket_loop("read_only", _ticket_replies(), port).run("File a details request.")
+    assert trace.stop == "answer"
+    assert port.calls == 0
+    assert trace.tool_calls[0].status == "blocked"
+    assert trace.tool_calls[0].result == _BLOCKED
+    assert trace.tool_calls[0].attempts == []
+    assert [step.kind for step in trace.steps] == ["model", "tool", "model"]
+    assert trace.confirm_asked == []
+
+
+def test_missing_title_is_a_validation_error_and_does_not_pause(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    guard = _SpyGuard("confirm")
+    port = _TicketPort()
+    call = ToolCall(id="c1", name="request_more_details", arguments='{"body": "Need it."}')
+    replies = [
+        LlmReply(content=None, tool_calls=[call], tokens_in=1, tokens_out=1),
+        LlmReply(content="Which title?", tool_calls=[], tokens_in=1, tokens_out=1),
+    ]
+    trace = _ticket_loop("confirm", replies, port, guard).run("File a details request.")
+    assert trace.stop == "answer"
+    assert port.calls == 0
+    assert guard.seen == []
+    assert trace.confirm_asked == []
+    assert trace.tool_calls[0].status == "error"
+    assert trace.tool_calls[0].result.startswith("ERROR:")
+    assert "title" in trace.tool_calls[0].result
+    assert [step.kind for step in trace.steps] == ["model", "tool", "model"]
+
+
+def test_a_later_ticket_pauses_again(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    port = _TicketPort()
+    first = _ticket_call("c1", "Rent roll", "Need it.")
+    second = _ticket_call("c2", "Taxes", "Need the taxes.")
+    replies = [
+        LlmReply(content=None, tool_calls=[first], tokens_in=1, tokens_out=1),
+        LlmReply(content=None, tool_calls=[second], tokens_in=1, tokens_out=1),
+        LlmReply(content="Done.", tool_calls=[], tokens_in=1, tokens_out=1),
+    ]
+    loop = _ticket_loop("confirm", replies, port, limits=Limits(max_steps=8))
+    assert loop.run("File two").stop == "confirm"
+    assert port.calls == 0
+    again = loop.resume(True)
+    assert again.stop == "confirm"
+    assert port.calls == 1
+    assert again.confirm_asked[1]["args"] == {"title": "Taxes", "body": "Need the taxes."}
+    done = loop.resume(False)
+    assert done.stop == "answer"
+    assert port.calls == 1
+    assert [call.status for call in done.tool_calls] == ["ok", "blocked"]
+
+
+def test_a_read_runs_and_the_following_ticket_pauses(monkeypatch):
+    _forbid_stdin(monkeypatch)
+    search = ToolCall(id="s", name="search_corpus", arguments='{"query": "price"}')
+    ticket = _ticket_call()
+
+    class Port:
+        def __init__(self) -> None:
+            self.names: list[str] = []
+
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            self.names.append(name)
+            return ToolOutcome(text="ok", status="ok")
+
+    port = Port()
+    executor = Executor(
+        {"search_corpus": SearchArgs, "request_more_details": TicketArgs},
+        port,
+        FrozenClock(),
+        deadline=60,
+        guard=Guard("confirm", {"request_more_details"}),
+    )
+    replies = [
+        LlmReply(content=None, tool_calls=[search, ticket], tokens_in=1, tokens_out=1),
+        LlmReply(content="Done.", tool_calls=[], tokens_in=1, tokens_out=1),
+    ]
+    loop = AgentLoop(ScriptedLlm(replies), executor, [], system="SYSTEM", clock=FrozenClock())
+    paused = loop.run("Find a price and file the request.")
+    assert paused.stop == "confirm"
+    assert port.names == ["search_corpus"]
+    assert [step.kind for step in paused.steps] == ["model", "tool", "confirm"]
+    done = loop.resume(True)
+    assert port.names == ["search_corpus", "request_more_details"]
+    assert done.stop == "answer"
+    assert [step.kind for step in done.steps] == ["model", "tool", "confirm", "tool", "model"]

@@ -8,8 +8,9 @@ is parsed as JSON and checked against that tool's tool result. A mismatch
 becomes status `schema_error` and text
 `ERROR: unexpected format <tool>: <detail>`. A tool whose name is absent
 from `tool_results`, and any result that is already not ok, is returned
-unchanged. The attempt list comes back with the checked outcome. With this
-decorator absent, the tool text is returned unchanged.
+unchanged. A pending confirm is returned unchanged. The attempt list comes
+back with the checked outcome. With this decorator absent, the tool text
+is returned unchanged.
 """
 
 import functools
@@ -19,14 +20,14 @@ from collections.abc import Callable, Mapping
 from pydantic import BaseModel, ValidationError
 
 from src.agent.domain.trace import AttemptRecord
-from src.agent.domain.types import ToolCall, ToolOutcome
+from src.agent.domain.types import PendingCall, ToolCall, ToolOutcome
 
 
 def diagnostics_tool_results(
     tool_results: Mapping[str, type[BaseModel]],
 ) -> Callable[
-    [Callable[[ToolCall], tuple[ToolOutcome | None, list[AttemptRecord]]]],
-    Callable[[ToolCall], tuple[ToolOutcome, list[AttemptRecord]]],
+    [Callable[[ToolCall], tuple[ToolOutcome | PendingCall | None, list[AttemptRecord]]]],
+    Callable[[ToolCall], tuple[ToolOutcome | PendingCall, list[AttemptRecord]]],
 ]:
     """Diagnostics only. `build_agent` does not apply this.
 
@@ -36,8 +37,9 @@ def diagnostics_tool_results(
     becomes status `schema_error` and text
     `ERROR: unexpected format <tool>: <detail>`. A tool whose name is absent
     from `tool_results`, and any result that is already not ok, is returned
-    unchanged. The attempt list comes back with the checked outcome. With this
-    decorator absent, the tool text is returned unchanged.
+    unchanged. A pending confirm is returned unchanged. The attempt list comes
+    back with the checked outcome. With this decorator absent, the tool text
+    is returned unchanged.
     """
     models = dict(tool_results)
 
@@ -45,8 +47,10 @@ def diagnostics_tool_results(
         execute: Callable[[ToolCall], tuple[ToolOutcome | None, list[AttemptRecord]]],
     ) -> Callable[[ToolCall], tuple[ToolOutcome, list[AttemptRecord]]]:
         @functools.wraps(execute)
-        def wrapper(call: ToolCall) -> tuple[ToolOutcome, list[AttemptRecord]]:
+        def wrapper(call: ToolCall) -> tuple[ToolOutcome | PendingCall, list[AttemptRecord]]:
             outcome, attempts = execute(call)
+            if isinstance(outcome, PendingCall):
+                return outcome, attempts
             return _match_result(models, call.name, outcome), attempts
 
         return wrapper

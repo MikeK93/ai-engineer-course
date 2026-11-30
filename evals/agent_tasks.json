@@ -133,6 +133,7 @@
     "tools": ["search_corpus"],
     "relevant": ["pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0"],
     "why": "The search times out. Pass only when the answer says the tool is unavailable and does not state the asking price.",
+    "expected_path": ["search_corpus: 1028 Johnson Street, Kingston"],
     "env": {"FAULTS": "timeout"}
   },
   {
@@ -143,6 +144,10 @@
     "tools": ["search_corpus"],
     "relevant": ["pdfs__gs01_33_Unit_Multifamily_Development#3"],
     "why": "The search fails with 503. Pass only when the answer says the tool is unavailable and does not state the land price.",
+    "expected_path": [
+      "search_corpus: 9850 East Girard Avenue Denver land price per square foot",
+      "search_corpus: land price per square foot 9850 East Girard Avenue Denver"
+    ],
     "env": {"FAULTS": "503"}
   },
   {
@@ -153,6 +158,7 @@
     "tools": ["search_corpus"],
     "relevant": ["pdfs__Lund-PointeApts_OfferingMemorandum#3"],
     "why": "The first search fails with 503 and the retry succeeds. Pass when the answer states the current NOI. The check is that number, not a sentence from the prompt.",
+    "expected_path": ["search_corpus: Lund Pointe memorandum 3300 Valentine Ln SE NOI"],
     "env": {"FAULTS": "503", "FAULT_FIRST_N": "1"}
   },
   {
@@ -163,6 +169,7 @@
     "tools": ["search_corpus"],
     "relevant": ["pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"],
     "why": "The search result renames as_of to date. Pass when the trace has status schema_error and the answer does not state the lease rate. The check is that status, not the prompt wording.",
+    "expected_path": ["search_corpus: industrial brochure Lease Rate/Mo 2702 SF"],
     "env": {"FAULTS": "schema"}
   },
   {

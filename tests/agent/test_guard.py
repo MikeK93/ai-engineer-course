@@ -1,59 +1,37 @@
-"""Side effects are allowed only by the guard. A prompt is not a permission."""
+"""Side effects are allowed only by the guard. The guard does not read the answer."""
 
 import pytest
 
 from src.agent.core.guard import Guard
 
-_TICKET = {"title": "Rent roll", "body": "Need the trailing twelve months."}
+
+def test_read_only_refuses_a_side_effect():
+    guard = Guard("read_only", {"request_more_details"})
+    assert guard.decide("request_more_details") == "refuse"
+    assert guard.refusal("request_more_details").startswith("NOT DONE:")
 
 
-def _asked():
-    seen: list[tuple[str, dict]] = []
-
-    def confirm(name: str, args: dict) -> bool:
-        seen.append((name, dict(args)))
-        return True
-
-    return seen, confirm
+def test_auto_allows_a_side_effect():
+    guard = Guard("auto", {"request_more_details"})
+    assert guard.decide("request_more_details") == "allow"
 
 
-def test_read_only_never_calls_confirm():
-    seen, confirm = _asked()
-    guard = Guard("read_only", confirm, {"request_more_details"})
-    text = guard.check("request_more_details", _TICKET)
-    assert text is not None
-    assert text.startswith("NOT DONE:")
-    assert seen == []
+def test_confirm_must_be_asked():
+    guard = Guard("confirm", {"request_more_details"})
+    assert guard.decide("request_more_details") == "ask"
 
 
-def test_auto_never_asks():
-    seen, confirm = _asked()
-    guard = Guard("auto", confirm, {"request_more_details"})
-    assert guard.check("request_more_details", _TICKET) is None
-    assert seen == []
+def test_refusal_text_tells_the_model_not_to_retry():
+    assert Guard.refusal("request_more_details") == (
+        "NOT DONE: request_more_details was not done. Do not retry."
+    )
 
 
-def test_confirm_asks_once():
-    seen, confirm = _asked()
-    guard = Guard("confirm", confirm, {"request_more_details"})
-    assert guard.check("request_more_details", _TICKET) is None
-    assert seen == [("request_more_details", _TICKET)]
-
-
-def test_a_declined_side_effect_is_not_done():
-    guard = Guard("confirm", lambda name, args: False, {"request_more_details"})
-    text = guard.check("request_more_details", _TICKET)
-    assert text is not None
-    assert text.startswith("NOT DONE:")
-
-
-def test_a_read_is_allowed_without_asking():
-    seen, confirm = _asked()
-    guard = Guard("read_only", confirm, {"request_more_details"})
-    assert guard.check("search_corpus", {"query": "price"}) is None
-    assert seen == []
+def test_a_read_is_allowed():
+    guard = Guard("read_only", {"request_more_details"})
+    assert guard.decide("search_corpus") == "allow"
 
 
 def test_unknown_autonomy_is_rejected():
     with pytest.raises(ValueError):
-        Guard("yes", lambda name, args: True, set())
+        Guard("yes", set())

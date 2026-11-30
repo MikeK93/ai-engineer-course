@@ -10,9 +10,9 @@ outside caller asks.
 
 `autonomy` defaults to `confirm`. Each run's executor receives one guard.
 `read_only` omits side-effect tools from the specs the model sees. Those tools
-stay on the executor, and the guard still refuses them. With no confirm
-callable, a side effect is declined. `set_confirm` replaces that callable
-for the next question.
+stay on the executor, and the guard still refuses them. `confirm` pauses the
+loop and leaves the pending call on this session. `resume` continues it.
+`auto` runs the tool.
 """
 
 import os
@@ -26,12 +26,12 @@ from src.agent.adapters.faults import FaultyTools, parse_faults
 from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
 from src.agent.app.config import load_agent_config
 from src.agent.core.executor import Executor
-from src.agent.core.guard import Confirm, Guard
+from src.agent.core.guard import Guard
 from src.agent.core.loop import AgentLoop
 from src.agent.core.retry import RetryPolicy
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
 from src.agent.domain.trace import Trace
-from src.agent.domain.types import Limits, ToolOutcome
+from src.agent.domain.types import Limits, PendingCall, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
 from src.agent.tools.registry import ToolSpec, build_specs, load_descriptions
 from src.agent.tools.search_corpus import SearchHit, search_corpus
@@ -99,40 +99,35 @@ class _DetailsRequest:
         return ToolOutcome(text=text, status="ok")
 
 
-class _ConfirmChoice:
-    """The guard calls this object. `set_confirm` replaces `fn` for the next question."""
-
-    def __init__(self, fn: Confirm) -> None:
-        self.fn = fn
-
-    def __call__(self, name: str, args: Mapping[str, object]) -> bool:
-        return self.fn(name, args)
-
-
 class AgentSession:
     """The object the CLI and the eval runner both call."""
 
     def __init__(
         self,
-        run: Callable[[str], Trace],
+        start: Callable[[], AgentLoop],
         tool_names: set[str],
         owner: _CorpusOwner | None = None,
-        confirm: _ConfirmChoice | None = None,
     ) -> None:
-        self._run = run
+        self._start = start
         self.tool_names = tool_names
         self._owner = owner
-        self._confirm = confirm
-
-    def set_confirm(self, confirm: Confirm) -> None:
-        """Use `confirm` the next time the guard asks. The model does not supply it."""
-        if self._confirm is None:
-            raise RuntimeError("this session has no confirm hook")
-        self._confirm.fn = confirm
+        self._loop: AgentLoop | None = None
+        self.pending: PendingCall | None = None
 
     def run(self, question: str) -> Trace:
         """One user question. The tool deadline is this call's `max_seconds`."""
-        return self._run(question)
+        self._loop = self._start()
+        return self._sync(self._loop.run(question))
+
+    def resume(self, allowed: bool) -> Trace:
+        """Continue a `confirm` pause. The pending call stays on this session until then."""
+        if self._loop is None:
+            raise RuntimeError("no run to resume")
+        return self._sync(self._loop.resume(allowed))
+
+    def _sync(self, trace: Trace) -> Trace:
+        self.pending = None if self._loop is None else self._loop.pending
+        return trace
 
     def close(self) -> None:
         """Release the corpus index. Searches do not call this."""
@@ -158,7 +153,6 @@ def build_agent(
     metrics: bool | None = None,
     environ: Mapping[str, str] | None = None,
     autonomy: str = "confirm",
-    confirm: Confirm | None = None,
 ) -> AgentSession:
     """Wire one agent. Pass `llm` and `search` in tests so nothing is called for real.
 
@@ -189,10 +183,8 @@ def build_agent(
         system = _system(version)
         model = llm or _live_llm()
         prices = load_agent_config(env)
-        choice = _ConfirmChoice(confirm if confirm is not None else (lambda name, args: False))
         guard = Guard(
             autonomy,
-            choice,
             {spec.name for spec in listed if spec.side_effect},
         )
     except Exception:
@@ -200,7 +192,7 @@ def build_agent(
             owner.close()
         raise
 
-    def run(question: str) -> Trace:
+    def start() -> AgentLoop:
         session["id"] = uuid.uuid4().hex
         executor = Executor(
             tools.args_models(),
@@ -210,7 +202,7 @@ def build_agent(
             retry=RetryPolicy({spec.name: spec.safe for spec in listed}),
             guard=guard,
         )
-        loop = AgentLoop(
+        return AgentLoop(
             model,
             executor,
             specs,
@@ -220,9 +212,8 @@ def build_agent(
             price_in=prices.price_in,
             price_out=prices.price_out,
         )
-        return loop.run(question)
 
-    return AgentSession(run, {spec.name for spec in visible}, owner=owner, confirm=choice)
+    return AgentSession(start, {spec.name for spec in visible}, owner=owner)
 
 
 def _live_llm() -> LlmPort:
