@@ -47,11 +47,12 @@ def _tool(server):
 
 def test_tools_list_shows_search_corpus():
     tools = _tool(build_server(_Backend()))
-    assert [t.name for t in tools] == ["search_corpus"]
+    assert [t.name for t in tools] == ["search_corpus", "calculate", "property_metrics"]
 
 
 def test_schema_has_the_bounded_fields():
-    (tool,) = _tool(build_server(_Backend()))
+    by_name = {t.name: t for t in _tool(build_server(_Backend()))}
+    tool = by_name["search_corpus"]
     props = tool.input_schema["properties"]
     assert set(props) == {"query", "doc_type", "as_of_min", "k"}
     assert props["query"]["minLength"] == 2 and props["query"]["maxLength"] == 200

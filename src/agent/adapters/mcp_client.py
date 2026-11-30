@@ -184,7 +184,14 @@ class McpTools:
             return _error(f"MCP call failed ({type(exc).__name__})")
         text = "".join(block.text for block in result.content if getattr(block, "type", "") == "text")
         if result.is_error:
+            # The mcp library prefixes ToolError with "Error executing tool {name}: ".
+            prefix = f"Error executing tool {name}: "
+            if text.startswith(prefix):
+                text = text[len(prefix) :]
             return _error(text or "tool failed")
+        # Pure MCP tools return the same ERROR: text as LocalTools (no ToolError wrap).
+        if text.startswith("ERROR:"):
+            return ToolOutcome(text=text, status="error")
         return ToolOutcome(text=text, status="ok")
 
     def close(self) -> None:

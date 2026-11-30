@@ -654,33 +654,86 @@ def test_side_effect_spec_is_not_retried(monkeypatch):
 
 
 class _FakeMcp:
-    """Stands in for `McpTools`: the server's specs, a recorded call, and a close counter."""
+    """Stands in for `McpTools`: the server's specs, a recorded call, and a close counter.
 
-    def __init__(self) -> None:
+    By default lists only `search_corpus` (P5.7-era tests). Pass `pure=True` for the
+    P5.12 surface (`calculate` and `property_metrics` on the same server).
+    """
+
+    def __init__(self, *, pure: bool = False) -> None:
         self.calls: list[tuple[str, dict]] = []
         self.closed = 0
+        self._pure = pure
 
     def function_specs(self):
         schema = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
-        return [
+        specs = [
             {
                 "type": "function",
                 "function": {"name": "search_corpus", "description": "FROM THE SERVER", "parameters": schema},
             }
         ]
+        if self._pure:
+            calc = {
+                "type": "object",
+                "properties": {"expression": {"type": "string"}},
+                "required": ["expression"],
+            }
+            metrics = {"type": "object", "properties": {"operation": {"type": "string"}}, "required": ["operation"]}
+            specs.extend(
+                [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "calculate",
+                            "description": "CALC FROM THE SERVER",
+                            "parameters": calc,
+                        },
+                    },
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "property_metrics",
+                            "description": "METRICS FROM THE SERVER",
+                            "parameters": metrics,
+                        },
+                    },
+                ]
+            )
+        return specs
 
     def tool_specs(self):
         from src.agent.adapters.mcp_client import McpArgs, McpResult
         from src.agent.tools.registry import ToolSpec
 
-        return [
+        specs = [
             ToolSpec(name="search_corpus", args_model=McpArgs, tool_result=McpResult, safe=True, side_effect=False)
         ]
+        if self._pure:
+            specs.extend(
+                [
+                    ToolSpec(
+                        name="calculate", args_model=McpArgs, tool_result=McpResult, safe=True, side_effect=False
+                    ),
+                    ToolSpec(
+                        name="property_metrics",
+                        args_model=McpArgs,
+                        tool_result=McpResult,
+                        safe=True,
+                        side_effect=False,
+                    ),
+                ]
+            )
+        return specs
 
     def call(self, name, args, deadline):
         from src.agent.domain.types import ToolOutcome
 
         self.calls.append((name, args))
+        if name == "calculate":
+            return ToolOutcome(text="2", status="ok")
+        if name == "property_metrics":
+            return ToolOutcome(text="75", status="ok")
         return ToolOutcome(text='[{"chunk_id": "fake#0"}]', status="ok")
 
     def close(self) -> None:
@@ -714,6 +767,24 @@ def test_search_goes_over_mcp_and_the_other_tools_stay_local():
     names = [spec["function"]["name"] for spec in llm.specs]
     assert names == ["search_corpus", "calculate", "property_metrics", "request_more_details"]
     assert llm.specs[0]["function"]["description"] == "FROM THE SERVER"
+    assert agent.tool_names == set(names)
+
+
+def test_pure_tools_go_over_mcp_when_the_server_lists_them():
+    mcp, llm = _FakeMcp(pure=True), _TwoCalls()
+    agent = build_agent(llm=llm, mcp=mcp, clock=_Clock(), environ={}, prompt_version="v1")
+    trace = agent.run("Rent?")
+    assert [(c.name, c.status, c.transport) for c in trace.tool_calls] == [
+        ("search_corpus", "ok", "mcp"),
+        ("calculate", "ok", "mcp"),
+    ]
+    assert mcp.calls == [
+        ("search_corpus", {"query": "rent"}),
+        ("calculate", {"expression": "1+1"}),
+    ]
+    names = [spec["function"]["name"] for spec in llm.specs]
+    assert names == ["search_corpus", "calculate", "property_metrics", "request_more_details"]
+    assert llm.specs[1]["function"]["description"] == "CALC FROM THE SERVER"
     assert agent.tool_names == set(names)
 
 

@@ -53,12 +53,41 @@ def test_it_is_a_tool_port(tools):
 
 def test_specs_come_from_the_server_not_from_the_agent(tools):
     written = json.loads((ROOT / "prompts" / "mcp" / "mcp-v1.json").read_text(encoding="utf-8"))
-    (function,) = [s["function"] for s in tools.function_specs()]
-    assert function["name"] == "search_corpus"
-    assert function["description"] == written["search_corpus"]["description"]
-    assert set(function["parameters"]["properties"]) == {"query", "doc_type", "as_of_min", "k"}
-    (spec,) = tools.tool_specs()
-    assert (spec.name, spec.safe, spec.side_effect) == ("search_corpus", True, False)
+    functions = {s["function"]["name"]: s["function"] for s in tools.function_specs()}
+    assert set(functions) == {"search_corpus", "calculate", "property_metrics"}
+    assert functions["search_corpus"]["description"] == written["search_corpus"]["description"]
+    assert set(functions["search_corpus"]["parameters"]["properties"]) == {
+        "query",
+        "doc_type",
+        "as_of_min",
+        "k",
+    }
+    assert functions["calculate"]["description"] == written["calculate"]["description"]
+    by_name = {spec.name: spec for spec in tools.tool_specs()}
+    assert (by_name["search_corpus"].safe, by_name["search_corpus"].side_effect) == (True, False)
+    assert by_name["calculate"].safe and not by_name["calculate"].side_effect
+    assert by_name["property_metrics"].safe and not by_name["property_metrics"].side_effect
+
+
+def test_mcp_calculate_matches_local_plain_text(tools):
+    from src.agent.tools.local_tools import LocalTools
+
+    local = LocalTools(None)
+    for args in (
+        {"expression": "120 - 45"},
+        {"expression": "__import__('os')"},
+    ):
+        remote = tools.call("calculate", args, _deadline())
+        assert remote == local.call("calculate", args, 0)
+
+    metrics_ok = {"operation": "noi", "income": 120, "operating_expenses": 45}
+    assert tools.call("property_metrics", metrics_ok, _deadline()) == local.call(
+        "property_metrics", metrics_ok, 0
+    )
+    metrics_bad = {"operation": "cap_rate", "noi": 1, "price": 0}
+    assert tools.call("property_metrics", metrics_bad, _deadline()) == local.call(
+        "property_metrics", metrics_bad, 0
+    )
 
 
 def test_a_good_call_returns_the_hit_json(tools):

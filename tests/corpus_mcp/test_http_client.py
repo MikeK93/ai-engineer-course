@@ -84,8 +84,9 @@ def test_mcp_tools_url_search_corpus(shared_http_url):
         outcome = client.call("search_corpus", {"query": "rent", "k": 1}, time.monotonic() + 20)
         assert outcome.status == "ok"
         assert json.loads(outcome.text)[0]["chunk_id"] == "fake#0"
-        (spec,) = client.tool_specs()
-        assert spec.name == "search_corpus" and spec.safe is True
+        by_name = {spec.name: spec for spec in client.tool_specs()}
+        assert set(by_name) == {"search_corpus", "calculate", "property_metrics"}
+        assert by_name["search_corpus"].safe is True
     finally:
         client.close()
 
