@@ -223,6 +223,21 @@ def cmd_agent(args):
     raise SystemExit(code)
 
 
+def cmd_agent_report(args):
+    from src.agent_eval.report import main as agent_report
+
+    argv = []
+    if args.tag:
+        argv.extend(["--tag", args.tag])
+    if args.dir:
+        argv.extend(["--dir", str(args.dir)])
+    if args.out:
+        argv.extend(["--out", str(args.out)])
+    if args.command:
+        argv.extend(["--command", args.command])
+    raise SystemExit(agent_report(argv))
+
+
 def cmd_agent_eval(args):
     from datetime import datetime, timezone
 
@@ -550,6 +565,26 @@ def main():
     p.add_argument("--repeat", type=int, default=1, help="How many times to run each selected task")
     p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
     p.set_defaults(fn=cmd_agent_eval)
+
+    p = sub.add_parser(
+        "agent-report",
+        help=(
+            "Deterministic REPORT.md from evals/runs/<tag> "
+            "(writes evals/runs/<tag>/REPORT.md and results/<tag>/REPORT.md)"
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument("--tag", help="evals/runs/<tag> name")
+    p.add_argument("--dir", help="run directory (overrides --tag path)")
+    p.add_argument(
+        "--out",
+        help="write only this REPORT.md path (skip dual default paths)",
+    )
+    p.add_argument(
+        "--command",
+        help="if set, write summary.json with this command string before rendering",
+    )
+    p.set_defaults(fn=cmd_agent_report)
 
     p = sub.add_parser("eval-retrieval", help="[RAG] recall@k and MRR for each search config on the answerable test cases")
     p.add_argument("-k", type=int, default=5, help="Chunks retrieved per question")

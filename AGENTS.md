@@ -53,7 +53,7 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - Never `print()` in the MCP server. Stdout is the protocol. Logs go to stderr. The Phase 5 stdio test fails if a `print(` is added. Until that test exists, do not add one under `src/agent/adapters/`.
 - Side effects only via the guard in `src/agent/core`. A sentence in the system prompt is not a guard. A side-effect test must fail if the guard call is removed.
 - Descriptions in `prompts/agent/`, with a version in the path and an entry in `prompts/agent/CHANGELOG.md`. Do not put the model-facing description string in a tool module.
-- Runs go to `evals/runs/<tag>/`. Do not write traces under `output/` (gitignored) or the repo root. `index_hw03/` is gitignored; `evals/runs/` is not.
+- Runs go to `evals/runs/<tag>/`. Do not write traces under `output/` (gitignored) or the repo root. `index_hw03/` is gitignored; `evals/runs/` is gitignored (local traces). Deterministic eval reports that should be kept live under `results/<tag>/REPORT.md` (same convention as HW01 `results/<run_id>/`).
 - Do not change `make run` before Phase 8. It stays `python main.py rag-all`.
 - Do not edit existing HW01 or HW02 text in `README.md` or `REPORT.md`. Later HW03 docs are appended under a `# HW03` heading.
 - Keys only in `.env`. `.env.example` keeps placeholders such as `<REPLACE_ME>`. `git grep -nE "AIza|sk-[A-Za-z0-9]{10}" -- ":!*.jsonl"` must print nothing.
@@ -64,6 +64,7 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - Architecture: `pytest tests/agent/test_architecture.py -q`
 - HW02 regression (must stay at the Phase 0 baseline): `pytest tests/rag tests/rag_eval -q`
 - Import check for the skeleton: `python -c "import src.agent.core, src.agent.domain"`
+- Eval report: `python main.py agent-report --tag <tag>` writes `evals/runs/<tag>/REPORT.md` and `results/<tag>/REPORT.md` (committed under `results/`; `evals/runs/` stays gitignored). `--out PATH` writes a single file.
 
 ## Working protocol
 
