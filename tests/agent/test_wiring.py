@@ -1,6 +1,7 @@
 """Composition root with a fake model. No network and no index."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -91,6 +92,77 @@ def test_prompt_v2_and_max_steps_come_from_the_environment():
     assert "calculate" not in [spec["function"]["name"] for spec in llm.specs]
     assert trace.stop == "max_steps"
     assert [step.kind for step in trace.steps] == ["model", "tool"]
+
+
+def _agent_prompts() -> Path:
+    return Path(__file__).resolve().parents[2] / "prompts" / "agent"
+
+
+def _complete_prompt_numbers(root: Path) -> list[int]:
+    numbers = []
+    for system in root.glob("v*/system.txt"):
+        name = system.parent.name
+        if not (name.startswith("v") and name[1:].isdigit()):
+            continue
+        number = int(name[1:])
+        if (root / f"tools-v{number}.json").is_file():
+            numbers.append(number)
+    return numbers
+
+
+def _descriptions(specs: list) -> dict[str, str]:
+    return {spec["function"]["name"]: spec["function"]["description"] for spec in specs}
+
+
+def test_unset_prompt_loads_the_newest_pair_on_disk():
+    root = _agent_prompts()
+    version = f"v{max(_complete_prompt_numbers(root))}"
+    llm = _Answer()
+    build_agent(llm=llm, search=_search, clock=_Clock(), environ={}).run("What is the price?")
+    assert llm.system == (root / version / "system.txt").read_text(encoding="utf-8").strip()
+    tools = json.loads((root / f"tools-{version}.json").read_text(encoding="utf-8"))
+    assert _descriptions(llm.specs)["request_more_details"] == tools["request_more_details"]["description"]
+
+
+def test_newest_complete_pair_is_the_default_and_agent_prompt_selects_v1(tmp_path, monkeypatch):
+    """A higher file that is only a system prompt, or only a tools file, is not a version."""
+    root = tmp_path / "prompts" / "agent"
+    root.mkdir(parents=True)
+    tools = json.loads((_agent_prompts() / "tools-v1.json").read_text(encoding="utf-8"))
+    (root / "v1").mkdir()
+    (root / "v1" / "system.txt").write_text("V1 SYSTEM\n", encoding="utf-8")
+    (root / "tools-v1.json").write_text(json.dumps(tools), encoding="utf-8")
+    chosen = json.loads(json.dumps(tools))
+    chosen["search_corpus"]["description"] = "V2 TOOL"
+    (root / "v2").mkdir()
+    (root / "v2" / "system.txt").write_text("V2 COMPLETE\n", encoding="utf-8")
+    (root / "tools-v2.json").write_text(json.dumps(chosen), encoding="utf-8")
+    (root / "v3").mkdir()
+    (root / "v3" / "system.txt").write_text("V3 SYSTEM ONLY\n", encoding="utf-8")
+    tools_only = json.loads(json.dumps(tools))
+    tools_only["search_corpus"]["description"] = "TOOLS ONLY"
+    (root / "tools-v4.json").write_text(json.dumps(tools_only), encoding="utf-8")
+    monkeypatch.setattr("src.agent.app.wiring.ROOT", tmp_path)
+    monkeypatch.setattr("src.agent.tools.registry._PROMPTS", root)
+
+    llm = _Answer()
+    build_agent(llm=llm, search=_search, clock=_Clock(), environ={}).run("What is the price?")
+    assert llm.system == "V2 COMPLETE"
+    assert _descriptions(llm.specs)["search_corpus"] == "V2 TOOL"
+
+    pinned = _Answer()
+    build_agent(llm=pinned, search=_search, clock=_Clock(), environ={"AGENT_PROMPT": "v1"}).run("What is the price?")
+    assert pinned.system == "V1 SYSTEM"
+
+    explicit = _Answer()
+    build_agent(
+        llm=explicit,
+        search=_search,
+        clock=_Clock(),
+        environ={"AGENT_PROMPT": "v1"},
+        prompt_version="v2",
+    ).run("What is the price?")
+    assert explicit.system == "V2 COMPLETE"
 
 
 def test_build_agent_returns_search_json_without_tool_results(monkeypatch):

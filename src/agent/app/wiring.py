@@ -157,12 +157,13 @@ def build_agent(
     """Wire one agent. Pass `llm` and `search` in tests so nothing is called for real.
 
     With no `search` stub, the corpus index is opened once here and reused for
-    every question this session runs.
+    every question this session runs. With no prompt version and no
+    `AGENT_PROMPT`, the newest complete pair under `prompts/agent/` is loaded.
     """
     if llm is None and environ is None:
         _load_dotenv()
     env = os.environ if environ is None else environ
-    version = prompt_version or env.get("AGENT_PROMPT", "").strip() or "v1"
+    version = prompt_version or env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
     use_calculate = calculate if calculate is not None else _enabled(env.get("AGENT_CALCULATE"), True)
     use_metrics = True if metrics is None else metrics
     caps = _limits(env, limits)
@@ -236,6 +237,22 @@ def _enabled(raw: str | None, default: bool) -> bool:
     if raw is None or not str(raw).strip():
         return default
     return str(raw).strip().lower() not in _OFF
+
+
+def _latest_prompt() -> str:
+    """Highest vN that has both system.txt and tools-vN.json."""
+    root = ROOT / "prompts" / "agent"
+    numbers: list[int] = []
+    for system in root.glob("v*/system.txt"):
+        name = system.parent.name
+        if not (name.startswith("v") and name[1:].isdigit()):
+            continue
+        number = int(name[1:])
+        if (root / f"tools-v{number}.json").is_file():
+            numbers.append(number)
+    if not numbers:
+        raise ValueError(f"no agent prompt in {root}")
+    return f"v{max(numbers)}"
 
 
 def _system(version: str) -> str:

@@ -14,6 +14,16 @@ _TICKET_BODY = "Need the rent roll and expenses for 1028 Johnson Street."
 _ASK = "Create request to get more of finantial details for 1028 Johnson Street"
 
 
+def _newest_complete_prompt() -> str:
+    root = ROOT / "prompts" / "agent"
+    numbers = []
+    for system in root.glob("v*/system.txt"):
+        name = system.parent.name
+        if name.startswith("v") and name[1:].isdigit() and (root / f"tools-v{name[1:]}.json").is_file():
+            numbers.append(int(name[1:]))
+    return f"v{max(numbers)}"
+
+
 class _FixedTrace:
     def __init__(self, trace: Trace) -> None:
         self._trace = trace
@@ -295,9 +305,12 @@ def test_main_agent_ask_prints_confirm_for_a_valid_ticket(answer, monkeypatch, t
     assert "Allow? [y/N]" in out
     assert seen["inputs"] == 1
     assert out.index(confirm) < out.index("// AGENT TRACE:")
-    assert model.system == (ROOT / "prompts" / "agent" / "v1" / "system.txt").read_text(encoding="utf-8").strip()
+    version = _newest_complete_prompt()
+    prompt_root = ROOT / "prompts" / "agent"
+    assert model.system == (prompt_root / version / "system.txt").read_text(encoding="utf-8").strip()
     descriptions = {spec["function"]["name"]: spec["function"]["description"] for spec in model.specs}
-    assert descriptions["request_more_details"] == "Request details."
+    tools = json.loads((prompt_root / f"tools-{version}.json").read_text(encoding="utf-8"))
+    assert descriptions["request_more_details"] == tools["request_more_details"]["description"]
 
     if answer == "y":
         assert "[ok] request_more_details" in out
