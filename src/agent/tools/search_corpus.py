@@ -1,4 +1,4 @@
-"""Public API: `SearchHit`, `SearchHits`, `SearchArgs`, `SEARCH_CORPUS`, `search_corpus`, `format_hits`, `run_search`.
+"""Public API: `SearchHit` and `format_hits` (re-exported from `src.contracts`), `SearchHits`, `SearchArgs`, `SEARCH_CORPUS`, `search_corpus`, `format_hits`, `run_search`.
 
 `SearchHit` is one corpus hit the agent may quote. `SearchHits` is every hit from one search.
 `search_corpus` maps an already-open `CorpusIndex` to hits. It does not open or close.
@@ -6,26 +6,14 @@
 Descriptions live in `prompts/agent/`.
 """
 
-import json
 from collections.abc import Callable, Mapping
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import Field, RootModel
 
 from src.agent.domain.ports import CorpusIndex
 from src.agent.domain.types import ToolOutcome
 from src.agent.tools.registry import Args, ToolSpec
-
-
-class SearchHit(BaseModel):
-    """Fields a search answer may quote. Unknown or renamed fields are rejected."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    chunk_id: str
-    source: str
-    section: str
-    as_of: str
-    text: str
+from src.contracts.search_hit import SearchHit, format_hits
 
 
 class SearchHits(RootModel[list[SearchHit]]):
@@ -49,11 +37,6 @@ SEARCH_CORPUS = ToolSpec(
 def search_corpus(index: CorpusIndex, query: str, *, k: int = 5) -> list[SearchHit]:
     """Map one search on an already-open index to `SearchHit`. Does not open or close."""
     return [_hit(hit.chunk) for hit in index.search(query, k)]
-
-
-def format_hits(hits: list[SearchHit]) -> str:
-    """JSON array of every hit. The schema check reads this text."""
-    return json.dumps([hit.model_dump() for hit in hits])
 
 
 def run_search(search: Callable[[str, int], list[SearchHit]], args: dict) -> ToolOutcome:

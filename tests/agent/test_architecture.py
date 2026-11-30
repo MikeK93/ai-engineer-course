@@ -67,7 +67,7 @@ def _allowed(layer: str, module: str) -> bool:
         return True
     if layer == "root":
         return False
-    if top == "pydantic":
+    if top == "pydantic" or _under(module, "src.contracts"):
         return True
     if layer == "domain":
         return _under(module, "src.agent.domain")

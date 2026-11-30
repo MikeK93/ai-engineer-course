@@ -74,3 +74,12 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 5. Do not commit, push, or amend unless the human asked. The suggested message in the plan is the one to use, prefixed with the task id.
 6. Tick the task box only after its check is green. Add one line to `REFLECTION_NOTES.md` (`asked` / `rewritten`). Stop at every `REVIEW STOP`. Leave the human review gate unchecked until the human says it passed.
 7. Do not start the next phase while the current phase's review gate is open.
+
+## MCP server
+
+- `src/corpus_mcp/` is outside the agent layers. It is its own deployable: any MCP host (Cursor, the agent) can run `python -m src.corpus_mcp.server`.
+- It imports only stdlib, `mcp`, `pydantic`, and `src.rag`. It never imports `src.agent`. `tests/corpus_mcp/test_imports.py` checks this.
+- The agent talks to it only over stdio, through `src/agent/adapters/mcp_client.py`.
+- Server descriptions live in `prompts/mcp/` (version in the filename, changelog in `prompts/mcp/CHANGELOG.md`). This is an allowed exception to "descriptions in `prompts/agent/`".
+- src.rag is allowed only in src/agent/adapters/corpus_search.py (until Phase 5 removes it) and src/corpus_mcp/index_backend.py. Enforced by `tests/agent/test_rag_imports.py`.
+- src/contracts/ is a neutral layer shared by the agent and the server: stdlib and pydantic only (SearchHit, ormat_hits). domain, core, tools, adapters and src/corpus_mcp may import it. 	ests/corpus_mcp/test_contracts.py checks it.

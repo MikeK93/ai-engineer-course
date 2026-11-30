@@ -1,0 +1,164 @@
+"""MCP server for `search_corpus`. In-process client plus one real stdio subprocess."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+from mcp import Client
+
+from src.corpus_mcp.server import DENIED, build_server
+from src.contracts.search_hit import SearchHit
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class _Backend:
+    """A SearchBackend double. Records every call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def search(self, query, k, *, doc_types, as_of_min):
+        self.calls.append((query, k, doc_types, as_of_min))
+        return [SearchHit(chunk_id="a#0", source="om.pdf", section="S", as_of="2024-01-01", text="Rent is 2.")]
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+async def _call(server, args):
+    async with Client(server) as client:
+        return await client.call_tool("search_corpus", args)
+
+
+def _tool(server):
+    async def go():
+        async with Client(server) as client:
+            return (await client.list_tools()).tools
+
+    return _run(go())
+
+
+def test_tools_list_shows_search_corpus():
+    tools = _tool(build_server(_Backend()))
+    assert [t.name for t in tools] == ["search_corpus"]
+
+
+def test_schema_has_the_bounded_fields():
+    (tool,) = _tool(build_server(_Backend()))
+    props = tool.input_schema["properties"]
+    assert set(props) == {"query", "doc_type", "as_of_min", "k"}
+    assert props["query"]["minLength"] == 2 and props["query"]["maxLength"] == 200
+    assert props["k"]["minimum"] == 1 and props["k"]["maximum"] == 8
+    assert "pattern" in json.dumps(props["as_of_min"])
+    assert "single_asset_om" in json.dumps(props["doc_type"])
+    assert tool.input_schema["required"] == ["query"]
+    assert tool.annotations.read_only_hint is True
+    assert tool.description
+
+
+def test_a_valid_call_returns_the_hit_json_and_passes_filters():
+    backend = _Backend()
+    result = _run(_call(build_server(backend), {"query": "rent", "doc_type": "listing", "as_of_min": "2024-01", "k": 3}))
+    assert not result.is_error
+    assert json.loads(result.content[0].text)[0]["chunk_id"] == "a#0"
+    assert backend.calls == [("rent", 3, ("listing",), "2024-01")]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"query": "rent", "k": 999},
+        {"query": "x" * 5000},
+        {"query": "r"},
+        {"query": "rent", "as_of_min": "last year"},
+        {"query": "rent", "doc_type": "../etc/passwd"},
+    ],
+)
+def test_bad_arguments_are_rejected_before_the_backend(args):
+    backend = _Backend()
+    result = _run(_call(build_server(backend), args))
+    assert result.is_error
+    assert backend.calls == []
+
+
+def test_forbidden_doc_type_is_denied_and_the_backend_is_not_called():
+    backend = _Backend()
+    server = build_server(backend, allowed_doc_types=("listing",))
+    result = _run(_call(server, {"query": "rent", "doc_type": "fund_om"}))
+    assert result.is_error
+    assert DENIED in result.content[0].text
+    assert backend.calls == []
+
+
+def test_omitted_doc_type_is_limited_to_the_allow_list():
+    backend = _Backend()
+    server = build_server(backend, allowed_doc_types=("listing", "other"))
+    _run(_call(server, {"query": "rent"}))
+    assert backend.calls == [("rent", 5, ("listing", "other"), None)]
+
+
+def test_extra_arguments_cannot_widen_access():
+    backend = _Backend()
+    server = build_server(backend, allowed_doc_types=("listing",))
+    _run(_call(server, {"query": "rent", "allowed_doc_types": "fund_om"}))
+    assert all(call[2] == ("listing",) for call in backend.calls)
+
+
+def test_stdio_stdout_carries_only_json_rpc():
+    """Spawns the real entry with the fake backend. A stray print() breaks the parse."""
+    env = {**os.environ, "CORPUS_BACKEND": "fake", "PYTHONPATH": str(ROOT)}
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "t", "version": "0"},
+        },
+    }
+    note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    call = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "search_corpus", "arguments": {"query": "rent"}},
+    }
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "src.corpus_mcp.server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=ROOT,
+        env=env,
+    )
+    watchdog = threading.Timer(60, proc.kill)
+    watchdog.start()
+    try:
+        proc.stdin.write("".join(json.dumps(m) + "\n" for m in (init, note, call)))
+        proc.stdin.flush()
+        messages = []
+        while 2 not in {m.get("id") for m in messages}:
+            line = proc.stdout.readline()
+            assert line, "server closed stdout early"
+            messages.append(json.loads(line))
+        proc.stdin.close()
+        # A buffered print() reaches stdout at exit, so read to the end. It is not JSON and fails here.
+        messages += [json.loads(line) for line in proc.stdout.read().splitlines() if line.strip()]
+    finally:
+        watchdog.cancel()
+        proc.stdin.close()
+        proc.wait(timeout=10)
+        stderr = proc.stderr.read()
+        proc.stderr.close()
+    assert "starting, backend=fake" in stderr and "ready, waiting for JSON-RPC" in stderr
+    assert all(m.get("jsonrpc") == "2.0" for m in messages)
+    assert json.loads(messages[-1]["result"]["content"][0]["text"])[0]["chunk_id"] == "fake#0"
