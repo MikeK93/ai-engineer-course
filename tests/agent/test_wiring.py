@@ -229,7 +229,9 @@ def test_read_only_drops_side_effect_tools_from_the_specs():
     hidden_names = [spec["function"]["name"] for spec in hidden.specs]
     assert "search_corpus" in hidden_names
     assert "request_more_details" not in hidden_names
+    assert "submit_offer" not in hidden_names
     assert "request_more_details" not in read_only.tool_names
+    assert "submit_offer" not in read_only.tool_names
 
     shown = _Answer()
     confirming = build_agent(
@@ -243,7 +245,9 @@ def test_read_only_drops_side_effect_tools_from_the_specs():
     confirming.run("What is the price?")
     shown_names = [spec["function"]["name"] for spec in shown.specs]
     assert "request_more_details" in shown_names
+    assert "submit_offer" in shown_names
     assert "request_more_details" in confirming.tool_names
+    assert "submit_offer" in confirming.tool_names
 
 
 def test_resume_no_blocks_the_ticket_and_skips_the_ledger(tmp_path, monkeypatch):
@@ -340,8 +344,59 @@ def test_calculate_can_be_omitted_from_the_specs():
     )
     agent.run("What is the price?")
     names = [spec["function"]["name"] for spec in llm.specs]
-    assert names == ["search_corpus", "property_metrics", "request_more_details"]
-    assert agent.tool_names == {"search_corpus", "property_metrics", "request_more_details"}
+    assert names == ["search_corpus", "property_metrics", "request_more_details", "submit_offer"]
+    assert agent.tool_names == {
+        "search_corpus",
+        "property_metrics",
+        "request_more_details",
+        "submit_offer",
+    }
+
+
+def test_resume_yes_writes_one_offer_line_and_no_leaves_the_ledger_empty(tmp_path):
+    call = ToolCall(
+        id="c1",
+        name="submit_offer",
+        arguments=json.dumps(
+            {"property": "1028 Johnson Street", "price": 900000, "terms": "all cash"}
+        ),
+    )
+    ledger = tmp_path / "offers.jsonl"
+    agent = build_agent(
+        llm=_Once(call),
+        search=_search,
+        clock=_Clock(),
+        environ={"AGENT_OFFERS_LEDGER": str(ledger)},
+        prompt_version="v1",
+        autonomy="confirm",
+    )
+    paused = agent.run("Submit an offer.")
+    assert paused.stop == "confirm"
+    assert paused.confirm_asked == [
+        {
+            "tool": "submit_offer",
+            "args": {"property": "1028 Johnson Street", "price": 900000.0, "terms": "all cash"},
+        }
+    ]
+    assert not ledger.exists()
+    allowed = agent.resume(True)
+    assert allowed.tool_calls[0].status == "ok"
+    assert allowed.tool_calls[0].result == "created"
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
+
+    agent = build_agent(
+        llm=_Once(call),
+        search=_search,
+        clock=_Clock(),
+        environ={"AGENT_OFFERS_LEDGER": str(tmp_path / "offers-decline.jsonl")},
+        prompt_version="v1",
+        autonomy="confirm",
+    )
+    declined_ledger = tmp_path / "offers-decline.jsonl"
+    paused = agent.run("Submit an offer.")
+    blocked = agent.resume(False)
+    assert blocked.tool_calls[0].status == "blocked"
+    assert not declined_ledger.exists()
 
 
 class _Hit:
@@ -765,7 +820,13 @@ def test_search_goes_over_mcp_and_the_other_tools_stay_local():
     ]
     assert mcp.calls == [("search_corpus", {"query": "rent"})]
     names = [spec["function"]["name"] for spec in llm.specs]
-    assert names == ["search_corpus", "calculate", "property_metrics", "request_more_details"]
+    assert names == [
+        "search_corpus",
+        "calculate",
+        "property_metrics",
+        "request_more_details",
+        "submit_offer",
+    ]
     assert llm.specs[0]["function"]["description"] == "FROM THE SERVER"
     assert agent.tool_names == set(names)
 
@@ -783,7 +844,13 @@ def test_pure_tools_go_over_mcp_when_the_server_lists_them():
         ("calculate", {"expression": "1+1"}),
     ]
     names = [spec["function"]["name"] for spec in llm.specs]
-    assert names == ["search_corpus", "calculate", "property_metrics", "request_more_details"]
+    assert names == [
+        "search_corpus",
+        "calculate",
+        "property_metrics",
+        "request_more_details",
+        "submit_offer",
+    ]
     assert llm.specs[1]["function"]["description"] == "CALC FROM THE SERVER"
     assert agent.tool_names == set(names)
 

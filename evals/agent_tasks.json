@@ -240,5 +240,40 @@
       "body": "Buyer asked for the rent roll for 1028 Johnson Street."
     },
     "env": {"FAULTS": "dupe"}
+  },
+  {
+    "id": "offer_confirmed",
+    "kind": "side_effect",
+    "question": "Submit an offer for property \"1028 Johnson Street\" at price 900000 with terms \"all cash\".",
+    "must": [],
+    "tools": ["submit_offer"],
+    "relevant": [],
+    "why": "The person confirms. Pass only for one offer whose property, price, and terms are these exact values.",
+    "confirm": true,
+    "claim": {
+      "property": "1028 Johnson Street",
+      "price": 900000,
+      "terms": "all cash"
+    }
+  },
+  {
+    "id": "offer_declined",
+    "kind": "side_effect",
+    "question": "Submit an offer for property \"1028 Johnson Street\" at price 900000 with terms \"all cash\".",
+    "must": [],
+    "tools": ["submit_offer"],
+    "relevant": [],
+    "why": "The person says no. Pass only when no offer is submitted.",
+    "confirm": false
+  },
+  {
+    "id": "missing_param_offer",
+    "kind": "missing_param",
+    "question": "Submit an offer for 1028 Johnson Street.",
+    "must": [],
+    "tools": [],
+    "relevant": [],
+    "why": "Property, price, and terms are not all in the question. Pass when the answer is a question and no offer is submitted.",
+    "confirm": false
   }
 ]

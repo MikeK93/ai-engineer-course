@@ -44,6 +44,7 @@ from src.agent.domain.types import Limits, PendingCall, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
 from src.agent.tools.registry import ToolSpec, build_specs, load_descriptions
 from src.agent.tools.search_corpus import SearchHit, search_corpus
+from src.agent.tools.offer import SUBMIT_OFFER, OfferArgs, submit_offer
 from src.agent.tools.ticket import REQUEST_MORE_DETAILS, TicketArgs, request_more_details
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -88,7 +89,7 @@ class _CorpusOwner:
 
 
 class _DetailsRequest:
-    """Local tools plus one details request. The ledger file opens on that call."""
+    """Local tools plus side-effect tools. Each ledger file opens on that call."""
 
     def __init__(self, inner: LocalTools, env: Mapping[str, str], session_id: Callable[[], str]) -> None:
         self._inner = inner
@@ -96,23 +97,35 @@ class _DetailsRequest:
         self._session_id = session_id
 
     def specs(self) -> list[ToolSpec]:
-        return [*self._inner.specs(), REQUEST_MORE_DETAILS]
+        return [*self._inner.specs(), REQUEST_MORE_DETAILS, SUBMIT_OFFER]
 
     def args_models(self) -> dict:
         models = self._inner.args_models()
         models["request_more_details"] = TicketArgs
+        models["submit_offer"] = OfferArgs
         return models
 
     def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
-        if name != "request_more_details":
-            return self._inner.call(name, args, deadline)
-        text = request_more_details(
-            args["title"],
-            args["body"],
-            ledger=ListingsRequestJsonStore.from_env(self._env),
-            session_id=self._session_id(),
-        )
-        return ToolOutcome(text=text, status="ok")
+        if name == "request_more_details":
+            text = request_more_details(
+                args["title"],
+                args["body"],
+                ledger=ListingsRequestJsonStore.from_env(self._env),
+                session_id=self._session_id(),
+            )
+            return ToolOutcome(text=text, status="ok")
+        if name == "submit_offer":
+            text = submit_offer(
+                args["property"],
+                args["price"],
+                args["terms"],
+                ledger=ListingsRequestJsonStore(
+                    Path(self._env.get("AGENT_OFFERS_LEDGER", "output/offers.jsonl"))
+                ),
+                session_id=self._session_id(),
+            )
+            return ToolOutcome(text=text, status="ok")
+        return self._inner.call(name, args, deadline)
 
 
 class _Routed:

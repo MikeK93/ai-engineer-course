@@ -180,3 +180,66 @@ def test_v2_descriptions_are_at_least_ten_words_and_name_the_split():
     changelog = (ROOT / "prompts" / "agent" / "CHANGELOG.md").read_text(encoding="utf-8").lower()
     assert "v2" in changelog
     assert "neutral" in changelog
+
+
+def test_submit_offer_spec_is_side_effect_and_rejects_bad_args():
+    from pydantic import ValidationError
+
+    from src.agent.tools.offer import SUBMIT_OFFER, OfferArgs, submit_offer
+
+    assert SUBMIT_OFFER.name == "submit_offer"
+    assert SUBMIT_OFFER.side_effect is True
+    assert SUBMIT_OFFER.safe is False
+    assert set(OfferArgs.model_fields) == {"property", "price", "terms"}
+    assert "key" not in OfferArgs.model_json_schema()["properties"]
+    assert "session_id" not in OfferArgs.model_json_schema()["properties"]
+
+    for bad in (
+        {"property": "", "price": 100, "terms": "all cash"},
+        {"property": "   ", "price": 100, "terms": "all cash"},
+        {"property": "1028", "price": 100, "terms": ""},
+        {"property": "1028", "price": 100, "terms": "   "},
+        {"property": "1028", "price": 0, "terms": "all cash"},
+        {"property": "1028", "price": -1, "terms": "all cash"},
+        {"property": "1028", "price": 100, "terms": "all cash", "key": "x"},
+    ):
+        try:
+            OfferArgs.model_validate(bad)
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError(bad)
+
+    class MemoryLedger:
+        def __init__(self) -> None:
+            self.records: list[dict] = []
+
+        def append(self, record: dict) -> None:
+            self.records.append(dict(record))
+
+        def find(self, key: str) -> dict | None:
+            return None
+
+    assert (
+        submit_offer("1028", 100, "all cash", ledger=MemoryLedger(), session_id="s1") == "created"
+    )
+
+
+def test_v5_submit_offer_asks_when_fields_are_missing_and_v4_is_unchanged():
+    v4 = load_descriptions("v4")
+    v5 = load_descriptions("v5")
+    assert v4["submit_offer"]["description"] == (
+        "Record an offer only after the user states the property, price, and terms."
+    )
+    folded = " ".join(v5["submit_offer"]["description"].lower().split())
+    assert "ask" in folded
+    assert "missing" in folded or "do not invent" in folded
+    assert "do not invent" in folded
+    assert v5["request_more_details"] == v4["request_more_details"]
+    system_v4 = (ROOT / "prompts" / "agent" / "v4" / "system.txt").read_text(encoding="utf-8")
+    system_v5 = (ROOT / "prompts" / "agent" / "v5" / "system.txt").read_text(encoding="utf-8")
+    assert system_v5 == system_v4
+    changelog = (ROOT / "prompts" / "agent" / "CHANGELOG.md").read_text(encoding="utf-8").lower()
+    assert "v5" in changelog
+    assert "submit_offer" in changelog
+
