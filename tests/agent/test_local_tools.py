@@ -47,6 +47,24 @@ def test_search_corpus_matches_the_tool_port():
     assert names == ["search_corpus", "calculate"]
 
 
+def test_search_property_biases_query():
+    seen: list[str] = []
+
+    def search(query: str, k: int) -> list[SearchHit]:
+        seen.append(query)
+        assert k == 2
+        return []
+
+    tools = LocalTools(search, metrics=False)
+    outcome = tools.call(
+        "search_corpus",
+        {"query": "asking price", "property": "20 Ohltown Rd", "k": 2},
+        deadline=30,
+    )
+    assert outcome.status == "ok"
+    assert seen == ["20 Ohltown Rd asking price"]
+
+
 def test_calculate_is_arithmetic_and_rejects_an_unknown_name():
     tools = LocalTools(_search, metrics=False)
     ok = tools.call("calculate", {"expression": "min(95, 80) + 12.5"}, deadline=30)

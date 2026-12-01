@@ -1,11 +1,13 @@
-"""The agent loop. Public API: `AgentLoop`.
+"""The agent loop. Public API: `AgentLoop`, `Session`.
 
-`run` starts from the system prompt and the question. Before every model call it
-asks `check_limits`. Before a tool runs, the same tool and parsed arguments may
-already have run `max_repeats` times; one more stops with `max_repeats` and does
-not run. A reply with no tool calls stops as `answer`. A limit stops with that
-reason and a code-made partial answer: the limit name plus the tool text already
-retrieved. That summary is not another model call.
+`run(question, session=None)` builds the prompt via `build_messages` when a
+`Session` is passed (system, memory block, history, question). Without a session
+it stays system + question. Before every model call it asks `check_limits`.
+Before a tool runs, the same tool and parsed arguments may already have run
+`max_repeats` times; one more stops with `max_repeats` and does not run. A reply
+with no tool calls stops as `answer`. A limit stops with that reason and a
+code-made partial answer: the limit name plus the tool text already retrieved.
+That summary is not another model call.
 
 A side effect the guard must ask about stops as `confirm`. The last step is that
 call, and `pending` holds it. `resume` takes yes or no and continues the same
@@ -24,20 +26,35 @@ trace.
 `price_in` and `price_out` are USD per million tokens. They only fill `trace.usd`.
 """
 
+from __future__ import annotations
+
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
+from src.agent.core.context import build_messages, memory_block
 from src.agent.core.critic import CriticMessages, critic, load_critic_messages
 from src.agent.core.evidence import extract_evidence
-from src.agent.core.executor import Executor
+from src.agent.core.executor import ArgDefaults, Executor
 from src.agent.core.guard import Guard
 from src.agent.core.limits import check_limits, repeat_blocked
+from src.agent.core.memory import Memory
 from src.agent.core.untrusted import wrap_untrusted
 from src.agent.domain.evidence import Evidence
 from src.agent.domain.ports import Clock, LlmPort
 from src.agent.domain.trace import AttemptRecord, StepRecord, ToolCallRecord, Trace
 from src.agent.domain.types import Limits, Message, PendingCall, ToolCall, ToolOutcome
+
+ArgDefaultsBinder = Callable[[Mapping[str, str]], ArgDefaults | None]
+
+
+@dataclass
+class Session:
+    """Short-term history plus optional long-term `Memory` for one conversation."""
+
+    history: list[Message] = field(default_factory=list)
+    memory: Memory | None = None
 
 
 class AgentLoop:
@@ -56,6 +73,8 @@ class AgentLoop:
         transports: Mapping[str, str] | None = None,
         use_critic: bool = True,
         critic_messages: CriticMessages | None = None,
+        budget: int | None = 1500,
+        bind_arg_defaults: ArgDefaultsBinder | None = None,
     ) -> None:
         self._llm = llm
         self._executor = executor
@@ -68,9 +87,12 @@ class AgentLoop:
         self._transports = dict(transports or {})
         self._use_critic = use_critic
         self._critic_messages = critic_messages
+        self._budget = budget
+        self._bind_arg_defaults = bind_arg_defaults
         self.pending: PendingCall | None = None
         self._pending_tool: ToolCall | None = None
         self._question = ""
+        self._session: Session | None = None
         self._messages: list[Message] = []
         self._steps: list[StepRecord] = []
         self._calls: list[ToolCallRecord] = []
@@ -84,14 +106,27 @@ class AgentLoop:
         self._critic_retries = 0
         self._unverified = False
 
-    def run(self, question: str) -> Trace:
+    def run(self, question: str, session: Session | None = None) -> Trace:
         """Model calls and tool calls, then an answer, a confirm pause, or a limit."""
         self._question = question
+        self._session = session
         self._started = self._clock.now()
-        self._messages = [
-            Message(role="system", content=self._system),
-            Message(role="user", content=question),
-        ]
+        if session is None:
+            self._messages = [
+                Message(role="system", content=self._system),
+                Message(role="user", content=question),
+            ]
+        else:
+            mem = ""
+            if session.memory is not None:
+                mem = memory_block(
+                    session.memory.profile(),
+                    session.memory.feedback_rules(),
+                    session.memory.recent_episodes(),
+                )
+            self._messages, _dropped = build_messages(
+                self._system, mem, session.history, question, self._budget
+            )
         self._steps = []
         self._calls = []
         self._asked = []
@@ -104,7 +139,16 @@ class AgentLoop:
         self._evidence = Evidence()
         self._critic_retries = 0
         self._unverified = False
+        self._bind_arg_defaults_for(session)
         return self._drive()
+
+    def _bind_arg_defaults_for(self, session: Session | None) -> None:
+        """Install composition-supplied arg defaults for this turn's memory profile."""
+        if self._bind_arg_defaults is None:
+            self._executor.set_arg_defaults(None)
+            return
+        profile = session.memory.profile() if session is not None and session.memory is not None else {}
+        self._executor.set_arg_defaults(self._bind_arg_defaults(profile))
 
     def resume(self, allowed: bool) -> Trace:
         """Continue after `confirm`. Yes runs the tool. No records the refusal."""
@@ -114,13 +158,15 @@ class AgentLoop:
             raise RuntimeError("no pending call")
         self.pending = None
         self._pending_tool = None
+        prepared = self._executor.prepare(call)
+        effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
         before = self._clock.now()
         if allowed:
             outcome, attempts = self._executor.perform(call)
         else:
             outcome = ToolOutcome(text=Guard.refusal(call.name), status="blocked")
             attempts = []
-        self._record(call, outcome, attempts, before)
+        self._record(call, outcome, attempts, before, args=effective)
         return self._drive()
 
     def _drive(self) -> Trace:
@@ -157,7 +203,11 @@ class AgentLoop:
     def _drain(self) -> Trace | None:
         while self._queue:
             call = self._queue.pop(0)
-            if repeat_blocked(self._calls, call.name, _parsed_args(call.arguments), self._limits.max_repeats):
+            prepared = self._executor.prepare(call)
+            effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
+            if isinstance(prepared, dict) and repeat_blocked(
+                self._calls, call.name, effective, self._limits.max_repeats
+            ):
                 self._queue.clear()
                 return self._finish(_partial(self._calls, "max_repeats"), "max_repeats")
             before = self._clock.now()
@@ -175,7 +225,7 @@ class AgentLoop:
                     )
                 )
                 return self._finish(None, "confirm")
-            self._record(call, outcome, attempts, before)
+            self._record(call, outcome, attempts, before, args=effective)
         return None
 
     def _record(
@@ -184,6 +234,8 @@ class AgentLoop:
         outcome: ToolOutcome | None,
         attempts: list[AttemptRecord],
         before: float,
+        *,
+        args: dict[str, Any] | None = None,
     ) -> None:
         text = "" if outcome is None else outcome.text
         status = "error" if outcome is None else outcome.status
@@ -202,7 +254,7 @@ class AgentLoop:
             ToolCallRecord(
                 step=self._model_step,
                 name=call.name,
-                args=_parsed_args(call.arguments),
+                args=dict(args) if args is not None else _parsed_args(call.arguments),
                 status=status,
                 ms=int((self._clock.now() - before) * 1000),
                 result=text,
@@ -218,6 +270,9 @@ class AgentLoop:
         return check_limits(snapshot, self._limits, self._clock, self._started)
 
     def _finish(self, answer: str | None, stop: str) -> Trace:
+        if self._session is not None and stop == "answer" and answer is not None:
+            self._session.history.append(Message(role="user", content=self._question))
+            self._session.history.append(Message(role="assistant", content=answer))
         return Trace(
             question=self._question,
             answer=answer,

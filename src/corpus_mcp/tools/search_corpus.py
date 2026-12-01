@@ -8,6 +8,7 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 
 from src.contracts.search_hit import SearchHit, format_hits
+from src.contracts.search_query import with_property_focus
 from src.corpus_mcp.policy import DENIED, Denied, resolve_doc_types
 
 DocType = Literal["listing", "single_asset_om", "fund_om", "other", "internal"]
@@ -40,6 +41,10 @@ def register(
     )
     def search_corpus_tool(
         query: Annotated[str, Field(min_length=2, max_length=200, description=params["query"])],
+        property: Annotated[
+            str | None,
+            Field(min_length=1, description=params["property"]),
+        ] = None,
         doc_type: Annotated[DocType | None, Field(description=params["doc_type"])] = None,
         as_of_min: Annotated[
             str | None,
@@ -51,4 +56,5 @@ def register(
             doc_types = resolve_doc_types(doc_type, allowed_doc_types)
         except Denied:
             raise ToolError(DENIED) from None
-        return format_hits(backend.search(query, k, doc_types=doc_types, as_of_min=as_of_min))
+        focused = with_property_focus(query, property)
+        return format_hits(backend.search(focused, k, doc_types=doc_types, as_of_min=as_of_min))

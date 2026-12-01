@@ -54,7 +54,7 @@ def test_schema_has_the_bounded_fields():
     by_name = {t.name: t for t in _tool(build_server(_Backend()))}
     tool = by_name["search_corpus"]
     props = tool.input_schema["properties"]
-    assert set(props) == {"query", "doc_type", "as_of_min", "k"}
+    assert set(props) == {"query", "property", "doc_type", "as_of_min", "k"}
     assert props["query"]["minLength"] == 2 and props["query"]["maxLength"] == 200
     assert props["k"]["minimum"] == 1 and props["k"]["maximum"] == 8
     assert "pattern" in json.dumps(props["as_of_min"])
@@ -70,6 +70,18 @@ def test_a_valid_call_returns_the_hit_json_and_passes_filters():
     assert not result.is_error
     assert json.loads(result.content[0].text)[0]["chunk_id"] == "a#0"
     assert backend.calls == [("rent", 3, ("listing",), "2024-01")]
+
+
+def test_property_biases_the_query_before_backend():
+    backend = _Backend()
+    result = _run(
+        _call(
+            build_server(backend),
+            {"query": "asking price", "property": "20 Ohltown Rd", "k": 2},
+        )
+    )
+    assert not result.is_error
+    assert backend.calls == [("20 Ohltown Rd asking price", 2, None, None)]
 
 
 @pytest.mark.parametrize(

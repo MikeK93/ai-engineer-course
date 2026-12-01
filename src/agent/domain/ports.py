@@ -1,7 +1,8 @@
-"""Ports. Public API: `LlmPort`, `ToolPort`, `Clock`, `CorpusHit`, `CorpusIndex`, `LedgerPort`.
+"""Ports. Public API: `LlmPort`, `ToolPort`, `Clock`, `CorpusHit`, `CorpusIndex`, `LedgerPort`, `MemoryStorePort`.
 
 `LlmPort`, `ToolPort`, and `Clock` are what the loop calls. `CorpusIndex` is the
 open corpus the search adapter calls. `LedgerPort` stores one record per key.
+`MemoryStorePort` loads and saves the memory document (JSON I/O stays in adapters).
 A test fake stands in for each of them.
 """
 
@@ -56,3 +57,14 @@ class LedgerPort(Protocol):
 
     def find(self, key: str) -> Mapping[str, Any] | None:
         """The stored record for `key`, or None when that key is absent."""
+
+
+@runtime_checkable
+class MemoryStorePort(Protocol):
+    """Durable memory document. Core owns rules; adapters own JSON I/O."""
+
+    def load(self) -> dict[str, Any]:
+        """The whole store payload, or `{}` when nothing is stored yet."""
+
+    def save(self, data: Mapping[str, Any]) -> None:
+        """Replace the store payload."""

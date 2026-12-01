@@ -1,4 +1,4 @@
-"""Run one tool call. Public API: `Executor`.
+"""Run one tool call. Public API: `Executor`, `ArgDefaults`.
 
 A failure is a `ToolOutcome` with status `error` and text starting `ERROR:`.
 A guard refusal is status `blocked` and the guard's own text. It is not an exception.
@@ -6,17 +6,22 @@ A guard refusal is status `blocked` and the guard's own text. It is not an excep
 That check is `src.agent.core.diagnostics.diagnostics_tool_results`.
 `execute` does not raise for a bad call, a tool exception, or a timeout.
 
-`execute` validates the call, then asks the guard. A call that fails validation
-never reaches the guard or the tool, so the attempt list is empty. `read_only`
-returns `blocked` and does not enter `retry_call`. `confirm` returns the pending
-call and does not run the tool and does not read an answer. `auto` and any
-allowed call use `retry_call`. `perform` is that same retry path after a yes.
+`execute` applies optional arg defaults, validates the call, then asks the guard.
+A call that fails validation never reaches the guard or the tool, so the attempt
+list is empty. `read_only` returns `blocked` and does not enter `retry_call`.
+`confirm` returns the pending call and does not run the tool and does not read
+an answer. `auto` and any allowed call use `retry_call`. `perform` is that same
+retry path after a yes.
 
 `untrusted` (optional) is the set of tool names whose success text the loop must
 wrap as data. `untrusted(name)` is True for those names.
 
 `evidence_models` maps tool name to the pydantic success model used to extract
 citation Evidence. `evidence_model(name)` returns that type or None.
+
+`arg_defaults` (ctor or `set_arg_defaults`) rewrites raw args before validate
+(e.g. search `property` from memory). `prepare` exposes the effective args so
+the loop can record them and check repeats.
 
 A timed-out call leaves its daemon thread running until the tool returns.
 That leftover thread is accepted: it is a daemon, so process exit does not wait
@@ -37,6 +42,8 @@ from src.agent.domain.ports import Clock, ToolPort
 from src.agent.domain.trace import AttemptRecord
 from src.agent.domain.types import PendingCall, ToolCall, ToolOutcome
 
+ArgDefaults = Callable[[str, dict[str, Any]], dict[str, Any]]
+
 
 class Executor:
     """Validate one call and ask the guard. A yes later runs through `perform`."""
@@ -52,6 +59,7 @@ class Executor:
         guard: Guard | None = None,
         untrusted: Collection[str] | None = None,
         evidence_models: Mapping[str, type[BaseModel]] | None = None,
+        arg_defaults: ArgDefaults | None = None,
     ) -> None:
         self._args_models = dict(args_models)
         self._tools = tools
@@ -61,6 +69,15 @@ class Executor:
         self._guard = guard
         self._untrusted = frozenset(untrusted or ())
         self._evidence_models = dict(evidence_models or {})
+        self._arg_defaults = arg_defaults
+
+    def set_arg_defaults(self, defaults: ArgDefaults | None) -> None:
+        """Replace arg defaults (e.g. per-turn memory profile from the loop)."""
+        self._arg_defaults = defaults
+
+    def prepare(self, call: ToolCall) -> ToolOutcome | dict[str, Any]:
+        """Apply defaults, validate, and return effective args (or an error outcome)."""
+        return self._prepare(call)
 
     def untrusted(self, name: str) -> bool:
         """True when this tool's success text is data for the model, not instructions."""
@@ -99,12 +116,12 @@ class Executor:
             clock=self._clock,
             deadline=self._deadline,
             attempt=lambda remaining: _call_with_timeout(
-                lambda: self._tools.call(name, args, self._deadline),
+                lambda: self._tools.call(name, dict(args), self._deadline),
                 remaining,
             ),
         )
 
-    def _prepare(self, call: ToolCall) -> ToolOutcome | dict:
+    def _prepare(self, call: ToolCall) -> ToolOutcome | dict[str, Any]:
         model = self._args_models.get(call.name)
         if model is None:
             return _error(f"unknown tool {call.name}")
@@ -112,11 +129,16 @@ class Executor:
             payload = json.loads(call.arguments)
         except json.JSONDecodeError:
             return _error("arguments are not valid JSON")
+        if not isinstance(payload, dict):
+            return _error("arguments must be a JSON object")
+        raw = dict(payload)
+        if self._arg_defaults is not None:
+            raw = self._arg_defaults(call.name, raw)
         try:
-            parsed = model.model_validate(payload)
+            parsed = model.model_validate(raw)
         except ValidationError as exc:
             return _error(_field_errors(exc))
-        return parsed.model_dump()
+        return parsed.model_dump(exclude_none=True)
 
 
 def _error(message: str) -> ToolOutcome:

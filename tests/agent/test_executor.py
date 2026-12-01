@@ -73,6 +73,34 @@ def test_validation_error_names_the_field():
     assert attempts == []
 
 
+def test_arg_defaults_apply_before_validate_and_reach_the_tool():
+    seen: list[dict] = []
+
+    class Rec:
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            seen.append(dict(args))
+            return ToolOutcome(text="ok", status="ok")
+
+    def defaults(name: str, args: dict) -> dict:
+        out = dict(args)
+        out.setdefault("price", 12.5)
+        return out
+
+    executor = Executor(
+        {"quote": PriceArgs},
+        Rec(),
+        FrozenClock(0.0),
+        deadline=60,
+        arg_defaults=defaults,
+    )
+    prepared = executor.prepare(_call("quote", "{}"))
+    assert prepared == {"price": 12.5}
+    outcome, attempts = executor.execute(_call("quote", "{}"))
+    assert outcome.status == "ok"
+    assert len(attempts) == 1
+    assert seen == [{"price": 12.5}]
+
+
 class FrozenClock:
     def __init__(self, now: float) -> None:
         self._now = now

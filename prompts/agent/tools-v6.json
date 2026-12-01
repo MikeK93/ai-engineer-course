@@ -3,6 +3,7 @@
     "description": "Search the property documents for a fact and cite the chunk id. Do not use it to answer a greeting or chit-chat.",
     "params": {
       "query": "Short keywords: the property name and the fact to find, not the full user sentence. Do not use this tool for ordinary arithmetic.",
+      "property": "Optional property name to focus the search. When set, it is prepended to the query if missing.",
       "k": "Maximum number of passages to return. Use 5 unless fewer passages are enough."
     }
   },

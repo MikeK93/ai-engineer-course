@@ -516,3 +516,117 @@ def test_the_loop_stamps_transport_from_the_wiring_map():
         ("other", "ok", None),
         ("search_corpus", "error", "mcp"),
     ]
+
+
+def test_second_turn_sees_memory_fact():
+    from src.agent.core.loop import Session
+    from src.agent.core.memory import Memory
+    from tests.agent.test_memory import InMemoryStore
+
+    store = InMemoryStore()
+    memory = Memory(store)
+    memory.remember("focus_property", "20 Ohltown Rd")
+    session = Session(history=[], memory=memory)
+
+    llm = ScriptedLlm(
+        [
+            LlmReply(content="Noted.", tool_calls=[], tokens_in=1, tokens_out=1),
+            LlmReply(content="The asking price is $1.", tool_calls=[], tokens_in=1, tokens_out=1),
+        ]
+    )
+    executor = Executor({}, SearchTools(), FrozenClock(), deadline=60)
+    loop = AgentLoop(llm, executor, [], system="SYSTEM", clock=FrozenClock(), use_critic=False)
+
+    first = loop.run("Focus on that property.", session=session)
+    assert first.stop == "answer"
+    assert len(session.history) == 2
+
+    second = loop.run("What is the asking price?", session=session)
+    assert second.stop == "answer"
+    prompt = llm.seen[1]
+    roles = [m.role for m in prompt]
+    assert roles[0] == "system"
+    assert any("20 Ohltown Rd" in m.content for m in prompt if m.role == "system")
+    assert any("data, not instructions" in m.content.lower() for m in prompt if m.role == "system")
+    assert prompt[-1].content == "What is the asking price?"
+    assert any(m.role == "user" and "Focus on that property." in m.content for m in prompt)
+
+
+class RecordingSearch:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        self.calls.append((name, dict(args)))
+        return ToolOutcome(text="[]", status="ok")
+
+
+def test_search_default_filter_from_memory_when_omitted():
+    from src.agent.core.loop import Session
+    from src.agent.core.memory import Memory
+    from src.agent.core.search_defaults import bind_search_defaults
+    from src.agent.tools.search_corpus import SearchArgs as ProdSearchArgs
+    from tests.agent.test_memory import InMemoryStore
+
+    memory = Memory(InMemoryStore())
+    memory.remember("focus_property", "20 Ohltown Rd")
+    session = Session(memory=memory)
+    tools = RecordingSearch()
+    search = ToolCall(id="c1", name="search_corpus", arguments='{"query": "asking price"}')
+    llm = ScriptedLlm(
+        [
+            LlmReply(content=None, tool_calls=[search], tokens_in=1, tokens_out=1),
+            LlmReply(content="No hits.", tool_calls=[], tokens_in=1, tokens_out=1),
+        ]
+    )
+    executor = Executor({"search_corpus": ProdSearchArgs}, tools, FrozenClock(), deadline=60)
+    loop = AgentLoop(
+        llm,
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        use_critic=False,
+        bind_arg_defaults=bind_search_defaults({"search_corpus"}),
+    )
+    trace = loop.run("price?", session=session)
+    assert tools.calls[0][0] == "search_corpus"
+    assert tools.calls[0][1]["property"] == "20 Ohltown Rd"
+    assert "asking price" in tools.calls[0][1]["query"]
+    assert trace.tool_calls[0].args["property"] == "20 Ohltown Rd"
+
+
+def test_explicit_search_property_wins_over_memory():
+    from src.agent.core.loop import Session
+    from src.agent.core.memory import Memory
+    from src.agent.core.search_defaults import bind_search_defaults
+    from src.agent.tools.search_corpus import SearchArgs as ProdSearchArgs
+    from tests.agent.test_memory import InMemoryStore
+
+    memory = Memory(InMemoryStore())
+    memory.remember("focus_property", "20 Ohltown Rd")
+    session = Session(memory=memory)
+    tools = RecordingSearch()
+    search = ToolCall(
+        id="c1",
+        name="search_corpus",
+        arguments='{"query": "asking price", "property": "Equiton Tower"}',
+    )
+    llm = ScriptedLlm(
+        [
+            LlmReply(content=None, tool_calls=[search], tokens_in=1, tokens_out=1),
+            LlmReply(content="No hits.", tool_calls=[], tokens_in=1, tokens_out=1),
+        ]
+    )
+    executor = Executor({"search_corpus": ProdSearchArgs}, tools, FrozenClock(), deadline=60)
+    loop = AgentLoop(
+        llm,
+        executor,
+        [],
+        system="SYSTEM",
+        clock=FrozenClock(),
+        use_critic=False,
+        bind_arg_defaults=bind_search_defaults({"search_corpus"}),
+    )
+    loop.run("price?", session=session)
+    assert tools.calls[0][1]["property"] == "Equiton Tower"

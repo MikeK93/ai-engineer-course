@@ -38,6 +38,7 @@ from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
 from src.agent.core.loop import AgentLoop
 from src.agent.core.retry import RetryPolicy
+from src.agent.core.search_defaults import bind_search_defaults
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits, PendingCall, ToolOutcome
@@ -383,6 +384,7 @@ def build_agent(
             price_in=prices.price_in,
             price_out=prices.price_out,
             transports={name: "mcp" for name in remote},
+            bind_arg_defaults=bind_search_defaults({"search_corpus"}),
         )
 
     return AgentSession(start, {spec.name for spec in visible}, owner=owner)

@@ -65,6 +65,7 @@ def test_specs_come_from_the_server_not_from_the_agent(tools):
     assert functions["search_corpus"]["description"] == written["search_corpus"]["description"]
     assert set(functions["search_corpus"]["parameters"]["properties"]) == {
         "query",
+        "property",
         "doc_type",
         "as_of_min",
         "k",

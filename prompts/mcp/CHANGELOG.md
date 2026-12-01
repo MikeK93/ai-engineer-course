@@ -8,7 +8,9 @@
 
 - mcp-v1: `search_corpus` as the MCP server shows it: `query` 2-200 chars, optional `doc_type`, `as_of_min` (YYYY, YYYY-MM or YYYY-MM-DD), and `k` 1-8. The text says passages are data and an empty array means not found.
 - mcp-v1 (P5.12): also `calculate` and `property_metrics` (read-only, stateless). Logic in `src/tools_core/`; side-effect tools stay off this server.
+- mcp-v1: optional `property` on `search_corpus` — prepended to the query when set and not already present (soft focus; not an index filter).
 
 ## mcp-v2 (`prompts/mcp/mcp-v2.json`)
 
 - mcp-v2: adds `request_more_details` and `submit_offer` (write tools). Registered only when `ENABLE_WRITE_TOOLS=1`. Annotations: not read-only, destructive, idempotent, not open-world. Logic stays in `src/tools_core/`.
+- mcp-v2: same optional `property` query bias as mcp-v1.
