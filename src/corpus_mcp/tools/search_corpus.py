@@ -10,7 +10,7 @@ from pydantic import Field
 from src.contracts.search_hit import SearchHit, format_hits
 from src.corpus_mcp.policy import DENIED, Denied, resolve_doc_types
 
-DocType = Literal["listing", "single_asset_om", "fund_om", "other"]
+DocType = Literal["listing", "single_asset_om", "fund_om", "other", "internal"]
 
 
 class SearchBackend(Protocol):

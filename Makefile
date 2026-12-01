@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: install run extract
+.PHONY: install run extract poisoned
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -11,3 +11,10 @@ run:
 
 extract:
 	$(PYTHON) main.py run --config configs/api_t0.yaml --golden --prompt latest --golden-version latest
+
+# HW03: real docs + data/poisoned fixtures -> data/poisoned/{md,chunks.jsonl} + index_hw03/
+# Does not rewrite data/chunks.jsonl or index/.
+poisoned:
+	$(PYTHON) main.py ingest --sources data,data/poisoned --out data/poisoned
+	$(PYTHON) main.py chunk --md data/poisoned/md --out data/poisoned
+	$(PYTHON) main.py index --chunks data/poisoned/chunks.jsonl --index index_hw03

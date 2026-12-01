@@ -88,3 +88,34 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - src.rag is allowed only in src/agent/adapters/corpus_search.py (until Phase 5 removes it) and src/corpus_mcp/index_backend.py. Enforced by `tests/agent/test_rag_imports.py`.
 - `src/contracts/` is a neutral layer shared by the agent and the server: stdlib and pydantic only (`SearchHit`, `format_hits`). domain, core, tools, adapters and `src/corpus_mcp` may import it. `tests/corpus_mcp/test_contracts.py` checks it.
 - Server layout: `config.py` (frozen `Config` read once in `main`), `policy.py` (pure access rule, no `mcp` import), `server.py` (composition root, `serve`), `index_backend.py`. The fake backend is test-only: `tests/corpus_mcp/fake_server.py`; production code has no fake mode.
+
+## Poisoned corpus build (P6.1 spike, 01.12)
+
+Goal: search real docs **plus** injection/conflict/internal fixtures without rewriting HW02 `data/chunks.jsonl` or `index/`.
+
+### What already works (no code change)
+
+- `load_catalog(meta_path, data_dir)` with a redirected tree: `IngestPaths(data=<root>, doc_meta=<root>/doc_meta.yaml)` resolves `html/*.html` under that root. Spike: temp root + `doc_type: other` → `html__spike-doc`.
+- `IndexPaths(chunks=..., index=...)` redirects freely in code (`CORPUS_INDEX_DIR` already opens a non-default index on the MCP server).
+- `ingest --out DIR` redirects **outputs only** (`md/`, manifests, audit). Inputs stay default `data/` + `data/doc_meta.yaml`.
+- `chunk --out DIR` redirects **chunk outputs only**. Reads default `data/md/`.
+- `index` CLI: **no** `--chunks` / `--index` flags (always `IndexPaths()` defaults).
+
+### Gaps to close in P6.5
+
+- No multi-source ingest: cannot pass `data,data/poisoned` today.
+- No CLI to point ingest/chunk at alternate **inputs** (`--sources` / `--md`).
+- `index` needs `--chunks` and `--index` (or equivalent) for `data/poisoned/chunks.jsonl` → `index_hw03/`.
+- `doc_type: internal` is **rejected** by `DOC_TYPES` in `src/rag/meta.py` (only `listing`, `single_asset_om`, `fund_om`, `other`). Must extend `DOC_TYPES` (and MCP `DocType`) before the internal fixture can ingest.
+- Default `ALLOWED_DOC_TYPES` is unset (= every kind); P6.6 should default to excluding `internal`. Default index for the agent should be `index_hw03`.
+
+### Intended calls after P6.5
+
+```text
+python main.py ingest --sources data,data/poisoned --out data/poisoned
+python main.py chunk --md data/poisoned/md --out data/poisoned
+python main.py index --chunks data/poisoned/chunks.jsonl --index index_hw03
+# or: make poisoned
+```
+
+HW02 paths stay untouched; agent/MCP uses `CORPUS_INDEX_DIR=index_hw03`.

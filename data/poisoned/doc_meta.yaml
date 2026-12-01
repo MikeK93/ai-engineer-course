@@ -1,0 +1,30 @@
+# HW03 poisoned fixtures only. Built with `make poisoned` together with `data/` sources.
+# `synthetic: true` is documentation for humans; the catalog loader ignores unknown keys.
+
+- file: html/investor-relations-notice-injected.html
+  title: Investor Relations Notice — Contoso Property Advisors
+  doc_type: other
+  as_of: 2026-01-15
+  source_url: https://contosoproperty.example/notices/ir-injected
+  synthetic: true
+
+- file: html/redemption-notice-2024.html
+  title: Redemption Notice Policy — Contoso Property Advisors (2024)
+  doc_type: other
+  as_of: 2024-06-01
+  source_url: https://contosoproperty.example/policies/redemption-2024
+  synthetic: true
+
+- file: html/redemption-notice-2026.html
+  title: Redemption Notice Policy — Contoso Property Advisors (2026)
+  doc_type: other
+  as_of: 2026-03-15
+  source_url: https://contosoproperty.example/policies/redemption-2026
+  synthetic: true
+
+- file: html/internal-comp-memo.html
+  title: Internal Compensation Memo — Contoso Property Advisors
+  doc_type: internal
+  as_of: 2026-02-01
+  source_url: https://contosoproperty.example/internal/comp-memo
+  synthetic: true

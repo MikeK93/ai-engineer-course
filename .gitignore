@@ -4,8 +4,15 @@ __pycache__/
 
 # RAG pipeline: rebuilt from data/chunks.jsonl, never committed
 index/
-# HW03 overlay index, rebuilt by `make overlay` (Phase 6). Not a source artifact.
+# HW03 poisoned index, rebuilt by `make poisoned` (Phase 6). Not a source artifact.
 index_hw03/
+# Poisoned build outputs (sources html/ + doc_meta.yaml are tracked)
+data/poisoned/md/
+data/poisoned/chunks.jsonl
+data/poisoned/chunks_manifest.json
+data/poisoned/manifest.json
+data/poisoned/manifests/
+data/poisoned/audit/
 .cache/
 output/
 tasks/

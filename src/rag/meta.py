@@ -13,7 +13,7 @@ import yaml
 
 from .config import DATA, DOC_META
 
-DOC_TYPES = ("listing", "single_asset_om", "fund_om", "other")
+DOC_TYPES = ("listing", "single_asset_om", "fund_om", "other", "internal")
 KINDS = {"pdfs": "pdf", "html": "html"}          # folder under data/ -> kind
 _AS_OF = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 
@@ -70,6 +70,27 @@ def load_catalog(meta_path: Path = DOC_META, data_dir: Path = DATA) -> list[DocE
 
     if problems:
         raise CatalogError(f"{meta_path.name} has {len(problems)} problem(s):\n" + "\n".join(f" - {p}" for p in problems))
+    return sorted(entries, key=lambda e: e.file)
+
+
+def load_catalogs(sources: list[tuple[Path, Path]]) -> list[DocEntry]:
+    """Merge catalogs from several data roots. Each pair is `(data_dir, meta_path)`.
+
+    Orphan checks stay per-root inside `load_catalog`. File/`doc_id` uniqueness is
+    re-checked across the merge so two roots cannot claim the same relative path.
+    """
+    if not sources:
+        raise CatalogError("load_catalogs requires at least one (data_dir, meta_path) pair")
+    entries: list[DocEntry] = []
+    for data_dir, meta_path in sources:
+        entries.extend(load_catalog(meta_path, data_dir))
+    problems: list[str] = []
+    _check_unique(entries, problems)
+    if problems:
+        raise CatalogError(
+            f"merged catalogs have {len(problems)} problem(s):\n"
+            + "\n".join(f" - {p}" for p in problems)
+        )
     return sorted(entries, key=lambda e: e.file)
 
 

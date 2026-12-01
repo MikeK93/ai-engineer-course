@@ -98,6 +98,20 @@ def test_forbidden_doc_type_is_denied_and_the_backend_is_not_called():
     assert backend.calls == []
 
 
+def test_internal_doc_type_denied_by_default_allow_list():
+    """P6.6: unset ALLOWED_DOC_TYPES excludes internal; denial text matches missing."""
+    from src.corpus_mcp.config import Config
+
+    backend = _Backend()
+    allowed = Config.from_env({}).allowed_doc_types
+    assert allowed is not None and "internal" not in allowed
+    server = build_server(backend, allowed_doc_types=allowed)
+    result = _run(_call(server, {"query": "comp memo", "doc_type": "internal"}))
+    assert result.is_error
+    assert DENIED in result.content[0].text
+    assert backend.calls == []
+
+
 def test_omitted_doc_type_is_limited_to_the_allow_list():
     backend = _Backend()
     server = build_server(backend, allowed_doc_types=("listing", "other"))

@@ -89,13 +89,24 @@ def cmd_report(_):
 def cmd_ingest(args):
     from src.rag.config import IngestPaths
     from src.rag.ingest import ingest, summarize
+    from src.rag.meta import load_catalogs
 
     paths = IngestPaths()
+    catalog = None
+    if args.sources:
+        if not args.out:
+            raise SystemExit("ingest --sources requires --out (write md/manifests away from the default data/)")
+        roots = [Path(p.strip()) for p in args.sources.split(",") if p.strip()]
+        if not roots:
+            raise SystemExit("ingest --sources needs at least one data root")
+        catalog = load_catalogs([(root, root / "doc_meta.yaml") for root in roots])
     if args.out:
         out = Path(args.out)
         paths = replace(paths, md=out / "md", manifest=out / "manifest.json",
                         manifest_dir=out / "manifests", audit_dir=out / "audit")
-    manifest = ingest(full=args.full, workers=args.workers, only=args.only, paths=paths)
+    manifest = ingest(
+        full=args.full, workers=args.workers, only=args.only, paths=paths, catalog=catalog,
+    )
     print(summarize(manifest))
     print(f"Details: {paths.manifest} (also in {paths.manifest_dir}) and the newest file in {paths.audit_dir}")
     if any(f["status"] == "error" for f in manifest["files"].values()):
@@ -115,10 +126,17 @@ def cmd_chunk(args):
     from src.rag.config import ChunkPaths
 
     paths = ChunkPaths()
+    if args.md:
+        paths = replace(paths, md=Path(args.md))
     if args.out:
         out = Path(args.out)
-        paths = replace(paths, chunks=out / "chunks.jsonl", summary=out / "chunks_manifest.json",
-                        summary_dir=out / "manifests")
+        paths = replace(
+            paths,
+            chunks=out / "chunks.jsonl",
+            summary=out / "chunks_manifest.json",
+            summary_dir=out / "manifests",
+            manifest=out / "manifest.json",
+        )
     summary = chunk_corpus(paths=paths, only=args.only)
     print(f"{summary['n_chunks']} chunks ({summary['n_boilerplate']} boilerplate, {summary['n_ocr']} from OCR pages, "
           f"{summary['n_page_sections']} with a page section), max {summary['max_tokens']} tokens")
@@ -143,6 +161,12 @@ def cmd_index(args):
     from src.rag.store import read_jsonl
 
     paths = IndexPaths()
+    if args.chunks or args.index:
+        paths = replace(
+            paths,
+            chunks=Path(args.chunks) if args.chunks else paths.chunks,
+            index=Path(args.index) if args.index else paths.index,
+        )
     if not paths.chunks.is_file():
         raise SystemExit(f"{paths.chunks} not found. Run `python main.py chunk` first.")
     chunks = read_jsonl(paths.chunks)
@@ -492,6 +516,10 @@ def main():
     p.add_argument("--full", action="store_true", help="Ignore the extraction cache and re-extract every file")
     p.add_argument("--workers", type=int, default=1, help="Parallel extraction processes")
     p.add_argument("--only", nargs="+", help="Trial run: only catalog files whose path contains one of these texts")
+    p.add_argument(
+        "--sources",
+        help="Comma-separated data roots (each with doc_meta.yaml), e.g. data,data/poisoned; requires --out",
+    )
     p.add_argument("--out", help="Write md/, manifest.json, manifests/ and audit/ here instead of data/")
     p.set_defaults(fn=cmd_ingest)
 
@@ -502,6 +530,7 @@ def main():
 
     p = sub.add_parser("chunk", help="[RAG] Chunk data/md/ by heading into data/chunks.jsonl")
     p.add_argument("--only", nargs="+", help="Trial run: only documents whose id contains one of these texts")
+    p.add_argument("--md", help="Read Markdown from this directory instead of data/md/")
     p.add_argument("--out", help="Write chunks.jsonl and chunks_manifest.json here instead of data/")
     p.set_defaults(fn=cmd_chunk)
 
@@ -509,7 +538,10 @@ def main():
     p.add_argument("--config", help="YAML of documents to compare (default measurements/chunking/targets.yaml)")
     p.set_defaults(fn=cmd_chunk_compare)
 
-    sub.add_parser("index", help="[RAG] Embed data/chunks.jsonl into the Qdrant index (index/)").set_defaults(fn=cmd_index)
+    p = sub.add_parser("index", help="[RAG] Embed data/chunks.jsonl into the Qdrant index (index/)")
+    p.add_argument("--chunks", help="Read chunks.jsonl from this path instead of data/chunks.jsonl")
+    p.add_argument("--index", help="Write the Qdrant index directory here instead of index/")
+    p.set_defaults(fn=cmd_index)
 
     p = sub.add_parser("search", help="[RAG] Search the index and print the top hits")
     p.add_argument("query")

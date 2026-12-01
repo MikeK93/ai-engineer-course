@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _HTTP_ALIASES = frozenset({"http", "streamable-http", "streamable_http"})
+# Default allow-list omits `internal` (P6.6). Empty ALLOWED_DOC_TYPES still means every kind.
+_DEFAULT_ALLOWED_DOC_TYPES = ("listing", "single_asset_om", "fund_om", "other")
+_DEFAULT_INDEX_DIR = Path("index_hw03")
 
 
 @dataclass(frozen=True)
@@ -23,13 +26,18 @@ class Config:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Config":
-        """`CORPUS_INDEX_DIR` is the directory of the HW02 index; the default index when unset or empty.
-        `ALLOWED_DOC_TYPES=a,b` is a comma list; empty or unset means every kind.
+        """`CORPUS_INDEX_DIR` defaults to `index_hw03` when unset or empty (poisoned agent index).
+        `ALLOWED_DOC_TYPES` defaults to every kind except `internal` when the var is absent;
+        an explicit empty value means every kind (including `internal`).
         `CORPUS_MCP_TRANSPORT` is `stdio` (default) or `http` / `streamable-http`.
         `CORPUS_MCP_HOST` / `CORPUS_MCP_PORT` apply when transport is http.
         """
-        names = tuple(n.strip() for n in env.get("ALLOWED_DOC_TYPES", "").split(",") if n.strip())
-        index = env.get("CORPUS_INDEX_DIR", "")
+        if "ALLOWED_DOC_TYPES" in env:
+            names = tuple(n.strip() for n in env["ALLOWED_DOC_TYPES"].split(",") if n.strip())
+            allowed: tuple[str, ...] | None = names or None
+        else:
+            allowed = _DEFAULT_ALLOWED_DOC_TYPES
+        index = (env.get("CORPUS_INDEX_DIR", "") or "").strip()
         raw = (env.get("CORPUS_MCP_TRANSPORT", "") or "").strip().lower()
         if raw in _HTTP_ALIASES:
             transport = "http"
@@ -39,8 +47,8 @@ class Config:
         port_raw = (env.get("CORPUS_MCP_PORT", "") or "").strip() or "8000"
         return cls(
             backend="index",
-            index_dir=Path(index) if index else None,
-            allowed_doc_types=names or None,
+            index_dir=Path(index) if index else _DEFAULT_INDEX_DIR,
+            allowed_doc_types=allowed,
             transport=transport,
             host=host,
             port=int(port_raw),
