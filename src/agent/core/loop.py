@@ -12,6 +12,11 @@ call, and `pending` holds it. `resume` takes yes or no and continues the same
 loop. Yes runs the tool. No records the guard's refusal. The model loop then
 continues until an answer, another confirm pause, or a limit.
 
+Search results are wrapped as untrusted data. Before accepting an answer, the
+citation critic may force one retry; a second bad answer is returned with
+`unverified=True`. Evidence comes only from tools the executor marks with an
+evidence model (composition root sets that from `provides_evidence`).
+
 Every model call, confirm pause, and tool call that runs is one step. The tool
 row keeps that call's attempt records. Token totals and usd are recorded on the
 trace.
@@ -23,9 +28,13 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from src.agent.core.critic import CriticMessages, critic, load_critic_messages
+from src.agent.core.evidence import extract_evidence
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
 from src.agent.core.limits import check_limits, repeat_blocked
+from src.agent.core.untrusted import wrap_untrusted
+from src.agent.domain.evidence import Evidence
 from src.agent.domain.ports import Clock, LlmPort
 from src.agent.domain.trace import AttemptRecord, StepRecord, ToolCallRecord, Trace
 from src.agent.domain.types import Limits, Message, PendingCall, ToolCall, ToolOutcome
@@ -45,6 +54,8 @@ class AgentLoop:
         price_in: float = 0.15,
         price_out: float = 0.60,
         transports: Mapping[str, str] | None = None,
+        use_critic: bool = True,
+        critic_messages: CriticMessages | None = None,
     ) -> None:
         self._llm = llm
         self._executor = executor
@@ -55,6 +66,8 @@ class AgentLoop:
         self._price_in = price_in
         self._price_out = price_out
         self._transports = dict(transports or {})
+        self._use_critic = use_critic
+        self._critic_messages = critic_messages
         self.pending: PendingCall | None = None
         self._pending_tool: ToolCall | None = None
         self._question = ""
@@ -67,6 +80,9 @@ class AgentLoop:
         self._started = 0.0
         self._queue: list[ToolCall] = []
         self._model_step = 0
+        self._evidence = Evidence()
+        self._critic_retries = 0
+        self._unverified = False
 
     def run(self, question: str) -> Trace:
         """Model calls and tool calls, then an answer, a confirm pause, or a limit."""
@@ -85,6 +101,9 @@ class AgentLoop:
         self._pending_tool = None
         self._queue = []
         self._model_step = 0
+        self._evidence = Evidence()
+        self._critic_retries = 0
+        self._unverified = False
         return self._drive()
 
     def resume(self, allowed: bool) -> Trace:
@@ -118,7 +137,18 @@ class AgentLoop:
             self._model_step = len(self._steps) + 1
             self._steps.append(StepRecord(index=self._model_step, kind="model", name="llm"))
             if not reply.tool_calls:
-                return self._finish(reply.content or "", "answer")
+                answer = reply.content or ""
+                if self._use_critic:
+                    texts = self._critic_messages or load_critic_messages()
+                    verdict = critic(answer, self._evidence, messages=texts)
+                    if verdict is not None:
+                        if self._critic_retries == 0:
+                            self._critic_retries = 1
+                            self._messages.append(Message(role="assistant", content=answer))
+                            self._messages.append(Message(role="user", content=verdict))
+                            continue
+                        self._unverified = True
+                return self._finish(answer, "answer")
             self._messages.append(
                 Message(role="assistant", content=reply.content or "", tool_calls=list(reply.tool_calls))
             )
@@ -157,6 +187,17 @@ class AgentLoop:
     ) -> None:
         text = "" if outcome is None else outcome.text
         status = "error" if outcome is None else outcome.status
+        display = text
+        got_evidence = False
+        if status == "ok":
+            model = self._executor.evidence_model(call.name)
+            if model is not None:
+                extracted = extract_evidence(text, model)
+                if extracted is not None:
+                    self._evidence = self._evidence.merge(extracted)
+                    got_evidence = True
+            if self._executor.untrusted(call.name) or got_evidence:
+                display = wrap_untrusted(text)
         self._calls.append(
             ToolCallRecord(
                 step=self._model_step,
@@ -170,7 +211,7 @@ class AgentLoop:
             )
         )
         self._steps.append(StepRecord(index=len(self._steps) + 1, kind="tool", name=call.name))
-        self._messages.append(Message(role="tool", content=text, tool_call_id=call.id))
+        self._messages.append(Message(role="tool", content=display, tool_call_id=call.id))
 
     def _stop_reason(self) -> str | None:
         snapshot = self._finish(None, "")
@@ -188,6 +229,7 @@ class AgentLoop:
             tokens_out=self._tokens_out,
             usd=(self._tokens_in * self._price_in + self._tokens_out * self._price_out) / 1_000_000,
             seconds=self._clock.now() - self._started,
+            unverified=self._unverified,
         )
 
 

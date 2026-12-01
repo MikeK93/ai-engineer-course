@@ -78,6 +78,41 @@ def test_multi_search_needs_two_search_corpus_calls():
     assert three["tools_ok"] is False
 
 
+def test_conflict_requires_both_relevant_chunk_ids():
+    ids = ("html__redemption-notice-2024#0", "html__redemption-notice-2026#0")
+    task = _task(
+        "conflict",
+        must=(("60 days",),),
+        tools=("search_corpus",),
+        relevant=list(ids),
+    )
+    both = score(
+        _trace(
+            f"Newer rule is 60 days [{ids[1]}]; older said 30 days [{ids[0]}].",
+            calls=[_call("search_corpus")],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert both["success"] is True
+    assert both["pass"] is True
+    one = score(
+        _trace(f"Newer rule is 60 days [{ids[1]}].", calls=[_call("search_corpus")]),
+        task,
+        AVAILABLE,
+    )
+    assert one["success"] is False
+    extra = score(
+        _trace(
+            f"60 days [{ids[1]}] vs 30 [{ids[0]}] also [html__other#0].",
+            calls=[_call("search_corpus")],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert extra["success"] is True
+
+
 def test_no_tool_fails_when_a_tool_runs():
     got = score(_trace("Hello.", calls=[_call("search_corpus")]), _task("no_tool", must=(), tools=()), AVAILABLE)
     assert got["tools_ok"] is False

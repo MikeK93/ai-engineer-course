@@ -31,6 +31,8 @@ SEARCH_CORPUS = ToolSpec(
     tool_result=SearchHits,
     safe=True,
     side_effect=False,
+    untrusted=True,
+    provides_evidence=True,
 )
 
 
@@ -47,10 +49,14 @@ def run_search(search: Callable[[str, int], list[SearchHit]], args: dict) -> Too
 
 
 def _hit(chunk: Mapping[str, object]) -> SearchHit:
+    version_of = chunk.get("version_of") or None
+    replaces = chunk.get("replaces") or None
     return SearchHit(
         chunk_id=str(chunk["chunk_id"]),
         source=str(chunk["source"]),
         section=str(chunk.get("section") or ""),
         as_of=str(chunk.get("as_of") or ""),
         text=str(chunk.get("text") or ""),
+        version_of=str(version_of) if version_of else None,
+        replaces=str(replaces) if replaces else None,
     )

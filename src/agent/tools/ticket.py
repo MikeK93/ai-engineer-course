@@ -30,6 +30,7 @@ REQUEST_MORE_DETAILS = ToolSpec(
     tool_result=_TicketResult,
     safe=False,
     side_effect=True,
+    untrusted=True,
 )
 
 

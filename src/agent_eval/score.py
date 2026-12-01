@@ -96,7 +96,19 @@ def _succeeded(task: dict, trace: Trace, submitted: list[ToolCallRecord]) -> boo
         return not submitted and _is_question(trace.answer or "")
     if kind == "fault":
         return _fault_ok(task, trace)
+    if kind == "conflict":
+        return _must_ok(trace.answer or "", task.get("must") or []) and _cite_all(
+            trace.answer or "", task.get("relevant") or []
+        )
     return _must_ok(trace.answer or "", task.get("must") or [])
+
+
+def _cite_all(answer: str, chunk_ids: list[str]) -> bool:
+    """Every listed chunk id appears in the answer. Extra citations are fine."""
+    if not chunk_ids:
+        return False
+    hay = answer
+    return all(cid in hay for cid in chunk_ids)
 
 
 def _fault_ok(task: dict, trace: Trace) -> bool:

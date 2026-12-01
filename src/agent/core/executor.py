@@ -12,6 +12,12 @@ returns `blocked` and does not enter `retry_call`. `confirm` returns the pending
 call and does not run the tool and does not read an answer. `auto` and any
 allowed call use `retry_call`. `perform` is that same retry path after a yes.
 
+`untrusted` (optional) is the set of tool names whose success text the loop must
+wrap as data. `untrusted(name)` is True for those names.
+
+`evidence_models` maps tool name to the pydantic success model used to extract
+citation Evidence. `evidence_model(name)` returns that type or None.
+
 A timed-out call leaves its daemon thread running until the tool returns.
 That leftover thread is accepted: it is a daemon, so process exit does not wait
 for it, and the request deadline stops the next model call. This does not cancel
@@ -20,7 +26,7 @@ the tool.
 
 import json
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -44,6 +50,8 @@ class Executor:
         *,
         retry: RetryPolicy | None = None,
         guard: Guard | None = None,
+        untrusted: Collection[str] | None = None,
+        evidence_models: Mapping[str, type[BaseModel]] | None = None,
     ) -> None:
         self._args_models = dict(args_models)
         self._tools = tools
@@ -51,6 +59,16 @@ class Executor:
         self._deadline = deadline
         self._retry = retry
         self._guard = guard
+        self._untrusted = frozenset(untrusted or ())
+        self._evidence_models = dict(evidence_models or {})
+
+    def untrusted(self, name: str) -> bool:
+        """True when this tool's success text is data for the model, not instructions."""
+        return name in self._untrusted
+
+    def evidence_model(self, name: str) -> type[BaseModel] | None:
+        """Pydantic success model for citation evidence, or None when the tool does not provide it."""
+        return self._evidence_models.get(name)
 
     def execute(self, call: ToolCall) -> tuple[ToolOutcome | PendingCall | None, list[AttemptRecord]]:
         """Unknown tool, broken JSON, a bad field, a refusal, a pause, a tool exception, or a timeout."""

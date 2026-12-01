@@ -42,7 +42,7 @@ def test_search_corpus_matches_the_tool_port():
     outcome = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
     assert outcome.status == "ok"
     assert outcome.text == format_hits(_HITS)
-    assert json.loads(outcome.text) == [hit.model_dump() for hit in _HITS]
+    assert json.loads(outcome.text) == [hit.model_dump(exclude_none=True) for hit in _HITS]
     names = [spec.name for spec in tools.specs()]
     assert names == ["search_corpus", "calculate"]
 
@@ -87,7 +87,7 @@ def test_search_corpus_is_unchanged_when_metrics_are_registered():
     tools = LocalTools(_search, metrics=True)
     outcome = tools.call("search_corpus", {"query": "rent", "k": 2}, deadline=30)
     assert outcome.status == "ok"
-    assert json.loads(outcome.text) == [hit.model_dump() for hit in _HITS]
+    assert json.loads(outcome.text) == [hit.model_dump(exclude_none=True) for hit in _HITS]
     assert [spec.name for spec in tools.specs()] == ["search_corpus", "calculate", "property_metrics"]
 
 

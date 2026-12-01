@@ -45,6 +45,7 @@ SUBMIT_OFFER = ToolSpec(
     tool_result=_OfferResult,
     safe=False,
     side_effect=True,
+    untrusted=True,
 )
 
 

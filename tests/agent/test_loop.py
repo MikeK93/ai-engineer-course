@@ -77,6 +77,7 @@ def test_search_then_answer_records_model_tool_and_model():
     assert [message.role for message in second] == ["system", "user", "assistant", "tool"]
     assert second[2].tool_calls[0].id == "c1"
     assert second[3].tool_call_id == "c1"
+    # Plain non-JSON tool text without ToolSpec.untrusted is left unwrapped (OCP: no name checks).
     assert second[3].content == "html__doc#0: asking price $1"
 
 

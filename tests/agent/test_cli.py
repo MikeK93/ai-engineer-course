@@ -264,6 +264,9 @@ class _StubMcp:
     def function_specs(self):
         return []
 
+    def set_evidence_models(self, models) -> None:
+        return None
+
     def close(self) -> None:
         return None
 

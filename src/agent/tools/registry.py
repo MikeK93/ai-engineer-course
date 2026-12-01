@@ -1,10 +1,11 @@
-"""Tool specs and the descriptions file. Public API: `Args`, `ToolSpec`, `load_descriptions`, `build_specs`.
+"""Tool specs and the descriptions file. Public API: `Args`, `ToolSpec`, `load_descriptions`, `build_specs`, `evidence_result_models`.
 
 The sentences the model reads live in `prompts/agent/tools-<version>.json`, not in a tool module.
 """
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,11 @@ class Args(BaseModel):
 
 
 class ToolSpec(BaseModel):
-    """One tool the model may call. The tool result is the success shape; checking it comes later."""
+    """One tool the model may call. The tool result is the success shape; checking it comes later.
+
+    `untrusted`: wrap the success text as data for the model (corpus hits, write-tool replies).
+    `provides_evidence`: success text is citation evidence; parse with `tool_result`.
+    """
 
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
@@ -30,6 +35,8 @@ class ToolSpec(BaseModel):
     tool_result: Any
     safe: bool
     side_effect: bool
+    untrusted: bool = False
+    provides_evidence: bool = False
 
     @field_validator("args_model", "tool_result")
     @classmethod
@@ -37,6 +44,11 @@ class ToolSpec(BaseModel):
         if not isinstance(value, type) or not issubclass(value, BaseModel):
             raise ValueError("expected a pydantic model")
         return value
+
+
+def evidence_result_models(specs: Sequence[ToolSpec]) -> dict[str, type[BaseModel]]:
+    """Map tool name -> success model for specs that provide citation evidence."""
+    return {spec.name: spec.tool_result for spec in specs if spec.provides_evidence}
 
 
 def load_descriptions(version: str, directory: Path | None = None) -> dict[str, Any]:

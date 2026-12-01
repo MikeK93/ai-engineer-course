@@ -35,6 +35,20 @@ def _call(name: str, arguments: str) -> ToolCall:
     return ToolCall(id="c1", name=name, arguments=arguments)
 
 
+def test_untrusted_reads_from_optional_name_set():
+    plain = _executor()
+    assert plain.untrusted("quote") is False
+    flagged = Executor(
+        {"quote": PriceArgs},
+        OkTools(),
+        FrozenClock(0.0),
+        deadline=60,
+        untrusted={"quote"},
+    )
+    assert flagged.untrusted("quote") is True
+    assert flagged.untrusted("missing") is False
+
+
 def test_unknown_tool_is_an_error_outcome():
     outcome, attempts = _executor().execute(_call("weather", "{}"))
     assert outcome.status == "error"

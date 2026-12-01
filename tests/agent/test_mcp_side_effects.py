@@ -233,6 +233,9 @@ def test_wiring_skips_local_when_mcp_lists_writes():
                 ),
             ]
 
+        def set_evidence_models(self, models) -> None:
+            return None
+
         def call(self, name, args, deadline):
             from src.agent.domain.types import ToolOutcome
 

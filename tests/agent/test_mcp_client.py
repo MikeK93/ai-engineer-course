@@ -32,8 +32,14 @@ class _Clock:
         return time.monotonic()
 
 
-def _tools(command=FAKE, **env) -> McpTools:
-    return McpTools(command, cwd=ROOT, env={"PYTHONPATH": str(ROOT), **env}, clock=_Clock())
+def _tools(command=FAKE, *, evidence_models=None, **env) -> McpTools:
+    return McpTools(
+        command,
+        cwd=ROOT,
+        env={"PYTHONPATH": str(ROOT), **env},
+        clock=_Clock(),
+        evidence_models=evidence_models,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -64,10 +70,39 @@ def test_specs_come_from_the_server_not_from_the_agent(tools):
         "k",
     }
     assert functions["calculate"]["description"] == written["calculate"]["description"]
+    from src.agent.adapters.mcp_client import McpResult
+
     by_name = {spec.name: spec for spec in tools.tool_specs()}
     assert (by_name["search_corpus"].safe, by_name["search_corpus"].side_effect) == (True, False)
+    # Without composition-root overlay, MCP result schemas stay opaque.
+    assert by_name["search_corpus"].tool_result is McpResult
+    assert by_name["search_corpus"].provides_evidence is False
+    assert by_name["calculate"].tool_result is McpResult
+    assert by_name["calculate"].provides_evidence is False
     assert by_name["calculate"].safe and not by_name["calculate"].side_effect
     assert by_name["property_metrics"].safe and not by_name["property_metrics"].side_effect
+
+
+def test_evidence_models_overlay_agent_side_result_schema():
+    from src.agent.adapters.mcp_client import McpResult
+    from src.agent.tools.registry import evidence_result_models
+    from src.agent.tools.search_corpus import SEARCH_CORPUS
+
+    # Composition root sets the overlay after tools/list (constructor or set_evidence_models).
+    client = _tools()
+    client.start()
+    try:
+        remote = {spec.name for spec in client.tool_specs()}
+        client.set_evidence_models(
+            evidence_result_models([SEARCH_CORPUS] if SEARCH_CORPUS.name in remote else [])
+        )
+        by_name = {spec.name: spec for spec in client.tool_specs()}
+        assert by_name["search_corpus"].tool_result is SEARCH_CORPUS.tool_result
+        assert by_name["search_corpus"].provides_evidence is True
+        assert by_name["calculate"].tool_result is McpResult
+        assert by_name["calculate"].provides_evidence is False
+    finally:
+        client.close()
 
 
 def test_mcp_calculate_matches_local_plain_text(tools):

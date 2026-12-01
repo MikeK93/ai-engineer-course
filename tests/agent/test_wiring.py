@@ -725,6 +725,10 @@ class _FakeMcp:
         self.calls: list[tuple[str, dict]] = []
         self.closed = 0
         self._pure = pure
+        self.evidence_models: dict = {}
+
+    def set_evidence_models(self, models) -> None:
+        self.evidence_models = dict(models)
 
     def function_specs(self):
         schema = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
@@ -766,9 +770,18 @@ class _FakeMcp:
     def tool_specs(self):
         from src.agent.adapters.mcp_client import McpArgs, McpResult
         from src.agent.tools.registry import ToolSpec
+        from src.agent.tools.search_corpus import SearchHits
 
         specs = [
-            ToolSpec(name="search_corpus", args_model=McpArgs, tool_result=McpResult, safe=True, side_effect=False)
+            ToolSpec(
+                name="search_corpus",
+                args_model=McpArgs,
+                tool_result=SearchHits,
+                safe=True,
+                side_effect=False,
+                untrusted=True,
+                provides_evidence=True,
+            )
         ]
         if self._pure:
             specs.extend(
@@ -789,13 +802,21 @@ class _FakeMcp:
 
     def call(self, name, args, deadline):
         from src.agent.domain.types import ToolOutcome
+        from src.agent.tools.search_corpus import SearchHit, format_hits
 
         self.calls.append((name, args))
         if name == "calculate":
             return ToolOutcome(text="2", status="ok")
         if name == "property_metrics":
             return ToolOutcome(text="75", status="ok")
-        return ToolOutcome(text='[{"chunk_id": "fake#0"}]', status="ok")
+        hit = SearchHit(
+            chunk_id="fake#0",
+            source="fake.html",
+            section="",
+            as_of="2026-01-01",
+            text="rent",
+        )
+        return ToolOutcome(text=format_hits([hit]), status="ok")
 
     def close(self) -> None:
         self.closed += 1
@@ -814,6 +835,53 @@ class _TwoCalls:
             ToolCall(id="c2", name="calculate", arguments='{"expression": "1+1"}'),
         ]
         return LlmReply(content=None, tool_calls=calls, tokens_in=1, tokens_out=1)
+
+
+def test_build_agent_overlays_evidence_from_mcp_list_intersect_local_specs():
+    """Evidence models come from listed MCP names ∩ local provides_evidence specs."""
+    from src.agent.tools.search_corpus import SEARCH_CORPUS
+
+    mcp = _FakeMcp()
+    build_agent(llm=_Answer(), mcp=mcp, clock=_Clock(), environ={}, prompt_version="v1")
+    assert mcp.evidence_models == {SEARCH_CORPUS.name: SEARCH_CORPUS.tool_result}
+
+
+def test_build_agent_evidence_overlay_omits_tools_absent_from_mcp_list():
+    """A local evidence tool that the server does not list must not be overlaid."""
+    from src.agent.adapters.mcp_client import McpArgs, McpResult
+    from src.agent.tools.registry import ToolSpec
+
+    class _NoSearch(_FakeMcp):
+        def function_specs(self):
+            return [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "calculate",
+                        "description": "calc",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"expression": {"type": "string"}},
+                            "required": ["expression"],
+                        },
+                    },
+                }
+            ]
+
+        def tool_specs(self):
+            return [
+                ToolSpec(
+                    name="calculate",
+                    args_model=McpArgs,
+                    tool_result=McpResult,
+                    safe=True,
+                    side_effect=False,
+                )
+            ]
+
+    mcp = _NoSearch()
+    build_agent(llm=_Answer(), mcp=mcp, clock=_Clock(), environ={}, prompt_version="v1")
+    assert mcp.evidence_models == {}
 
 
 def test_search_goes_over_mcp_and_the_other_tools_stay_local():
@@ -920,6 +988,8 @@ def test_open_mcp_stdio_warms_up_then_returns_the_client(monkeypatch, caplog):
         )
     assert events == ["env=['CORPUS_INDEX_DIR', 'PYTHONPATH']", "start", "warm_up search_corpus"]
     assert isinstance(client, _Started)
+    # Evidence overlay is session-owned (build_agent), not closed-world at open_mcp.
+    assert client.evidence_models == {}
     joined = "\n".join(caplog.messages)
     assert "starting stdio MCP" in joined
     assert "warm-up search_corpus starting" in joined

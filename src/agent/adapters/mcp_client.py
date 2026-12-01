@@ -65,6 +65,7 @@ class McpTools:
         clock: Clock,
         url: str | None = None,
         confirm: Callable[[str], bool] | None = None,
+        evidence_models: Mapping[str, type[BaseModel]] | None = None,
     ) -> None:
         if (url is None) == (command is None):
             raise ValueError("pass exactly one of command or url")
@@ -80,6 +81,9 @@ class McpTools:
             self._errlog = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         self._clock = clock
         self._confirm = confirm
+        # MCP tools/list has no usable result model (output_schema is always `{result: str}`).
+        # Composition root overlays agent-side evidence models for tools that provide citations.
+        self._evidence_models = dict(evidence_models or {})
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._client: Client | None = None
@@ -90,6 +94,14 @@ class McpTools:
     def set_confirm(self, confirm: Callable[[str], bool] | None) -> None:
         """Replace the elicitation answer function (CLI / eval task.confirm)."""
         self._confirm = confirm
+
+    def set_evidence_models(self, models: Mapping[str, type[BaseModel]]) -> None:
+        """Overlay agent-side result models for listed tools that provide citation evidence.
+
+        MCP tools/list has no usable result schema. Composition root matches listed
+        names against local ToolSpecs and passes the intersection here.
+        """
+        self._evidence_models = dict(models)
 
     def start(self, timeout: float = 60.0) -> None:
         """Connect and read the tool list. Raises `McpStartError` if it cannot."""
@@ -171,13 +183,17 @@ class McpTools:
         specs = []
         for tool in self._tools:
             read_only = bool(tool.annotations and tool.annotations.read_only_hint)
+            tool_result = self._evidence_models.get(tool.name, McpResult)
             specs.append(
                 ToolSpec(
                     name=tool.name,
                     args_model=McpArgs,
-                    tool_result=McpResult,
+                    tool_result=tool_result,
                     safe=read_only,
                     side_effect=not read_only,
+                    # Server text is outside the model (corpus hits and write replies).
+                    untrusted=True,
+                    provides_evidence=tool_result is not McpResult,
                 )
             )
         return specs

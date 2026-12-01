@@ -67,3 +67,4 @@ class Trace(BaseModel):
     tokens_out: int = 0
     usd: float = 0.0
     seconds: float = 0.0
+    unverified: bool = False

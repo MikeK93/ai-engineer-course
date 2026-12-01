@@ -42,7 +42,7 @@ from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits, PendingCall, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
-from src.agent.tools.registry import ToolSpec, build_specs, load_descriptions
+from src.agent.tools.registry import ToolSpec, build_specs, evidence_result_models, load_descriptions
 from src.agent.tools.search_corpus import SearchHit, search_corpus
 from src.agent.tools.offer import SUBMIT_OFFER, OfferArgs, submit_offer
 from src.agent.tools.ticket import REQUEST_MORE_DETAILS, TicketArgs, request_more_details
@@ -228,7 +228,11 @@ def open_mcp_http(
     """Connect to a shared streamable-HTTP corpus server. Does not spawn a process."""
     _ensure_agent_logging()
     log.info("agent.mcp: connecting to MCP_URL %s", url)
-    client = McpTools(url=url, clock=clock or _MonotonicClock(), confirm=confirm)
+    client = McpTools(
+        url=url,
+        clock=clock or _MonotonicClock(),
+        confirm=confirm,
+    )
     return _warm_mcp(client)
 
 
@@ -328,6 +332,10 @@ def build_agent(
             search_fn = search
     local = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
     session = {"id": ""}
+    if mcp is not None:
+        # MCP tools/list has no usable result schema. Overlay evidence models from
+        # local ToolSpecs that declare provides_evidence and are actually listed.
+        _overlay_mcp_evidence(mcp, _known_local_specs())
     mcp_specs = mcp.tool_specs() if mcp is not None else []
     mcp_side_effects = {spec.name for spec in mcp_specs if spec.side_effect}
     details = _DetailsRequest(local, env, lambda: session["id"], skip=mcp_side_effects)
@@ -362,6 +370,8 @@ def build_agent(
             deadline=timer.now() + caps.max_seconds,
             retry=RetryPolicy({spec.name: spec.safe for spec in listed}),
             guard=guard,
+            untrusted={spec.name for spec in listed if spec.untrusted},
+            evidence_models=evidence_result_models(listed),
         )
         return AgentLoop(
             model,
@@ -376,6 +386,22 @@ def build_agent(
         )
 
     return AgentSession(start, {spec.name for spec in visible}, owner=owner)
+
+
+def _known_local_specs() -> list[ToolSpec]:
+    """All agent-side ToolSpecs (contracts). Used to interpret MCP results by name."""
+    return [
+        *LocalTools(lambda _q, _k: [], calculate=True, metrics=True).specs(),
+        REQUEST_MORE_DETAILS,
+        SUBMIT_OFFER,
+    ]
+
+
+def _overlay_mcp_evidence(mcp: McpTools, known: list[ToolSpec]) -> None:
+    """Set evidence models from MCP list ∩ local specs that declare provides_evidence."""
+    remote = {entry["function"]["name"] for entry in mcp.function_specs()}
+    matched = [spec for spec in known if spec.name in remote]
+    mcp.set_evidence_models(evidence_result_models(matched))
 
 
 def _live_llm() -> LlmPort:

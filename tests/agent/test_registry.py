@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from src.agent.tools.calculate import CALCULATE, CalcResult
 from src.agent.tools.property_metrics import PROPERTY_METRICS, PropertyMetricsResult
-from src.agent.tools.registry import Args, ToolSpec, build_specs, load_descriptions
+from src.agent.tools.registry import Args, ToolSpec, build_specs, evidence_result_models, load_descriptions
 from src.agent.tools.search_corpus import SearchHit, SearchHits
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +24,23 @@ class ToyResult(Args):
 
 
 TOY = ToolSpec(name="toy", args_model=ToyArgs, tool_result=ToyResult, safe=True, side_effect=False)
+
+
+def test_evidence_result_models_keeps_only_provides_evidence_specs():
+    from src.agent.tools.search_corpus import SEARCH_CORPUS
+
+    plain = ToolSpec(
+        name="plain",
+        args_model=ToyArgs,
+        tool_result=ToyResult,
+        safe=True,
+        side_effect=False,
+        provides_evidence=False,
+    )
+    assert evidence_result_models((SEARCH_CORPUS, plain, CALCULATE)) == {
+        SEARCH_CORPUS.name: SEARCH_CORPUS.tool_result
+    }
+    assert evidence_result_models((plain, CALCULATE)) == {}
 
 
 _HIT = {
