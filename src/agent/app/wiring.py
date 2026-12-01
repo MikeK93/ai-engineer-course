@@ -89,24 +89,43 @@ class _CorpusOwner:
 
 
 class _DetailsRequest:
-    """Local tools plus side-effect tools. Each ledger file opens on that call."""
+    """Local tools plus side-effect tools not already served by MCP.
 
-    def __init__(self, inner: LocalTools, env: Mapping[str, str], session_id: Callable[[], str]) -> None:
+    When the MCP server lists a write tool, that name is skipped here so the
+    server owns the ledger and confirmation (P5.22–P5.23).
+    """
+
+    def __init__(
+        self,
+        inner: LocalTools,
+        env: Mapping[str, str],
+        session_id: Callable[[], str],
+        *,
+        skip: set[str] | None = None,
+    ) -> None:
         self._inner = inner
         self._env = env
         self._session_id = session_id
+        self._skip = set(skip or ())
 
     def specs(self) -> list[ToolSpec]:
-        return [*self._inner.specs(), REQUEST_MORE_DETAILS, SUBMIT_OFFER]
+        extra: list[ToolSpec] = []
+        if "request_more_details" not in self._skip:
+            extra.append(REQUEST_MORE_DETAILS)
+        if "submit_offer" not in self._skip:
+            extra.append(SUBMIT_OFFER)
+        return [*self._inner.specs(), *extra]
 
     def args_models(self) -> dict:
         models = self._inner.args_models()
-        models["request_more_details"] = TicketArgs
-        models["submit_offer"] = OfferArgs
+        if "request_more_details" not in self._skip:
+            models["request_more_details"] = TicketArgs
+        if "submit_offer" not in self._skip:
+            models["submit_offer"] = OfferArgs
         return models
 
     def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
-        if name == "request_more_details":
+        if name == "request_more_details" and name not in self._skip:
             text = request_more_details(
                 args["title"],
                 args["body"],
@@ -114,7 +133,7 @@ class _DetailsRequest:
                 session_id=self._session_id(),
             )
             return ToolOutcome(text=text, status="ok")
-        if name == "submit_offer":
+        if name == "submit_offer" and name not in self._skip:
             text = submit_offer(
                 args["property"],
                 args["price"],
@@ -162,9 +181,21 @@ def _warm_mcp(client: McpTools) -> McpTools:
     return client
 
 
+_MCP_ENV = (
+    "CORPUS_INDEX_DIR",
+    "ALLOWED_DOC_TYPES",
+    "ENABLE_WRITE_TOOLS",
+    "ROLE",
+    "CORPUS_LEDGER",
+    "CORPUS_AUDIT",
+    "CONFIRM_MODE",
+)
+
+
 def open_mcp_stdio(
     env: Mapping[str, str] | None = None,
     clock: Clock | None = None,
+    confirm: Callable[[str], bool] | None = None,
 ) -> McpTools:
     """Spawn the corpus server over stdio. Composition-root API for main and tests.
 
@@ -176,7 +207,7 @@ def open_mcp_stdio(
     command = [sys.executable, "-m", "src.corpus_mcp.server"]
     log.info("agent.mcp: starting stdio MCP (%s)", shlex.join(command))
     passed = {"PYTHONPATH": str(ROOT)}
-    for name in ("CORPUS_INDEX_DIR", "ALLOWED_DOC_TYPES"):
+    for name in _MCP_ENV:
         if source.get(name):
             passed[name] = source[name]
     client = McpTools(
@@ -184,29 +215,35 @@ def open_mcp_stdio(
         cwd=ROOT,
         env=passed,
         clock=clock or _MonotonicClock(),
+        confirm=confirm,
     )
     return _warm_mcp(client)
 
 
-def open_mcp_http(url: str, clock: Clock | None = None) -> McpTools:
+def open_mcp_http(
+    url: str,
+    clock: Clock | None = None,
+    confirm: Callable[[str], bool] | None = None,
+) -> McpTools:
     """Connect to a shared streamable-HTTP corpus server. Does not spawn a process."""
     _ensure_agent_logging()
     log.info("agent.mcp: connecting to MCP_URL %s", url)
-    client = McpTools(url=url, clock=clock or _MonotonicClock())
+    client = McpTools(url=url, clock=clock or _MonotonicClock(), confirm=confirm)
     return _warm_mcp(client)
 
 
 def open_mcp(
     env: Mapping[str, str] | None = None,
     clock: Clock | None = None,
+    confirm: Callable[[str], bool] | None = None,
 ) -> McpTools:
     """Prefer `MCP_URL` (shared HTTP); otherwise spawn stdio. Composition-root only."""
     _ensure_agent_logging()
     source = os.environ if env is None else env
     url = (source.get("MCP_URL") or "").strip()
     if url:
-        return open_mcp_http(url, clock)
-    return open_mcp_stdio(env, clock)
+        return open_mcp_http(url, clock, confirm=confirm)
+    return open_mcp_stdio(env, clock, confirm=confirm)
 
 
 class AgentSession:
@@ -291,8 +328,9 @@ def build_agent(
             search_fn = search
     local = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
     session = {"id": ""}
-    details = _DetailsRequest(local, env, lambda: session["id"])
     mcp_specs = mcp.tool_specs() if mcp is not None else []
+    mcp_side_effects = {spec.name for spec in mcp_specs if spec.side_effect}
+    details = _DetailsRequest(local, env, lambda: session["id"], skip=mcp_side_effects)
     tools = _Routed(details, mcp, mcp_specs)
     try:
         listed = [*mcp_specs, *details.specs()]
@@ -308,6 +346,7 @@ def build_agent(
         guard = Guard(
             autonomy,
             {spec.name for spec in listed if spec.side_effect},
+            confirmed_by_server=mcp_side_effects,
         )
     except Exception:
         if owner is not None:

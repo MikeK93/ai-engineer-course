@@ -8,7 +8,12 @@ and the previous values are restored afterwards, including when the run raises.
 When a run stops on `confirm`, `resume` is called with that task's `confirm`
 field. The question text is not the permission. The written trace is the one
 after that answer, and it still contains the pause step.
+
+For MCP write tools (`confirmed_by_server`), confirmation happens during the
+tool call via elicitation. Pass `on_before` so the caller can set the MCP
+client's confirm callback from `task.confirm` before each run.
 """
+
 
 import os
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
@@ -37,6 +42,7 @@ def run_tasks(
     only: Sequence[str] | None = None,
     environ: MutableMapping[str, str] | None = None,
     resume: Callable[[bool], Trace] | None = None,
+    on_before: Callable[[_Task], None] | None = None,
 ) -> int:
     """Run the selected tasks `repeat` times. Returns 1 when a trace has an empty stop."""
     if repeat < 1:
@@ -52,6 +58,8 @@ def run_tasks(
         previous = _apply_env(env, _task_env(task))
         try:
             for k in range(1, repeat + 1):
+                if on_before is not None:
+                    on_before(task)
                 trace = run_question(task.question)
                 while trace.stop == "confirm":
                     if resume is None:

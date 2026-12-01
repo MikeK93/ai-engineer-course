@@ -557,13 +557,16 @@ def test_eval_of_many_tasks_uses_one_agent_and_closes_it(monkeypatch, tmp_path):
         return tmp_path
 
     class _Mcp:
+        def set_confirm(self, confirm) -> None:
+            return None
+
         def close(self) -> None:
             built.append("mcp_closed")
 
     def real_open():
         raise AssertionError("the eval opened a real index")
 
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: _Mcp())
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda **_k: _Mcp())
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
     monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
     monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", runs)
@@ -625,13 +628,16 @@ def test_agent_eval_resumes_with_the_task_confirm(monkeypatch, tmp_path):
             return None
 
     class _Mcp:
+        def set_confirm(self, confirm) -> None:
+            return None
+
         def close(self) -> None:
             return None
 
     def real_open():
         raise AssertionError("the eval opened a real index")
 
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: _Mcp())
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda **_k: _Mcp())
     monkeypatch.setattr("src.agent.app.wiring.build_agent", lambda **_kwargs: _Agent())
     monkeypatch.setattr("src.agent.adapters.corpus_search.open_index", real_open)
     monkeypatch.setattr("src.agent.adapters.trace_files.runs_dir", lambda tag, root=None: tmp_path)
@@ -897,7 +903,7 @@ def test_open_mcp_stdio_warms_up_then_returns_the_client(monkeypatch, caplog):
     events: list[str] = []
 
     class _Started(_FakeMcp):
-        def __init__(self, command, *, cwd, env, clock):
+        def __init__(self, command, *, cwd, env, clock, confirm=None):
             super().__init__()
             events.append(f"env={sorted(env)}")
 
@@ -924,7 +930,7 @@ def test_open_mcp_http_logs_connect_and_warm_up(monkeypatch, caplog):
     from src.agent.app import wiring
 
     class _Http(_FakeMcp):
-        def __init__(self, command=None, *, cwd=None, env=None, clock, url=None):
+        def __init__(self, command=None, *, cwd=None, env=None, clock, url=None, confirm=None):
             super().__init__()
 
         def start(self, timeout=60.0):
@@ -948,7 +954,7 @@ def test_a_failed_warm_up_closes_the_client_and_raises(monkeypatch):
     made: list = []
 
     class _Fails(_FakeMcp):
-        def __init__(self, command, *, cwd, env, clock):
+        def __init__(self, command, *, cwd, env, clock, confirm=None):
             super().__init__()
             made.append(self)
 
@@ -973,7 +979,7 @@ def test_open_mcp_prefers_url_and_does_not_spawn(monkeypatch):
         raise AssertionError("stdio spawn must not run when MCP_URL is set")
 
     class _Http(_FakeMcp):
-        def __init__(self, command=None, *, cwd=None, env=None, clock, url=None):
+        def __init__(self, command=None, *, cwd=None, env=None, clock, url=None, confirm=None):
             super().__init__()
             events.append(f"url={url}")
 
@@ -995,7 +1001,7 @@ def test_open_mcp_falls_back_to_stdio_when_url_unset(monkeypatch):
 
     called: list[str] = []
 
-    def fake_stdio(env=None, clock=None):
+    def fake_stdio(env=None, clock=None, confirm=None):
         called.append("stdio")
         return _FakeMcp()
 

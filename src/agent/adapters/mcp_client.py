@@ -26,11 +26,11 @@ import concurrent.futures
 import shlex
 import tempfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from mcp import Client
+from mcp import Client, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from pydantic import BaseModel, ConfigDict, RootModel
 
@@ -64,6 +64,7 @@ class McpTools:
         env: Mapping[str, str] | None = None,
         clock: Clock,
         url: str | None = None,
+        confirm: Callable[[str], bool] | None = None,
     ) -> None:
         if (url is None) == (command is None):
             raise ValueError("pass exactly one of command or url")
@@ -78,12 +79,17 @@ class McpTools:
             )
             self._errlog = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         self._clock = clock
+        self._confirm = confirm
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._client: Client | None = None
         self._tools: list[Any] = []
         self._stop: asyncio.Event | None = None
         self._main: concurrent.futures.Future | None = None
+
+    def set_confirm(self, confirm: Callable[[str], bool] | None) -> None:
+        """Replace the elicitation answer function (CLI / eval task.confirm)."""
+        self._confirm = confirm
 
     def start(self, timeout: float = 60.0) -> None:
         """Connect and read the tool list. Raises `McpStartError` if it cannot."""
@@ -129,7 +135,13 @@ class McpTools:
             else:
                 assert self._params is not None and self._errlog is not None
                 transport = stdio_client(self._params, errlog=self._errlog)
-            async with Client(transport) as client:
+            # legacy: stdio/HTTP need an elicitation back-channel for write confirms.
+            # auto mode raises NoBackChannelError on ctx.elicit (see P5.13 spike).
+            async with Client(
+                transport,
+                mode="legacy",
+                elicitation_callback=self._elicit,
+            ) as client:
                 self._client = client
                 self._tools = list((await client.list_tools()).tools)
                 self._stop = asyncio.Event()
@@ -169,6 +181,16 @@ class McpTools:
                 )
             )
         return specs
+
+    async def _elicit(self, _context: Any, params: types.ElicitRequestParams) -> types.ElicitResult | types.ErrorData:
+        """Answer server confirmation. Without `confirm`, elicitation is unsupported."""
+        if self._confirm is None:
+            return types.ErrorData(code=types.INVALID_REQUEST, message="Elicitation not supported")
+        message = getattr(params, "message", "") or ""
+        allowed = bool(self._confirm(message))
+        if allowed:
+            return types.ElicitResult(action="accept", content={"confirm": True})
+        return types.ElicitResult(action="decline")
 
     def call(self, name: str, args: dict[str, Any], deadline: float) -> ToolOutcome:
         """Run one tool on the server. `deadline` is absolute (`Clock.now`)."""

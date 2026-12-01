@@ -188,7 +188,7 @@ def test_cmd_agent_passes_autonomy_and_asks_when_the_run_pauses(monkeypatch, cap
         return "y"
 
     mcp = _Mcp()
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: mcp)
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda **_k: mcp)
     monkeypatch.setattr("src.agent.app.wiring.build_agent", factory)
     monkeypatch.setattr("builtins.input", _answer)
     with pytest.raises(SystemExit) as caught:
@@ -278,7 +278,7 @@ def test_main_agent_ask_prints_confirm_for_a_valid_ticket(answer, monkeypatch, t
     model = _ValidTicket()
     monkeypatch.setattr("src.agent.app.wiring._live_llm", lambda: model)
     monkeypatch.setattr("src.agent.app.wiring.open_index", lambda: _NoSearch())
-    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda: _StubMcp())
+    monkeypatch.setattr("src.agent.app.wiring.open_mcp", lambda **_k: _StubMcp())
     from src.agent.core.executor import Executor
 
     depth = {"n": 0}

@@ -28,20 +28,28 @@ def confirm_cli(name: str, args: Mapping[str, Any]) -> bool:
     return answer.strip().lower() in {"y", "yes"}
 
 
+def confirm_elicit(message: str) -> bool:
+    """Answer an MCP server elicitation. Same y/N rule as `confirm_cli`."""
+    print(f"\n  {message}")
+    answer = input("  Allow? [y/N] ")
+    return answer.strip().lower() in {"y", "yes"}
+
+
 def agent_ask(question: str, *, agent=None, autonomy: str = "confirm") -> int:
     """Print the steps, the stop reason, and the answer for one question.
 
     A tool result is indented under its tool step. A `confirm` stop prints the
-    ask, reads stdin, and resumes. When this function builds the agent, it
-    starts MCP, wires the agent, and closes both after the question. A caller
-    that passes `agent` owns that lifecycle.
+    ask, reads stdin, and resumes. Server-owned write tools elicit through
+    `confirm_elicit` during the call instead. When this function builds the
+    agent, it starts MCP, wires the agent, and closes both after the question.
+    A caller that passes `agent` owns that lifecycle.
     """
     own = agent is None
     mcp = None
     if agent is None:
         from src.agent.app.wiring import build_agent, open_mcp
 
-        mcp = open_mcp()
+        mcp = open_mcp(confirm=confirm_elicit)
         agent = build_agent(mcp=mcp, autonomy=autonomy)
     try:
         trace = agent.run(question)

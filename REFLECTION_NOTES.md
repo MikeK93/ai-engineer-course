@@ -210,3 +210,7 @@ Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue; $env:AGENT_CALCUL
 - P5.19a | asked: policy owns confirmation rule | agent: `needs_confirmation`; handlers call policy only | rewritten: | verified: test_policy.py
 - P5.20 | asked: append-only audit ledger | agent: `audit.py` CORPUS_AUDIT; no raw args | rewritten: | verified: test_audit.py
 - P5.21 | asked: injection cannot confirm | agent: poisoned text still needs elicit; audit shows real decision | rewritten: | verified: test_write_injection.py
+- P5.22 | asked: agent uses server confirmation; no double-ask | agent: Guard `confirmed_by_server`; McpTools `confirm` + legacy Client; wiring/CLI/eval elicit callbacks; test_mcp_side_effects | rewritten: | verified: yes/no/read_only elicit counts
+- P5.23 | asked: side-effect tools only on server when listed | agent: `_DetailsRequest(skip=mcp_side_effects)` omits local ticket/offer | rewritten: | verified: wiring skip test
+- P5.24 | asked: AGENTS.md side-effect rule | agent: one bullet under MCP server | rewritten: | verified: rg server-owned confirmation
+- P5.22-24 REVIEW STOP | asked: drop complete; stop for human | agent: live agent-eval tag `p5-22-mcp-writes` 5/5 mcp; deterministic REPORT under results/ | rewritten: | verified: human lgtm

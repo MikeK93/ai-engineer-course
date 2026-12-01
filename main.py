@@ -210,13 +210,13 @@ def cmd_agent(args):
     import logging
     import sys
 
-    from src.agent.app.cli import agent_ask
+    from src.agent.app.cli import agent_ask, confirm_elicit
     from src.agent.app.wiring import build_agent, open_mcp
 
     if not logging.getLogger().handlers:
         logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     _apply_mcp_url(args)
-    mcp = open_mcp()
+    mcp = open_mcp(confirm=confirm_elicit)
     try:
         agent = build_agent(mcp=mcp, autonomy=args.autonomy)
         try:
@@ -268,6 +268,9 @@ def cmd_agent_eval(args):
             def write(task_id: str, repeat: int, trace) -> None:
                 write_trace(trace_path(directory, task_id, repeat), trace)
 
+            def on_before(task) -> None:
+                mcp.set_confirm(lambda _message, t=task: bool(getattr(t, "confirm", False)))
+
             print(f"run: {directory}")
             code = run_tasks(
                 agent.run,
@@ -277,6 +280,7 @@ def cmd_agent_eval(args):
                 available=agent.tool_names,
                 only=only,
                 resume=getattr(agent, "resume", None),
+                on_before=on_before,
             )
         finally:
             agent.close()
