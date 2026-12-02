@@ -3,6 +3,7 @@
 
 `remember` accepts only a narrow key set, short values, and non-instruction text.
 Episodes store topics and document ids only — never raw user text.
+Feedback acceptance lives in `feedback.py`; `Memory.add_feedback_rule` only persists.
 Storage is a `MemoryStorePort`; this module never reads or writes files.
 """
 
@@ -112,8 +113,18 @@ class Memory:
         return list(self._user(self._data)["episodes"][-n:])
 
     def feedback_rules(self) -> list[str]:
-        """Form rules from feedback (filled in a later phase)."""
+        """Form rules accepted from user feedback."""
         return list(self._user(self._data)["feedback"])
+
+    def add_feedback_rule(self, rule: str, *, max_rules: int = 5) -> bool:
+        """Append one rule if new; keep the newest `max_rules`. Returns whether stored."""
+        feedback = self._user(self._data)["feedback"]
+        if rule in feedback:
+            return False
+        feedback.append(rule)
+        del feedback[:-max_rules]
+        self._store.save(self._data)
+        return True
 
     def _load_purged(self) -> dict[str, Any]:
         data = dict(self._store.load())
