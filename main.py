@@ -230,11 +230,28 @@ def _apply_mcp_url(args) -> None:
         os.environ["MCP_URL"] = url
 
 
+def _add_ablation_flags(parser) -> None:
+    """Phase-6 ablation switches for agent / agent-eval (wiring only, not core)."""
+    parser.add_argument("--no-memory", action="store_true", help="Disable long-term memory")
+    parser.add_argument(
+        "--fixed-rag",
+        action="store_true",
+        help="Classic RAG: one search with the raw question; hide search_corpus",
+    )
+    parser.add_argument("--no-critic", action="store_true", help="Skip the citation critic")
+    parser.add_argument(
+        "--budget",
+        type=int,
+        default=1500,
+        help="Context token budget (0 = no budget)",
+    )
+
+
 def cmd_agent(args):
     import logging
     import sys
 
-    from src.agent.app.cli import agent_ask, confirm_elicit
+    from src.agent.app.cli import ablation_from_args, agent_ask, agent_repl, confirm_elicit
     from src.agent.app.wiring import build_agent, open_mcp
 
     if not logging.getLogger().handlers:
@@ -242,9 +259,12 @@ def cmd_agent(args):
     _apply_mcp_url(args)
     mcp = open_mcp(confirm=confirm_elicit)
     try:
-        agent = build_agent(mcp=mcp, autonomy=args.autonomy)
+        agent = build_agent(mcp=mcp, autonomy=args.autonomy, **ablation_from_args(args))
         try:
-            code = agent_ask(args.ask, agent=agent)
+            if args.ask:
+                code = agent_ask(args.ask, agent=agent)
+            else:
+                code = agent_repl(agent=agent)
         finally:
             agent.close()
     finally:
@@ -273,7 +293,7 @@ def cmd_agent_eval(args):
     from datetime import datetime, timezone
 
     from src.agent.adapters.trace_files import runs_dir, trace_path, write_trace
-    from src.agent.app.cli import TASKS
+    from src.agent.app.cli import TASKS, ablation_from_args
     from src.agent.app.wiring import build_agent, open_mcp
     from src.agent_eval.run import run_tasks
     from src.agent_eval.task_schema import load_tasks
@@ -283,7 +303,11 @@ def cmd_agent_eval(args):
     _apply_mcp_url(args)
     mcp = open_mcp()
     try:
-        agent = build_agent(mcp=mcp, autonomy=getattr(args, "autonomy", "confirm"))
+        agent = build_agent(
+            mcp=mcp,
+            autonomy=getattr(args, "autonomy", "confirm"),
+            **ablation_from_args(args),
+        )
         try:
             tag = args.tag or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             directory = runs_dir(tag)
@@ -305,6 +329,7 @@ def cmd_agent_eval(args):
                 only=only,
                 resume=getattr(agent, "resume", None),
                 on_before=on_before,
+                memory=getattr(agent, "memory", None),
             )
         finally:
             agent.close()
@@ -584,7 +609,11 @@ def main():
         help="Ask one question with the tool-calling agent",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("--ask", required=True, help="One user question")
+    p.add_argument(
+        "--ask",
+        default=None,
+        help="One user question (omit for an interactive REPL with /up /down /quit)",
+    )
     p.add_argument(
         "--autonomy",
         default="confirm",
@@ -592,6 +621,7 @@ def main():
         help="read_only drops side effects, confirm asks, auto does not ask",
     )
     p.add_argument("--mcp-url", default=None, help="Shared corpus MCP URL (sets MCP_URL; else stdio spawn)")
+    _add_ablation_flags(p)
     p.set_defaults(fn=cmd_agent)
 
     p = sub.add_parser(
@@ -609,6 +639,7 @@ def main():
     )
     p.add_argument("--repeat", type=int, default=1, help="How many times to run each selected task")
     p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
+    _add_ablation_flags(p)
     p.set_defaults(fn=cmd_agent_eval)
 
     p = sub.add_parser(

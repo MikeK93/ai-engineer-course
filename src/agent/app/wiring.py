@@ -31,21 +31,25 @@ from pathlib import Path
 
 from src.agent.adapters.corpus_search import open_index
 from src.agent.adapters.faults import FaultyTools, parse_faults
+from src.agent.adapters.json_memory_store import JsonMemoryStore
 from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
 from src.agent.adapters.mcp_client import McpTools
 from src.agent.app.config import load_agent_config
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
-from src.agent.core.loop import AgentLoop
+from src.agent.core.loop import AgentLoop, Session
+from src.agent.core.memory import Memory
 from src.agent.core.retry import RetryPolicy
 from src.agent.core.search_defaults import bind_search_defaults
-from src.agent.domain.ports import Clock, CorpusIndex, LlmPort
+from src.agent.core.untrusted import wrap_untrusted
+from src.agent.domain.ports import Clock, CorpusIndex, LlmPort, MemoryStorePort
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits, PendingCall, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
-from src.agent.tools.registry import ToolSpec, build_specs, evidence_result_models, load_descriptions
-from src.agent.tools.search_corpus import SearchHit, search_corpus
 from src.agent.tools.offer import SUBMIT_OFFER, OfferArgs, submit_offer
+from src.agent.tools.registry import ToolSpec, build_specs, evidence_result_models, load_descriptions
+from src.agent.tools.remember import REMEMBER, RememberArgs, run_remember
+from src.agent.tools.search_corpus import SearchHit, search_corpus
 from src.agent.tools.ticket import REQUEST_MORE_DETAILS, TicketArgs, request_more_details
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -103,14 +107,18 @@ class _DetailsRequest:
         session_id: Callable[[], str],
         *,
         skip: set[str] | None = None,
+        memory: Memory | None = None,
     ) -> None:
         self._inner = inner
         self._env = env
         self._session_id = session_id
         self._skip = set(skip or ())
+        self._memory = memory
 
     def specs(self) -> list[ToolSpec]:
         extra: list[ToolSpec] = []
+        if self._memory is not None:
+            extra.append(REMEMBER)
         if "request_more_details" not in self._skip:
             extra.append(REQUEST_MORE_DETAILS)
         if "submit_offer" not in self._skip:
@@ -119,6 +127,8 @@ class _DetailsRequest:
 
     def args_models(self) -> dict:
         models = self._inner.args_models()
+        if self._memory is not None:
+            models["remember"] = RememberArgs
         if "request_more_details" not in self._skip:
             models["request_more_details"] = TicketArgs
         if "submit_offer" not in self._skip:
@@ -126,6 +136,8 @@ class _DetailsRequest:
         return models
 
     def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        if name == "remember" and self._memory is not None:
+            return run_remember(self._memory.remember, args)
         if name == "request_more_details" and name not in self._skip:
             text = request_more_details(
                 args["title"],
@@ -259,17 +271,26 @@ class AgentSession:
         start: Callable[[], AgentLoop],
         tool_names: set[str],
         owner: _CorpusOwner | None = None,
+        memory: Memory | None = None,
+        *,
+        fixed_rag: Callable[[str], str] | None = None,
     ) -> None:
         self._start = start
         self.tool_names = tool_names
         self._owner = owner
+        self.memory = memory
+        self._fixed_rag = fixed_rag
         self._loop: AgentLoop | None = None
         self.pending: PendingCall | None = None
 
-    def run(self, question: str) -> Trace:
+    def run(self, question: str, session: Session | None = None) -> Trace:
         """One user question. The tool deadline is this call's `max_seconds`."""
+        extra: str | None = None
+        if self._fixed_rag is not None:
+            docs = self._fixed_rag(question)
+            extra = f"Documents for the answer:\n{wrap_untrusted(docs)}"
         self._loop = self._start()
-        return self._sync(self._loop.run(question))
+        return self._sync(self._loop.run(question, session=session, extra_context=extra))
 
     def resume(self, allowed: bool) -> Trace:
         """Continue a `confirm` pause. The pending call stays on this session until then."""
@@ -306,6 +327,12 @@ def build_agent(
     metrics: bool | None = None,
     environ: Mapping[str, str] | None = None,
     autonomy: str = "confirm",
+    memory: Memory | None = None,
+    memory_store: MemoryStorePort | None = None,
+    use_memory: bool = True,
+    fixed_rag: bool = False,
+    use_critic: bool = True,
+    budget: int | None = 1500,
 ) -> AgentSession:
     """Wire one agent. Pass `llm` and `search`/`mcp` in tests so nothing is called for real.
 
@@ -314,6 +341,9 @@ def build_agent(
     `opener` (tests); with neither, a local index is opened once and reused.
     With no prompt version and no `AGENT_PROMPT`, the newest complete pair under
     `prompts/agent/` is loaded.
+
+    Ablation knobs (`use_memory`, `fixed_rag`, `use_critic`, `budget`) belong here
+    in the composition root — not in core.
     """
     if llm is None and environ is None:
         _load_dotenv()
@@ -333,17 +363,30 @@ def build_agent(
             search_fn = search
     local = LocalTools(search_fn, calculate=use_calculate, metrics=use_metrics)
     session = {"id": ""}
+    mem: Memory | None = None
+    if use_memory:
+        mem = memory
+        if mem is None and memory_store is not None:
+            mem = Memory(memory_store)
+        if mem is None:
+            raw = env.get("AGENT_MEMORY_PATH", "").strip()
+            store: MemoryStorePort = JsonMemoryStore(Path(raw)) if raw else _EphemeralMemoryStore()
+            mem = Memory(store)
     if mcp is not None:
         # MCP tools/list has no usable result schema. Overlay evidence models from
         # local ToolSpecs that declare provides_evidence and are actually listed.
         _overlay_mcp_evidence(mcp, _known_local_specs())
     mcp_specs = mcp.tool_specs() if mcp is not None else []
     mcp_side_effects = {spec.name for spec in mcp_specs if spec.side_effect}
-    details = _DetailsRequest(local, env, lambda: session["id"], skip=mcp_side_effects)
+    details = _DetailsRequest(
+        local, env, lambda: session["id"], skip=mcp_side_effects, memory=mem
+    )
     tools = _Routed(details, mcp, mcp_specs)
     try:
         listed = [*mcp_specs, *details.specs()]
         visible = [spec for spec in listed if autonomy != "read_only" or not spec.side_effect]
+        if fixed_rag:
+            visible = [spec for spec in visible if spec.name != "search_corpus"]
         remote = {spec.name for spec in mcp_specs}
         local_visible = [spec for spec in visible if spec.name not in remote]
         shown = {spec.name for spec in visible}
@@ -385,15 +428,63 @@ def build_agent(
             price_out=prices.price_out,
             transports={name: "mcp" for name in remote},
             bind_arg_defaults=bind_search_defaults({"search_corpus"}),
+            use_critic=use_critic,
+            budget=budget,
         )
 
-    return AgentSession(start, {spec.name for spec in visible}, owner=owner)
+    fixed_docs: Callable[[str], str] | None = None
+    if fixed_rag:
+        fixed_docs = _fixed_rag_docs(search_fn, mcp)
+
+    return AgentSession(
+        start,
+        {spec.name for spec in visible},
+        owner=owner,
+        memory=mem,
+        fixed_rag=fixed_docs,
+    )
+
+
+def _fixed_rag_docs(
+    search_fn: Callable[[str, int], list[SearchHit]] | None,
+    mcp: McpTools | None,
+) -> Callable[[str], str]:
+    """One classic retrieval with the raw question; used when search is hidden."""
+
+    def docs(question: str) -> str:
+        if search_fn is not None:
+            hits = search_fn(question, 4)
+            if not hits:
+                return "No hits."
+            return "\n".join(
+                f"[{hit.chunk_id}] {hit.section}: {hit.text}" for hit in hits
+            )
+        if mcp is not None:
+            outcome = mcp.call("search_corpus", {"query": question, "k": 4}, deadline=time.monotonic() + 300)
+            return outcome.text or "No hits."
+        return "No hits."
+
+    return docs
+
+
+class _EphemeralMemoryStore:
+    """Process-local store when `AGENT_MEMORY_PATH` is unset (tests and one-shot asks)."""
+
+    def __init__(self) -> None:
+        self._data: dict = {}
+
+    def load(self) -> dict:
+        return dict(self._data)
+
+    def save(self, data: Mapping[str, object]) -> None:
+        self._data = dict(data)
 
 
 def _known_local_specs() -> list[ToolSpec]:
     """All agent-side ToolSpecs (contracts). Used to interpret MCP results by name."""
     return [
         *LocalTools(lambda _q, _k: [], calculate=True, metrics=True).specs(),
+        REMEMBER,
         REQUEST_MORE_DETAILS,
         SUBMIT_OFFER,
     ]

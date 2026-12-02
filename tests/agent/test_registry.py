@@ -144,6 +144,7 @@ def test_v1_descriptions_load_including_property_metrics():
         "search_corpus",
         "calculate",
         "property_metrics",
+        "remember",
         "request_more_details",
         "submit_offer",
     }
@@ -160,6 +161,7 @@ def test_v1_descriptions_load_including_property_metrics():
     assert "weak" in changelog
     assert "request_more_details" in changelog
     assert "submit_offer" in changelog
+    assert "remember" in changelog
 
 
 def test_v2_descriptions_are_at_least_ten_words_and_name_the_split():
@@ -172,6 +174,7 @@ def test_v2_descriptions_are_at_least_ten_words_and_name_the_split():
         "search_corpus",
         "calculate",
         "property_metrics",
+        "remember",
         "request_more_details",
         "submit_offer",
     }

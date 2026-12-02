@@ -42,5 +42,12 @@
       "price": "price",
       "terms": "terms"
     }
+  },
+  "remember": {
+    "description": "Remember a preference.",
+    "params": {
+      "key": "key",
+      "value": "value"
+    }
   }
 }

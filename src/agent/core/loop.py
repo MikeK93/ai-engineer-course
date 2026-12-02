@@ -1,8 +1,10 @@
 """The agent loop. Public API: `AgentLoop`, `Session`.
 
-`run(question, session=None)` builds the prompt via `build_messages` when a
-`Session` is passed (system, memory block, history, question). Without a session
-it stays system + question. Before every model call it asks `check_limits`.
+`run(question, session=None, *, extra_context=None)` builds the prompt via
+`build_messages` when a `Session` is passed (system, memory block, optional
+extra context, history, question). Without a session it stays system + optional
+extra context + question. `extra_context` is prompt-only; Trace and history keep
+the raw question. Before every model call it asks `check_limits`.
 Before a tool runs, the same tool and parsed arguments may already have run
 `max_repeats` times; one more stops with `max_repeats` and does not run. A reply
 with no tool calls stops as `answer`. A limit stops with that reason and a
@@ -106,16 +108,28 @@ class AgentLoop:
         self._critic_retries = 0
         self._unverified = False
 
-    def run(self, question: str, session: Session | None = None) -> Trace:
-        """Model calls and tool calls, then an answer, a confirm pause, or a limit."""
+    def run(
+        self,
+        question: str,
+        session: Session | None = None,
+        *,
+        extra_context: str | None = None,
+    ) -> Trace:
+        """Model calls and tool calls, then an answer, a confirm pause, or a limit.
+
+        `extra_context` is assembled into the prompt only (system message). It is
+        never stored as `Trace.question` or on `Session.history`. Callers that
+        inject retrieved text must wrap it with `wrap_untrusted` first.
+        """
         self._question = question
         self._session = session
         self._started = self._clock.now()
+        context = (extra_context or "").strip()
         if session is None:
-            self._messages = [
-                Message(role="system", content=self._system),
-                Message(role="user", content=question),
-            ]
+            self._messages = [Message(role="system", content=self._system)]
+            if context:
+                self._messages.append(Message(role="system", content=context))
+            self._messages.append(Message(role="user", content=question))
         else:
             mem = ""
             if session.memory is not None:
@@ -125,7 +139,12 @@ class AgentLoop:
                     session.memory.recent_episodes(),
                 )
             self._messages, _dropped = build_messages(
-                self._system, mem, session.history, question, self._budget
+                self._system,
+                mem,
+                session.history,
+                question,
+                self._budget,
+                extra_context=context,
             )
         self._steps = []
         self._calls = []

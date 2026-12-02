@@ -258,7 +258,7 @@ def test_wiring_skips_local_when_mcp_lists_writes():
         assert "submit_offer" in agent.tool_names
         agent.run("x")
         shown = {s["function"]["name"] for s in llm.specs}
-        assert shown == {"request_more_details", "submit_offer"}
+        assert shown == {"remember", "request_more_details", "submit_offer"}
         assert any(s["function"]["description"] == "FROM SERVER" for s in llm.specs)
     finally:
         agent.close()

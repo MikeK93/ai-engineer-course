@@ -81,8 +81,8 @@ def test_search_then_answer_prints_the_tool_result_under_its_step(capsys):
             "// STEP#2: tool search_corpus [ok] search_corpus (15ms)",
             *[f"    {line}" for line in body],
             "// STEP#3: model llm",
-            "// STOP: answer",
-            "ANSWER: The asking price is $1,189,000.",
+            "  Agent's head: Stop due to answer",
+            "Agent > The asking price is $1,189,000.",
             "",
         ]
     )
@@ -115,8 +115,8 @@ def test_tool_calls_attach_in_order_and_a_missing_call_prints_the_step_only(caps
         "// STEP#3: model llm\n"
         "// STEP#4: tool search_corpus [error] calculate (2ms)\n"
         "// STEP#5: tool property_metrics\n"
-        "// STOP: max_steps\n"
-        "ANSWER: \n"
+        "  Agent's head: Stop due to max_steps\n"
+        "Agent > \n"
     )
 
 
@@ -194,12 +194,17 @@ def test_cmd_agent_passes_autonomy_and_asks_when_the_run_pauses(monkeypatch, cap
     with pytest.raises(SystemExit) as caught:
         cmd_agent(SimpleNamespace(ask="Hello", autonomy="read_only", mcp_url=None))
     assert caught.value.code == 0
-    assert seen["kwargs"] == {"mcp": mcp, "autonomy": "read_only"}
+    assert seen["kwargs"]["mcp"] is mcp
+    assert seen["kwargs"]["autonomy"] == "read_only"
+    assert seen["kwargs"]["use_memory"] is True
+    assert seen["kwargs"]["fixed_rag"] is False
+    assert seen["kwargs"]["use_critic"] is True
+    assert seen["kwargs"]["budget"] == 1500
     assert seen["allowed"] is True
     assert seen["mcp_closed"] == 1
     out = capsys.readouterr().out
     assert "Allow? [y/N]" in out
-    assert "ANSWER: ok" in out
+    assert "Agent > ok" in out
 
 
 def test_autonomy_flag_defaults_to_confirm(monkeypatch, capsys):

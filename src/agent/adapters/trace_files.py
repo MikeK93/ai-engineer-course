@@ -1,9 +1,13 @@
-"""Trace files for one eval run. Public API: `runs_dir`, `trace_path`, `write_trace`.
+"""Trace files for one eval run. Public API: `runs_dir`, `trace_path`, `write_trace`,
+`append_feedback_case`.
 
-Files go under `evals/runs/<tag>/`, never under `output/`.
+Files go under `evals/runs/<tag>/`, never under `output/`. Accepted form-feedback
+candidates append to `evals/feedback_cases.jsonl`.
 """
 
+import json
 from pathlib import Path
+from typing import Any, Mapping
 
 from src.agent.domain.trace import Trace
 
@@ -26,3 +30,11 @@ def write_trace(path: Path, trace: Trace) -> None:
     """Write one trace as JSON. The parent directory is created if needed."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(trace.model_dump_json(indent=2) + "\n", encoding="utf-8")
+
+
+def append_feedback_case(path: Path, case: Mapping[str, Any]) -> None:
+    """Append one JSON object as a line. Creates the parent directory if needed."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(dict(case), ensure_ascii=False) + "\n")

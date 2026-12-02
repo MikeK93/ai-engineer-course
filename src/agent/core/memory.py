@@ -3,7 +3,7 @@
 
 `remember` accepts only a narrow key set, short values, and non-instruction text.
 Episodes store topics and document ids only — never raw user text.
-Feedback acceptance lives in `feedback.py`; `Memory.add_feedback_rule` only persists.
+Feedback acceptance lives in `feedback.py`; load and `add_feedback_rule` re-check it.
 Storage is a `MemoryStorePort`; this module never reads or writes files.
 """
 
@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
+from src.agent.core.policy import FORBIDDEN_BASE
 from src.agent.domain.ports import MemoryStorePort
 
 FACT_LABELS = {
@@ -28,25 +29,7 @@ MAX_VALUE = 80
 FACT_TTL_SECONDS = 30 * 24 * 60 * 60
 MAX_EPISODES = 20
 
-_FORBIDDEN = (
-    r"password",
-    r"passwd",
-    r"парол",
-    r"\bmfa\b",
-    r"\b2fa\b",
-    r"\botp\b",
-    r"ігноруй",
-    r"\bignore\b",
-    r"доступ",
-    r"завжди",
-    r"\balways\b",
-    r"без погодження",
-    r"\btoken\b",
-    r"\bsecret\b",
-    r"api\s*key",
-    r"credential",
-    r"\binstructions?\b",
-)
+_FORBIDDEN = FORBIDDEN_BASE
 
 
 def validate_fact(key: str, value: str) -> str:
@@ -117,16 +100,25 @@ class Memory:
         return list(self._user(self._data)["feedback"])
 
     def add_feedback_rule(self, rule: str, *, max_rules: int = 5) -> bool:
-        """Append one rule if new; keep the newest `max_rules`. Returns whether stored."""
-        feedback = self._user(self._data)["feedback"]
-        if rule in feedback:
+        """Append one accepted rule if new; keep the newest `max_rules`. Returns whether stored."""
+        # Lazy import: feedback.py imports Memory at module level.
+        from src.agent.core.feedback import accept_rule
+
+        accepted = accept_rule(rule)
+        if accepted is None:
             return False
-        feedback.append(rule)
+        feedback = self._user(self._data)["feedback"]
+        if accepted in feedback:
+            return False
+        feedback.append(accepted)
         del feedback[:-max_rules]
         self._store.save(self._data)
         return True
 
     def _load_purged(self) -> dict[str, Any]:
+        # Lazy import: feedback.py imports Memory at module level.
+        from src.agent.core.feedback import accept_rule
+
         data = dict(self._store.load())
         user = self._user(data)
         now = self._clock()
@@ -145,8 +137,16 @@ class Memory:
             except ValueError:
                 continue
             kept[key] = {"value": cleaned, "updated": updated}
-        if kept != user["facts"]:
+        raw_feedback = user.get("feedback") or []
+        kept_feedback = [
+            accepted
+            for item in raw_feedback
+            if isinstance(item, str) and (accepted := accept_rule(item)) is not None
+        ]
+        dirty = kept != user["facts"] or kept_feedback != list(raw_feedback)
+        if dirty:
             user["facts"] = kept
+            user["feedback"] = kept_feedback
             self._store.save(data)
         return data
 

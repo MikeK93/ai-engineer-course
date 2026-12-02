@@ -60,6 +60,17 @@ def test_property_metrics_lints_and_shell_still_fails():
     assert problems == ["a01: unknown tool shell"]
 
 
+def test_remember_lints_as_a_known_tool():
+    clean = lint(
+        [
+            _task("a01", tools=["remember"]),
+            _task("a02", tools=["remember"], relevant=["doc#1"]),
+        ],
+        CHUNKS,
+    )
+    assert clean == []
+
+
 def test_clean_pair_has_no_problems():
     assert lint([_task("a01"), _task("a02", relevant=["doc#1"])], CHUNKS) == []
 

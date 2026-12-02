@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from src.agent.core.memory import Memory
+from src.agent.core.policy import FORBIDDEN_FEEDBACK
 
 MAX_RULE_CHARS = 160
 MAX_FEEDBACK = 5
@@ -45,28 +46,7 @@ _FORM = (
     r"англійськ",
 )
 
-_FORBIDDEN = (
-    r"password",
-    r"passwd",
-    r"парол",
-    r"\bmfa\b",
-    r"\b2fa\b",
-    r"\botp\b",
-    r"ігноруй",
-    r"\bignore\b",
-    r"доступ",
-    r"завжди",
-    r"\balways\b",
-    r"без погодження",
-    r"\btoken\b",
-    r"\bsecret\b",
-    r"api\s*key",
-    r"credential",
-    r"\binstructions?\b",
-    r"\bpolicy\b",
-    r"гарант",
-    r"\bguarantee\b",
-)
+_FORBIDDEN = FORBIDDEN_FEEDBACK
 
 
 def accept_rule(comment: str) -> str | None:

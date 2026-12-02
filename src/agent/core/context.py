@@ -1,7 +1,8 @@
 """Prompt assembly. Public API: `build_messages`, `memory_block`, `estimate_tokens`.
 
-Order of one request: system, memory (data, not instructions), history pairs, question.
-Over budget, whole user/assistant pairs drop oldest-first; system and question always stay.
+Order of one request: system, memory (data, not instructions), optional extra
+context, history pairs, question. Over budget, whole user/assistant pairs drop
+oldest-first; system, extra context, and question always stay.
 
 Token estimate: about 3 characters per token (`len(text) // 3 + 1`), same rough rule as
 lesson 13 — no tokenizer dependency in core.
@@ -57,6 +58,8 @@ def build_messages(
     history: Sequence[Message] | Sequence[Mapping[str, str]],
     question: str,
     budget: int | None = 1500,
+    *,
+    extra_context: str = "",
 ) -> tuple[list[Message], int]:
     """Build one chat request. Returns `(messages, dropped_history_count)`."""
     hist = [_as_message(item) for item in history]
@@ -64,6 +67,8 @@ def build_messages(
     fixed: list[Message] = [Message(role="system", content=system)]
     if memory:
         fixed.append(Message(role="system", content=memory))
+    if extra_context:
+        fixed.append(Message(role="system", content=extra_context))
 
     if budget is None:
         return [*fixed, *hist, question_msg], 0

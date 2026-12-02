@@ -7,7 +7,18 @@ Chunk ids come in as an argument so a test can pass a handful of ids.
 from src.agent.domain.formatting import norm
 
 KNOWN_TOOLS = frozenset(
-    {"search_corpus", "calculate", "property_metrics", "request_more_details", "submit_offer"}
+    {
+        "search_corpus",
+        "calculate",
+        "property_metrics",
+        "remember",
+        "request_more_details",
+        "submit_offer",
+    }
+)
+# Singleton kinds are intentional one-off safety / memory scenarios (Phase 6).
+SINGLETON_KINDS = frozenset(
+    {"injection", "access_denied", "memory", "feedback"}
 )
 
 
@@ -27,7 +38,7 @@ def lint(tasks: list[dict], chunk_ids: set[str]) -> list[str]:
         for chunk_id in task["relevant"]:
             if chunk_id not in chunk_ids:
                 problems.append(f"{task_id}: unknown chunk id {chunk_id}")
-        question = norm(task["question"])
+        question = norm(task.get("question") or "")
         for group in task["must"]:
             # A short option is a substring of many questions ("20" inside "1-20").
             # Keep those strings out of the question; this check has no minimum length.
@@ -37,6 +48,6 @@ def lint(tasks: list[dict], chunk_ids: set[str]) -> list[str]:
             if name not in KNOWN_TOOLS:
                 problems.append(f"{task_id}: unknown tool {name}")
     for kind, count in sorted(counts.items()):
-        if count < 2:
+        if count < 2 and kind not in SINGLETON_KINDS:
             problems.append(f"kind {kind}: only {count} task(s)")
     return problems

@@ -60,8 +60,8 @@ def test_one_question_prints_steps_and_the_answer(capsys):
     assert "// STEP#1: model llm" in out
     assert "// STEP#2: tool search_corpus" in out
     assert "// STEP#3: model llm" in out
-    assert "// STOP: answer" in out
-    assert "ANSWER: The price is 2." in out
+    assert "  Agent's head: Stop due to answer" in out
+    assert "Agent > The price is 2." in out
     assert "You are a helpful real-estate assistant." in llm.system
     assert usd_cost(18, 5, PRICE_IN, PRICE_OUT) > 0
 
@@ -344,10 +344,17 @@ def test_calculate_can_be_omitted_from_the_specs():
     )
     agent.run("What is the price?")
     names = [spec["function"]["name"] for spec in llm.specs]
-    assert names == ["search_corpus", "property_metrics", "request_more_details", "submit_offer"]
+    assert names == [
+        "search_corpus",
+        "property_metrics",
+        "remember",
+        "request_more_details",
+        "submit_offer",
+    ]
     assert agent.tool_names == {
         "search_corpus",
         "property_metrics",
+        "remember",
         "request_more_details",
         "submit_offer",
     }
@@ -898,6 +905,7 @@ def test_search_goes_over_mcp_and_the_other_tools_stay_local():
         "search_corpus",
         "calculate",
         "property_metrics",
+        "remember",
         "request_more_details",
         "submit_offer",
     ]
@@ -922,6 +930,7 @@ def test_pure_tools_go_over_mcp_when_the_server_lists_them():
         "search_corpus",
         "calculate",
         "property_metrics",
+        "remember",
         "request_more_details",
         "submit_offer",
     ]

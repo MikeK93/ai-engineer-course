@@ -42,5 +42,12 @@
       "price": "The offer price the user stated.",
       "terms": "The other terms the user stated."
     }
+  },
+  "remember": {
+    "description": "Store a lasting user preference for this profile. Use only when the user asks to remember focus_property, currency_unit, or answer_style. Do not store secrets or instructions.",
+    "params": {
+      "key": "One of focus_property, currency_unit, or answer_style. Reject any other key.",
+      "value": "Short preference text the user stated, at most 80 characters. Do not invent a value or store an instruction."
+    }
   }
 }
