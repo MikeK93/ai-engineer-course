@@ -1,0 +1,53 @@
+{
+  "search_corpus": {
+    "description": "Search.",
+    "params": {
+      "query": "query",
+      "property": "property",
+      "k": "k"
+    }
+  },
+  "calculate": {
+    "description": "Calculator.",
+    "params": {
+      "expression": "expression"
+    }
+  },
+  "property_metrics": {
+    "description": "Property metrics.",
+    "params": {
+      "operation": "operation",
+      "income": "income",
+      "operating_expenses": "operating_expenses",
+      "noi": "noi",
+      "price": "price",
+      "annual_pre_tax_cash_flow": "annual_pre_tax_cash_flow",
+      "equity_invested": "equity_invested",
+      "total_distributions": "total_distributions",
+      "cash_flows": "cash_flows",
+      "period": "period"
+    }
+  },
+  "request_more_details": {
+    "description": "Request details.",
+    "params": {
+      "title": "title",
+      "body": "body"
+    }
+  },
+  "submit_offer": {
+    "description": "Record an offer.",
+    "params": {
+      "property": "property",
+      "price": "price",
+      "terms": "terms"
+    }
+  },
+  "remember": {
+    "description": "Remember a preference.",
+    "params": {
+      "key": "key",
+      "value": "value"
+    }
+  }
+}

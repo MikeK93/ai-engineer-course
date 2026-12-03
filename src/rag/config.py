@@ -67,6 +67,8 @@ BOILERPLATE_PHRASES = (
 
 COLLECTION = "chunks"                 # Qdrant collection name
 EMBEDDING_CACHE = CACHE_DIR / "embeddings.sqlite"   # vectors keyed by model + text
+ANSWER_CACHE = CACHE_DIR / "answers.sqlite"         # semantic answer reuse keyed by scope + question vector
+ANSWER_CACHE_MIN_COSINE = 0.95
 # bge models embed a search query with this prefix; passages are embedded as they are.
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
@@ -117,3 +119,13 @@ EMBED_MODEL = os.environ.get("EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 RERANK_MODEL = os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
 RAG_MODEL = os.environ.get("RAG_MODEL", "gemini/gemini-2.5-flash")
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "openrouter/openai/gpt-4o-mini")
+
+
+def _ttl_minutes(raw: str | None = None) -> int:
+    try:
+        return int(raw if raw is not None else os.environ.get("ANSWER_CACHE_TTL_MINUTES", "1440"))
+    except (TypeError, ValueError):
+        return 1440
+
+
+ANSWER_CACHE_TTL_MINUTES = _ttl_minutes()

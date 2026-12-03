@@ -5,8 +5,9 @@ followed by its text. The vector index and BM25 both use it, so they cannot drif
 stored in the index keeps the clean text.
 
 Vectors are cached in SQLite, keyed by `EMBED_MODEL + "\\n" + text`, so rebuilding the index only embeds
-chunks that are new or changed, and changing the model never reuses old vectors. The encoder is injected
-(`Encoder`), so tests run without downloading the model.
+chunks that are new or changed, and changing the model never reuses old vectors. Search queries use the
+same store after the bge query prefix is applied. The encoder is injected (`Encoder`), so tests run
+without downloading the model.
 """
 
 import hashlib
@@ -61,8 +62,8 @@ class Embedder:
         return [found[k].tolist() for k in keys]
 
     def embed_query(self, query: str) -> Vector:
-        """A search query, with the model's query prefix. Queries are not cached."""
-        return [float(x) for x in self._encoder()([BGE_QUERY_PREFIX + query])[0]]
+        """A search query, with the model's query prefix. Reuses the document vector cache."""
+        return self.embed_documents([BGE_QUERY_PREFIX + query])[0]
 
     # --- internals ------------------------------------------------------------
 

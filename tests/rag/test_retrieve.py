@@ -147,6 +147,24 @@ def test_embedding_cache_is_keyed_by_model_and_text_and_skips_known_texts(tmp_pa
     assert calls[-1] == ["gamma"]                                              # a different model never reuses vectors
 
 
+def test_embed_query_reuses_the_cache_and_matches_an_uncached_encode(tmp_path):
+    from src.rag.embed import BGE_QUERY_PREFIX
+
+    calls = []
+
+    def counting(texts):
+        calls.append(list(texts))
+        return encode(texts)
+
+    db = tmp_path / "cache.sqlite"
+    cached = Embedder(counting, cache=db, model="m1", log=lambda _: None)
+    first = cached.embed_query("where is it")
+    second = cached.embed_query("where is it")
+    fresh = Embedder(encode, cache=None, log=lambda _: None).embed_query("where is it")
+    assert len(calls) == 1 and calls[0] == [BGE_QUERY_PREFIX + "where is it"]
+    assert first == second == fresh and cached.stats == {"cached": 1, "embedded": 1}
+
+
 def test_embedded_string_is_the_prefix_then_the_text_and_the_payload_stays_clean():
     c = CHUNKS[0]
     assert embedding_text(c) == f"Doc | Overview\n{c['text']}"

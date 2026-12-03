@@ -263,7 +263,7 @@ Files: `.github/workflows/evals.yml`, `Makefile`.
 - [x] Upload `output/report-*.md` with `if: always()`. Timeout 20 minutes.
 - [x] `Makefile`: `run` calls `python main.py rag-all`. The block-1 extraction recipe is `make extract`.
 - [x] `python main.py rag-all`: ingest, chunk, index, retrieval eval, answer eval, print report table. Skips `ocr`, skips unchanged inputs.
-- [ ] Push a branch and confirm the workflow passes. Then make a worse prompt change and confirm it fails.
+- [x] Push a branch and confirm the workflow passes. Then make a worse prompt change and confirm it fails.
 
 Exit check: a green run on the baseline and a red run on a worse prompt, both visible in GitHub Actions.
 

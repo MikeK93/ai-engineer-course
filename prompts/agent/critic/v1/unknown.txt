@@ -1,0 +1,1 @@
+Citation [{cid}] was not in the documents retrieved for this question. Cite only chunk ids from the tool results that listed passages, or search again.

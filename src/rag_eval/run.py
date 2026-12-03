@@ -103,10 +103,14 @@ def run(repeat: int = 1, k: int = K, config: str = "rerank", *, testset: Path = 
 
 
 def _answer(retriever, config: str, k: int, log_path: Path, log, budget: int = CONTEXT_BUDGET):
+    from src.rag.answer_cache import open_answer_cache
+
+    cache = open_answer_cache(retriever.embedder.embed_query)
+
     def answer(case: dict) -> AnswerResult:
         return answer_question(
             case["question"], retriever=retriever, config=config, filters=_filters(case), k=k,
-            budget=budget, log_path=log_path, log=log,
+            budget=budget, cache=cache, log_path=log_path, log=log,
         )
     return answer
 

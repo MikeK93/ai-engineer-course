@@ -39,6 +39,7 @@ def ingest(
     workers: int = 1,
     only: list[str] | None = None,
     paths: IngestPaths = IngestPaths(),
+    catalog: list[DocEntry] | None = None,
     extractors: dict[str, Extractor] | None = None,
     log: Callable[[str], None] = print,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
@@ -48,10 +49,11 @@ def ingest(
     full:       ignore the extraction cache and re-extract every file.
     workers:    parallel extraction processes (1 = in this process).
     only:       keep catalog entries whose `file` contains any of these texts (for trial runs).
+    catalog:    pre-loaded entries (e.g. from `load_catalogs`); default reads `paths.doc_meta`.
     extractors: kind -> extractor, to support or fake other formats.
     """
     extractors = extractors or default_extractors()
-    entries = load_catalog(paths.doc_meta, paths.data)
+    entries = list(catalog) if catalog is not None else load_catalog(paths.doc_meta, paths.data)
     if only:
         entries = [e for e in entries if any(text in e.file for text in only)]
         if not entries:

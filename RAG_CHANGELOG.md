@@ -6,6 +6,12 @@ Entry: `## date | phase | title (commit)`, then **What**, **Why** (including wha
 
 ---
 
+## 2026-12-03 | RAG | Semantic answer cache
+
+What: `ask` and `rag-eval` reuse a successful answer from `.cache/answers.sqlite` when the model, system prompt, and packed sources match and the question embedding is within cosine 0.95 of a stored one. TTL is `ANSWER_CACHE_TTL_MINUTES` (default 1440). Query vectors now reuse `.cache/embeddings.sqlite` the same way document vectors do. Retrieval still runs; only the LiteLLM call is skipped. Hits report `cached: true` and `cost_usd: 0`. Citation checks still run on a hit. CI restores embeddings only, so Actions `rag-eval` stays a cold model run.
+Why: the lecturer feedback was that the answer path had no cache, even a simple one. Exact hash alone misses paraphrases; matching on the question alone would reuse another property's citations.
+Effect: unit tests cover paraphrase hit, source miss, low cosine, TTL expiry, and citation failure on a hit. Offline `pytest tests/rag tests/rag_eval` is the regression net. Live gate metrics are unchanged on a cold run.
+
 ## 2026-11-18 | Phase 7 | Baseline source metadata
 
 What: `save-baseline` writes `evals/baseline.source-metadata.json` beside `evals/baseline.json`. Each saved case keeps its scores, answer, citations, evidence ids, and `must` groups. The facts section reads that file. It no longer looks for the eval JSON under `output/`.
@@ -14,7 +20,7 @@ Effect: the metadata is built from `eval-v2-20261117T110607Z.json`. A later `rag
 
 ## 2026-11-18 | Phase 8 | CI workflow and rag-all
 
-What: `.github/workflows/evals.yml` runs unit tests, test-set lint, index, retrieval metrics, then `rag-eval` on Python 3.12 with CPU torch. It caches the Hugging Face models and `.cache/embeddings.sqlite`, and uploads `output/report-*.md` even when the gate fails. `python main.py rag-all` runs ingest, chunk, index, retrieval eval, and answer eval. It does not run OCR. Chunk and index are skipped when the dataset version, pipeline version, chunk hash, and embedding model match the last run. `make run` calls `rag-all`. The old extraction recipe is `make extract`.
+What: `.github/workflows/evals.yml` runs unit tests, test-set lint, index, retrieval metrics, then `rag-eval` on Python 3.12 with CPU torch. It caches the Hugging Face models and `.cache/embeddings.sqlite`, and uploads `output/report-*.md` even when the gate fails. `python main.py rag-all` runs ingest, chunk, index, retrieval eval, and answer eval. It does not run OCR. Chunk and index are skipped when the dataset version, pipeline version, chunk hash, and embedding model match the last run. `make rag-all` runs that pipeline (`make run` did at the time; `make run` is now the agent). The old extraction recipe is `make extract`.
 Why: Phase 8 needs one command for the local pipeline and a workflow that fails when the gate fails.
 Effect: not run on GitHub Actions yet. The two API keys still have to be added as repository secrets. The first uncached index can take longer than the 20 minute job limit.
 

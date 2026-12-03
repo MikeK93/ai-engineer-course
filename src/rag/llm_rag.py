@@ -37,6 +37,7 @@ class Completion:
     completion_tokens: int
     cost_usd: float
     latency_s: float
+    cached: bool = False
 
 
 def user_message(question: str, sources: str) -> str:

@@ -136,3 +136,118 @@ def test_schema_rejects_a_missing_field():
 
     with pytest.raises(ValidationError):
         RagAnswer.model_validate_json('{"found": true, "answer": "x"}')
+
+
+# --- semantic answer cache --------------------------------------------------------
+
+def _cache(tmp_path, vectors, *, ttl_minutes=1440):
+    from src.rag.answer_cache import AnswerCache
+
+    prompt = tmp_path / "system.txt"
+    prompt.write_text("test prompt", encoding="utf-8")
+    return AnswerCache(
+        tmp_path / "answers.sqlite",
+        lambda q: vectors[q],
+        system_path=prompt,
+        ttl_minutes=ttl_minutes,
+    )
+
+
+def test_answer_cache_hits_a_paraphrase_with_the_same_sources(tmp_path):
+    near = [1.0, 0.0, 0.0]
+    vectors = {"price of 1028?": near, "asking price for 1028?": near}
+    cache = _cache(tmp_path, vectors)
+    calls = []
+
+    def complete(q, s):
+        calls.append((q, s))
+        return completion(True, "It is $1.", ["S1"], cost_usd=0.01)
+
+    hits = [hit(0, "Asking price $1.")]
+    first = answer_question("price of 1028?", hits=hits, budget=1000, complete=complete, cache=cache)
+    second = answer_question("asking price for 1028?", hits=hits, budget=1000, complete=complete, cache=cache)
+    assert len(calls) == 1 and first.cached is False
+    assert second.cached is True and second.cost_usd == 0.0 and second.answer == "It is $1."
+
+
+def test_answer_cache_misses_when_packed_sources_differ(tmp_path):
+    same = [1.0, 0.0, 0.0]
+    vectors = {"price?": same}
+    cache = _cache(tmp_path, vectors)
+    calls = []
+
+    def complete(q, s):
+        calls.append(s)
+        return completion(True, "It is $1.", ["S1"])
+
+    answer_question("price?", hits=[hit(0, "Asking price $1.")], budget=1000, complete=complete, cache=cache)
+    answer_question("price?", hits=[hit(0, "Asking price $2.")], budget=1000, complete=complete, cache=cache)
+    assert len(calls) == 2
+
+
+def test_answer_cache_misses_when_cosine_is_below_the_threshold(tmp_path):
+    vectors = {"price?": [1.0, 0.0, 0.0], "noi?": [0.0, 1.0, 0.0]}
+    cache = _cache(tmp_path, vectors)
+    calls = []
+
+    def complete(q, s):
+        calls.append(q)
+        return completion(True, "figure", ["S1"])
+
+    hits = [hit(0, "NOI and asking price both listed.")]
+    answer_question("price?", hits=hits, budget=1000, complete=complete, cache=cache)
+    answer_question("noi?", hits=hits, budget=1000, complete=complete, cache=cache)
+    assert calls == ["price?", "noi?"]
+
+
+def test_answer_cache_does_not_store_when_complete_raises(tmp_path):
+    import pytest
+
+    vectors = {"price?": [1.0, 0.0, 0.0]}
+    cache = _cache(tmp_path, vectors)
+    hits = [hit(0, "Asking price $1.")]
+
+    def boom(q, s):
+        raise RuntimeError("provider down")
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        answer_question("price?", hits=hits, budget=1000, complete=boom, cache=cache)
+
+    calls = []
+    result = answer_question(
+        "price?", hits=hits, budget=1000,
+        complete=lambda q, s: calls.append(1) or completion(True, "It is $1.", ["S1"]),
+        cache=cache,
+    )
+    assert calls == [1] and result.cached is False
+
+
+def test_answer_cache_expires_rows_at_ttl_zero(tmp_path):
+    vectors = {"price?": [1.0, 0.0, 0.0]}
+    cache = _cache(tmp_path, vectors, ttl_minutes=0)
+    calls = []
+
+    def complete(q, s):
+        calls.append(1)
+        return completion(True, "It is $1.", ["S1"])
+
+    hits = [hit(0, "Asking price $1.")]
+    answer_question("price?", hits=hits, budget=1000, complete=complete, cache=cache)
+    second = answer_question("price?", hits=hits, budget=1000, complete=complete, cache=cache)
+    assert calls == [1, 1] and second.cached is False
+
+
+def test_cached_completion_still_fails_citation_checks(tmp_path):
+    vectors = {"price?": [1.0, 0.0, 0.0]}
+    cache = _cache(tmp_path, vectors)
+    hits = [hit(0, "Asking price $1.")]
+    calls = []
+
+    def complete(q, s):
+        calls.append(1)
+        return completion(True, "It is $9.", ["S9"])
+
+    first = answer_question("price?", hits=hits, budget=1000, complete=complete, cache=cache)
+    second = answer_question("price?", hits=hits, budget=1000, complete=complete, cache=cache)
+    assert calls == [1] and first.cached is False and second.cached is True
+    assert second.found is False and second.answer == ABSTAIN and second.invalid_labels == ["S9"]

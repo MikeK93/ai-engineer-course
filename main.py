@@ -89,13 +89,24 @@ def cmd_report(_):
 def cmd_ingest(args):
     from src.rag.config import IngestPaths
     from src.rag.ingest import ingest, summarize
+    from src.rag.meta import load_catalogs
 
     paths = IngestPaths()
+    catalog = None
+    if args.sources:
+        if not args.out:
+            raise SystemExit("ingest --sources requires --out (write md/manifests away from the default data/)")
+        roots = [Path(p.strip()) for p in args.sources.split(",") if p.strip()]
+        if not roots:
+            raise SystemExit("ingest --sources needs at least one data root")
+        catalog = load_catalogs([(root, root / "doc_meta.yaml") for root in roots])
     if args.out:
         out = Path(args.out)
         paths = replace(paths, md=out / "md", manifest=out / "manifest.json",
                         manifest_dir=out / "manifests", audit_dir=out / "audit")
-    manifest = ingest(full=args.full, workers=args.workers, only=args.only, paths=paths)
+    manifest = ingest(
+        full=args.full, workers=args.workers, only=args.only, paths=paths, catalog=catalog,
+    )
     print(summarize(manifest))
     print(f"Details: {paths.manifest} (also in {paths.manifest_dir}) and the newest file in {paths.audit_dir}")
     if any(f["status"] == "error" for f in manifest["files"].values()):
@@ -115,10 +126,17 @@ def cmd_chunk(args):
     from src.rag.config import ChunkPaths
 
     paths = ChunkPaths()
+    if args.md:
+        paths = replace(paths, md=Path(args.md))
     if args.out:
         out = Path(args.out)
-        paths = replace(paths, chunks=out / "chunks.jsonl", summary=out / "chunks_manifest.json",
-                        summary_dir=out / "manifests")
+        paths = replace(
+            paths,
+            chunks=out / "chunks.jsonl",
+            summary=out / "chunks_manifest.json",
+            summary_dir=out / "manifests",
+            manifest=out / "manifest.json",
+        )
     summary = chunk_corpus(paths=paths, only=args.only)
     print(f"{summary['n_chunks']} chunks ({summary['n_boilerplate']} boilerplate, {summary['n_ocr']} from OCR pages, "
           f"{summary['n_page_sections']} with a page section), max {summary['max_tokens']} tokens")
@@ -143,6 +161,12 @@ def cmd_index(args):
     from src.rag.store import read_jsonl
 
     paths = IndexPaths()
+    if args.chunks or args.index:
+        paths = replace(
+            paths,
+            chunks=Path(args.chunks) if args.chunks else paths.chunks,
+            index=Path(args.index) if args.index else paths.index,
+        )
     if not paths.chunks.is_file():
         raise SystemExit(f"{paths.chunks} not found. Run `python main.py chunk` first.")
     chunks = read_jsonl(paths.chunks)
@@ -155,6 +179,7 @@ def cmd_ask(args):
     from datetime import datetime, timezone
 
     from src.rag.answer import answer_question, answers_path
+    from src.rag.answer_cache import open_answer_cache
     from src.rag.config import IndexPaths
     from src.rag.index import Filters
     from src.rag.retrieve import load_retriever
@@ -166,8 +191,10 @@ def cmd_ask(args):
     filters = Filters(doc_types=tuple(args.doc_type) if args.doc_type else None, as_of_min=args.as_of_min,
                       include_boilerplate=args.include_boilerplate, include_skip=args.include_skip)
     log_path = Path(args.log) if args.log else answers_path(datetime.now(timezone.utc))
-    result = answer_question(args.question, retriever=load_retriever(paths, log=print), config=args.config,
-                             filters=filters, k=args.k, log_path=log_path, log=print)
+    retriever = load_retriever(paths, log=print)
+    result = answer_question(
+        args.question, retriever=retriever, config=args.config, filters=filters, k=args.k,
+        cache=open_answer_cache(retriever.embedder.embed_query), log_path=log_path, log=print)
     print(json.dumps(result.to_log(), ensure_ascii=False, indent=2))
     print(f"Log: {log_path}")
 
@@ -176,6 +203,160 @@ def cmd_lint_testset(_args):
     from src.rag_eval.lint import run
 
     raise SystemExit(run())
+
+
+def cmd_agent_lint(_args):
+    from src.agent.app.cli import agent_lint
+
+    raise SystemExit(agent_lint())
+
+
+def cmd_mcp_server(args):
+    import os
+
+    if getattr(args, "http", False):
+        os.environ["CORPUS_MCP_TRANSPORT"] = "http"
+    if getattr(args, "host", None):
+        os.environ["CORPUS_MCP_HOST"] = args.host
+    if getattr(args, "port", None) is not None:
+        os.environ["CORPUS_MCP_PORT"] = str(args.port)
+    from src.corpus_mcp.server import main as serve
+
+    serve()
+
+
+def _apply_mcp_url(args) -> None:
+    import os
+
+    url = getattr(args, "mcp_url", None)
+    if url:
+        os.environ["MCP_URL"] = url
+
+
+def _add_ablation_flags(parser) -> None:
+    """Phase-6 ablation switches for agent / agent-eval (wiring only, not core)."""
+    parser.add_argument("--no-memory", action="store_true", help="Disable long-term memory")
+    parser.add_argument(
+        "--fixed-rag",
+        action="store_true",
+        help="Classic RAG: one search with the raw question; hide search_corpus",
+    )
+    parser.add_argument("--no-critic", action="store_true", help="Skip the citation critic")
+    parser.add_argument(
+        "--budget",
+        type=int,
+        default=1500,
+        help="Context token budget (0 = no budget)",
+    )
+
+
+def cmd_agent(args):
+    import logging
+    import sys
+
+    from src.agent.app.cli import ablation_from_args, agent_ask, agent_repl, confirm_elicit
+    from src.agent.app.wiring import build_agent, open_mcp
+
+    if not logging.getLogger().handlers:
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    _apply_mcp_url(args)
+    mcp = open_mcp(confirm=confirm_elicit)
+    try:
+        agent = build_agent(mcp=mcp, autonomy=args.autonomy, **ablation_from_args(args))
+        try:
+            if args.ask:
+                code = agent_ask(args.ask, agent=agent)
+            else:
+                code = agent_repl(agent=agent)
+        finally:
+            agent.close()
+    finally:
+        mcp.close()
+    raise SystemExit(code)
+
+
+def cmd_agent_report(args):
+    from src.agent_eval.report import main as agent_report
+
+    argv = []
+    if args.tag:
+        argv.extend(["--tag", args.tag])
+    if args.dir:
+        argv.extend(["--dir", str(args.dir)])
+    if args.out:
+        argv.extend(["--out", str(args.out)])
+    if args.command:
+        argv.extend(["--command", args.command])
+    if getattr(args, "compare", None):
+        argv.extend(["--compare", args.compare])
+    raise SystemExit(agent_report(argv))
+
+
+def cmd_agent_baseline(args):
+    from src.agent_eval.baseline import main as agent_baseline
+
+    argv = ["--from", str(args.from_dir)]
+    if args.out:
+        argv.extend(["--out", str(args.out)])
+    if args.model:
+        argv.extend(["--model", args.model])
+    if args.predicted_pass_at_1 is not None:
+        argv.extend(["--predicted-pass-at-1", str(args.predicted_pass_at_1)])
+    raise SystemExit(agent_baseline(argv))
+
+
+def cmd_agent_eval(args):
+    import logging
+    import sys
+    from datetime import datetime, timezone
+
+    from src.agent.adapters.trace_files import runs_dir, trace_path, write_trace
+    from src.agent.app.cli import TASKS, ablation_from_args
+    from src.agent.app.wiring import build_agent, open_mcp
+    from src.agent_eval.run import run_tasks
+    from src.agent_eval.task_schema import load_tasks
+
+    if not logging.getLogger().handlers:
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    _apply_mcp_url(args)
+    mcp = open_mcp()
+    try:
+        agent = build_agent(
+            mcp=mcp,
+            autonomy=getattr(args, "autonomy", "confirm"),
+            **ablation_from_args(args),
+        )
+        try:
+            tag = args.tag or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            directory = runs_dir(tag)
+            only = [part.strip() for part in args.only.split(",")] if args.only else None
+
+            def write(task_id: str, repeat: int, trace) -> None:
+                write_trace(trace_path(directory, task_id, repeat), trace)
+
+            def on_before(task) -> None:
+                mcp.set_confirm(lambda _message, t=task: bool(getattr(t, "confirm", False)))
+
+            print(f"run: {directory}")
+            code = run_tasks(
+                agent.run,
+                load_tasks(TASKS),
+                repeat=args.repeat,
+                write=write,
+                available=agent.tool_names,
+                only=only,
+                resume=getattr(agent, "resume", None),
+                on_before=on_before,
+                memory=getattr(agent, "memory", None),
+                out_dir=directory,
+                min_pass=getattr(args, "min_pass", None),
+                tag=tag,
+            )
+        finally:
+            agent.close()
+    finally:
+        mcp.close()
+    raise SystemExit(code)
 
 
 def cmd_eval_retrieval(args):
@@ -381,6 +562,10 @@ def main():
     p.add_argument("--full", action="store_true", help="Ignore the extraction cache and re-extract every file")
     p.add_argument("--workers", type=int, default=1, help="Parallel extraction processes")
     p.add_argument("--only", nargs="+", help="Trial run: only catalog files whose path contains one of these texts")
+    p.add_argument(
+        "--sources",
+        help="Comma-separated data roots (each with doc_meta.yaml), e.g. data,data/poisoned; requires --out",
+    )
     p.add_argument("--out", help="Write md/, manifest.json, manifests/ and audit/ here instead of data/")
     p.set_defaults(fn=cmd_ingest)
 
@@ -391,6 +576,7 @@ def main():
 
     p = sub.add_parser("chunk", help="[RAG] Chunk data/md/ by heading into data/chunks.jsonl")
     p.add_argument("--only", nargs="+", help="Trial run: only documents whose id contains one of these texts")
+    p.add_argument("--md", help="Read Markdown from this directory instead of data/md/")
     p.add_argument("--out", help="Write chunks.jsonl and chunks_manifest.json here instead of data/")
     p.set_defaults(fn=cmd_chunk)
 
@@ -398,7 +584,10 @@ def main():
     p.add_argument("--config", help="YAML of documents to compare (default measurements/chunking/targets.yaml)")
     p.set_defaults(fn=cmd_chunk_compare)
 
-    sub.add_parser("index", help="[RAG] Embed data/chunks.jsonl into the Qdrant index (index/)").set_defaults(fn=cmd_index)
+    p = sub.add_parser("index", help="[RAG] Embed data/chunks.jsonl into the Qdrant index (index/)")
+    p.add_argument("--chunks", help="Read chunks.jsonl from this path instead of data/chunks.jsonl")
+    p.add_argument("--index", help="Write the Qdrant index directory here instead of index/")
+    p.set_defaults(fn=cmd_index)
 
     p = sub.add_parser("search", help="[RAG] Search the index and print the top hits")
     p.add_argument("query")
@@ -423,6 +612,115 @@ def main():
 
     sub.add_parser("lint-testset", help="[RAG] Check evals/testset.json against data/chunks.jsonl").set_defaults(
         fn=cmd_lint_testset)
+
+    sub.add_parser("agent-lint", help="Check evals/agent_tasks.json for chunk ids, leaked answers, and tool names").set_defaults(
+        fn=cmd_agent_lint)
+
+    p = sub.add_parser(
+        "mcp-server",
+        help="Run the corpus MCP server (stdio by default; --http for shared streamable-HTTP)",
+    )
+    p.add_argument("--http", action="store_true", help="Serve streamable-HTTP (one process, many clients)")
+    p.add_argument("--host", default=None, help="HTTP bind host (default 127.0.0.1 / CORPUS_MCP_HOST)")
+    p.add_argument("--port", type=int, default=None, help="HTTP bind port (default 8000 / CORPUS_MCP_PORT)")
+    p.set_defaults(fn=cmd_mcp_server)
+
+    p = sub.add_parser(
+        "agent",
+        help="Ask one question with the tool-calling agent",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument(
+        "--ask",
+        default=None,
+        help="One user question (omit for an interactive REPL with /up /down /quit)",
+    )
+    p.add_argument(
+        "--autonomy",
+        default="confirm",
+        choices=["read_only", "confirm", "auto"],
+        help="read_only drops side effects, confirm asks, auto does not ask",
+    )
+    p.add_argument("--mcp-url", default=None, help="Shared corpus MCP URL (sets MCP_URL; else stdio spawn)")
+    _add_ablation_flags(p)
+    p.set_defaults(fn=cmd_agent)
+
+    p = sub.add_parser(
+        "agent-eval",
+        help="Run agent tasks and write traces under evals/runs",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument("--only", help="Comma-separated task ids or kinds, for example a09 or no_tool")
+    p.add_argument("--mcp-url", default=None, help="Shared corpus MCP URL (sets MCP_URL; else stdio spawn)")
+    p.add_argument(
+        "--autonomy",
+        default="confirm",
+        choices=["read_only", "confirm", "auto"],
+        help="read_only drops side effects, confirm asks, auto does not ask",
+    )
+    p.add_argument("--repeat", type=int, default=1, help="How many times to run each selected task")
+    p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
+    p.add_argument(
+        "--min-pass",
+        type=float,
+        default=None,
+        help="Exit 1 when overall pass rate is below this value",
+    )
+    _add_ablation_flags(p)
+    p.set_defaults(fn=cmd_agent_eval)
+
+    p = sub.add_parser(
+        "agent-report",
+        help=(
+            "Deterministic REPORT.md from evals/runs/<tag> "
+            "(writes evals/runs/<tag>/REPORT.md and results/<tag>/REPORT.md)"
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument("--tag", help="evals/runs/<tag> name")
+    p.add_argument("--dir", help="run directory (overrides --tag path)")
+    p.add_argument(
+        "--out",
+        help="write only this REPORT.md path (skip dual default paths)",
+    )
+    p.add_argument(
+        "--command",
+        help="if set, write summary.json with this command string before rendering",
+    )
+    p.add_argument(
+        "--compare",
+        help="other run tag to compare via summary.json (default: first↔final when both exist)",
+    )
+    p.set_defaults(fn=cmd_agent_report)
+
+    p = sub.add_parser(
+        "agent-baseline",
+        help=(
+            "Write evals/agent-eval.baseline.json from an explicit run dir "
+            "(requires --from; does not auto-pick a run)"
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument(
+        "--from",
+        dest="from_dir",
+        required=True,
+        help="run directory containing summary.json (e.g. evals/runs/first)",
+    )
+    p.add_argument(
+        "--out",
+        default="evals/agent-eval.baseline.json",
+        help="output JSON path",
+    )
+    p.add_argument("--model", default=None, help="optional model id to record")
+    p.add_argument(
+        "--predicted-pass-at-1",
+        dest="predicted_pass_at_1",
+        type=float,
+        default=None,
+        help="optional predicted pass@1 to record",
+    )
+    p.set_defaults(fn=cmd_agent_baseline)
 
     p = sub.add_parser("eval-retrieval", help="[RAG] recall@k and MRR for each search config on the answerable test cases")
     p.add_argument("-k", type=int, default=5, help="Chunks retrieved per question")

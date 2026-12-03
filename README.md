@@ -162,6 +162,7 @@ Optional `.env` variables (defaults shown in `.env.example`):
 | `JUDGE_MODEL` | LiteLLM string for the eval judge (uses `OPENROUTER_API_KEY`) | `openrouter/openai/gpt-4o-mini` |
 | `EMBED_MODEL` | Local embedding model | `BAAI/bge-small-en-v1.5` |
 | `RERANK_MODEL` | Local cross-encoder | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| `ANSWER_CACHE_TTL_MINUTES` | How long a semantic answer-cache row stays valid | `1440` (1 day) |
 
 ## RAG commands
 
@@ -173,10 +174,10 @@ Optional `.env` variables (defaults shown in `.env.example`):
 | `python main.py chunk-compare` | 4 | implemented |
 | `python main.py index` | 5 | implemented (first run embeds on CPU, about 30 min; later runs reuse `.cache/embeddings.sqlite`) |
 | `python main.py search "<query>" --config vector\|bm25\|hybrid\|rerank [-k N] [--doc-type T...] [--as-of-min YYYY] [--include-boilerplate] [--include-skip]` | 5 | implemented |
-| `python main.py ask "<question>" --config vector\|bm25\|hybrid\|rerank [-k N] [--doc-type T...] [--as-of-min YYYY] [--include-boilerplate] [--include-skip] [--log PATH]` | 6 | implemented (default config `rerank`; writes `output/answers-<timestamp>.jsonl`) |
+| `python main.py ask "<question>" --config vector\|bm25\|hybrid\|rerank [-k N] [--doc-type T...] [--as-of-min YYYY] [--include-boilerplate] [--include-skip] [--log PATH]` | 6 | implemented (default config `rerank`; writes `output/answers-<timestamp>.jsonl`; reuses `.cache/answers.sqlite` when the question is close and the packed sources match) |
 | `python main.py lint-testset` | 7 | implemented |
 | `python main.py eval-retrieval [-k N]` | 7 | implemented (vector, bm25, hybrid, rerank on answerable cases; writes `output/retrieval-<timestamp>.json`) |
-| `python main.py rag-eval [--repeat N] [-k N]` | 7 | implemented (answers the test set, scores, judges, writes `output/report-<prompt>-<timestamp>.md`) |
+| `python main.py rag-eval [--repeat N] [-k N]` | 7 | implemented (answers the test set, scores, judges, writes `output/report-<prompt>-<timestamp>.md`; same answer cache as `ask`, local only — CI does not restore it) |
 | `python main.py calibrate [--eval FILE]` | 7 | implemented (re-judges the 15 labeled answers; writes `output/calibration-judge-v1-<timestamp>.json`) |
 | `python main.py save-baseline [--eval FILE]` | 7 | implemented (writes `evals/baseline.json` and `evals/baseline.source-metadata.json` from a `rag-eval --repeat 3` JSON) |
 | `python main.py k-sweep` | 7 | implemented (k=3, 5, 10; writes `RAG_REPORT.md`) |
@@ -231,3 +232,157 @@ index/, .cache/, output/   rebuilt locally, not committed
 ```
 
 `prompts/rag/` holds versioned answer prompts (`v1` through `v5`) and the judge prompts (`judge-v1`). Their history is [`RAG_CHANGELOG.md`](RAG_CHANGELOG.md). `prompts/rag/` has no `CHANGELOG.md`. `evals/` holds `testset.json`, `labels.json`, `baseline.json`, and `baseline.source-metadata.json`. `index/`, `.cache/`, and `output/` are rebuilt locally and are not committed.
+
+# Agent / MCP
+
+Hand-written tool-calling agent over the commercial real-estate corpus, with a shared corpus MCP server (`src/corpus_mcp`). The model calls tools in a loop (`AgentLoop`) until it answers or a limit stops it. With MCP connected, the agent routes every tool the server lists over MCP (`search_corpus`, `calculate`, `property_metrics`, and write tools when enabled) and keeps only unlisted tools local (`remember`, plus ticket/offer when the server does not expose them). Side effects go through a confirmation guard.
+
+Prefer one streamable-HTTP process so Cursor and the agent share the index: `python main.py mcp-server --http`, then `MCP_URL=http://127.0.0.1:8000/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md), [`AGENTS.md`](AGENTS.md).
+
+Eval tasks are in `evals/agent_tasks.json`; traces land under `evals/runs/<tag>/`. Agent rules for coding agents are in [`AGENTS.md`](AGENTS.md). Metrics and the first-vs-final comparison are in [`REPORT.md`](REPORT.md).
+
+## Tools
+
+| Tool | Where | Safe? | Role |
+| --- | --- | --- | --- |
+| `search_corpus` | MCP | yes | Hybrid search over the indexed docs; returns citeable hits |
+| `calculate` | MCP | yes | Ordinary arithmetic (products, sums, min/max) |
+| `property_metrics` | MCP | yes | Named CRE metrics: NOI, cap rate, cash-on-cash, equity multiple, IRR |
+| `request_more_details` | MCP* | no | Open a ticket for a missing fact; needs confirmation |
+| `submit_offer` | MCP* | no | Record an offer; needs confirmation |
+| `remember` | Local | yes | Store a lasting preference (`focus_property`, `currency_unit`, `answer_style`) |
+
+\*MCP when `ENABLE_WRITE_TOOLS=1`; otherwise Local. Model-facing descriptions live under `prompts/agent/` (system prompt + `tools-vN.json`), not in the tool modules.
+
+## Architecture
+
+```
+CLI (main.py agent / agent-eval)
+  -> app wiring (build_agent, open_mcp)
+       -> AgentLoop + Executor + Guard + Memory
+            -> LLM adapter (LiteLLM / OpenRouter)
+            -> local tools (remember; ticket/offer only if MCP does not list them)
+            -> MCP client -> corpus MCP server (search_corpus, calculate, property_metrics; write tools when enabled)
+                 -> Qdrant index (index_hw03) + policy
+  -> agent_eval (lint, score, report) reads traces only
+```
+
+Layers: `domain` (types/ports) <- `core` (loop, executor, guard, limits) ; `tools` (pure specs/logic) ; `adapters` (LLM, MCP, faults, stores) ; `app` is the only composition root. `src/corpus_mcp` is a separate deployable and does not import `src.agent`.
+
+## Why MCP
+
+The corpus tools are not only for `python main.py agent`. The same server is a second (and third) host: Cursor talks to it over streamable-HTTP (`.cursor/mcp.json` with a `url`), and the test suite / eval runner attach as MCP clients too. One process, one index warm-up, one policy (`src/corpus_mcp/policy.py`), one tool list — instead of re-implementing search and write rules inside each client.
+
+That is the main reason for MCP here. In-process function calling would be enough if the only caller were the CLI agent loop. `remember` stays local for that reason (session preference store, not shared). Spawning a stdio child per agent run still costs a cold embedder load; prefer one HTTP server and `MCP_URL` / `--mcp-url` when Cursor or long evals are in play.
+
+## Run commands
+
+```powershell
+# one question (spawns stdio MCP unless MCP_URL / --mcp-url is set)
+python main.py agent --ask "What is the asking price for Johnson Creek?"
+
+# interactive REPL (same wiring)
+python main.py agent
+
+# shared HTTP MCP, then point the agent at it
+python main.py mcp-server --http
+$env:MCP_URL = "http://127.0.0.1:8000/mcp"
+python main.py agent --ask "..."
+
+# eval suite (writes evals/runs/<tag>/)
+python main.py agent-eval --tag smoke --only a01 --repeat 1
+
+# inject tool faults for resilience checks (timeout, 503, 429, schema, dupe)
+# FAULTS=search_corpus:503 python main.py agent --ask "..."   # POSIX
+$env:FAULTS = "search_corpus:503"
+python main.py agent --ask "..."
+
+# lint tasks; write REPORT.md from a run tag
+python main.py agent-lint
+python main.py agent-report --tag final
+```
+
+`FAULTS=` is a comma-separated list of fault names or `tool:fault` (example: `FAULTS=search_corpus:503`). Optional `FAULT_FIRST_N` limits how many matching calls fail.
+
+## Memory
+
+Long-term memory is local to the agent (not MCP). Set `AGENT_MEMORY_PATH` to a JSON file (Makefile defaults to `output/agent_memory.json`); without it, memory is process-local and discarded when the process exits.
+
+| Stored | How | Limits |
+| --- | --- | --- |
+| Facts | `remember` tool: `focus_property`, `currency_unit`, `answer_style` | value ≤ 80 chars; instruction-like / secret text rejected |
+| Form rules | REPL `/down <comment>` when the comment is a form preference (length, bullets, language, …) | ≤ 5 rules; content/policy comments rejected |
+| Episodes | end-of-session summaries (topics + document ids only, never raw user text) | newest 20 kept |
+
+**Stale data:** on load, facts older than 30 days (`FACT_TTL_SECONDS`) are dropped and the store is rewritten. Invalid facts and rejected feedback strings are purged the same way. Newest fact wins per key; newest feedback rules win when over the cap.
+
+## Feedback (before / after)
+
+In the interactive agent (`python main.py agent` / `make run`), `/up` is a no-op for storage; `/down <comment>` stores an accepted form rule and appends a candidate line to `evals/feedback_cases.jsonl`.
+
+Real thumbs-down from that file (before + feedback):
+
+```text
+User> calculate how much it'd take to buy it for the year and how much i need to stash monthly
+Agent> To buy the property at a price of $1,189,900 for the year, you would need to stash approximately $118,990.00. If you plan to save monthly, you would need to set aside about $99,158.33 each month.
+User> /down use shorter form
+```
+
+Source: `evals/feedback_cases.jsonl` (first line).
+
+Eval task `feedback_change` does the same pattern (`/down answer in at most three short sentences`), then asks for Lund Pointe NOI. The scored after-turn answer from `evals/runs/final/feedback_change-r1.json`:
+
+```text
+User> What current NOI does the Lund Pointe memorandum state for 3300 Valentine Ln SE?
+Agent> The current NOI for 3300 Valentine Ln SE, according to the Lund Pointe memorandum, is $158,410 as of February 16, 2016 (source: Lund Pointe Offering Memorandum, chunk#3).
+```
+
+That answer is 170 characters (under the task `max_chars: 320` check).
+
+## Model and cost
+
+Default model: `openrouter/openai/gpt-4o-mini` (`AGENT_MODEL` in `.env`). Token prices used by the agent and the eval aggregator (`src/agent/app/config.py`, `src/agent_eval/aggregate.py`), USD per million tokens:
+
+| Direction | USD / 1M tokens |
+| --- | --- |
+| input (`PRICE_IN`) | 0.15 |
+| output (`PRICE_OUT`) | 0.60 |
+
+Per request (one task run):
+
+```text
+usd = (tokens_in * 0.15 + tokens_out * 0.60) / 1_000_000
+```
+
+Cost per 1000 requests is the mean of those per-task costs, times 1000. From `evals/runs/final/summary.json` (final eval, `--repeat 3`):
+
+| Metric | Value |
+| --- | --- |
+| `usd_per_task` | 0.001315690789473684 |
+| `usd_per_1000` | 1.315690789473684 |
+| mean tokens (in+out accounting in the run) | 8391.035087719298 |
+
+So about **$1.32 per 1000 requests** on that final run.
+
+## Commands
+
+| Target | Runs | Notes |
+| --- | --- | --- |
+| `make run` | `python main.py agent` | Agent REPL; one-shot with `ASK="…"`. |
+| `make rag-all` | `python main.py rag-all` | Ingest → chunk → index → retrieval eval → answer eval. |
+| `make extract` | block-1 extraction golden run | Structured extraction recipe (unchanged). |
+| `make agent-eval` | `python main.py agent-eval` | Optional `ONLY=`, `REPEAT=`, `TAG=`. |
+| `make poisoned` | ingest + chunk + index for `index_hw03` | Does not rewrite `data/chunks.jsonl` or `index/`. |
+
+Earlier sections above still say `make run` calls `rag-all`; that is superseded here: `make run` is the agent, and `make rag-all` is the RAG pipeline.
+
+## Links
+
+| What | Where |
+| --- | --- |
+| Metrics / first vs final | [`REPORT.md`](REPORT.md) (`# HW03: Agent system`), also [`results/final/REPORT.md`](results/final/REPORT.md) |
+| First eval run | [`evals/runs/first/`](evals/runs/first/) (`summary.json` + traces; local, gitignored) |
+| Final eval run | [`evals/runs/final/`](evals/runs/final/) (`summary.json` + traces; local, gitignored) |
+| Eval tasks | [`evals/agent_tasks.json`](evals/agent_tasks.json) |
+| Prompt history | [`prompts/agent/CHANGELOG.md`](prompts/agent/CHANGELOG.md) |
+| Agent coding rules | [`AGENTS.md`](AGENTS.md) |
