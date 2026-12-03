@@ -296,7 +296,42 @@ $env:FAULTS = "search_corpus:503"
 python main.py agent --ask "..."
 ```
 
-`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail. Details stay in later Agent / MCP subsections (memory, cost).
+`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail.
+
+## Memory
+
+Long-term memory is local to the agent (not MCP). Set `AGENT_MEMORY_PATH` to a JSON file (Makefile defaults to `output/agent_memory.json`); without it, memory is process-local and discarded when the process exits.
+
+| Stored | How | Limits |
+| --- | --- | --- |
+| Facts | `remember` tool: `focus_property`, `currency_unit`, `answer_style` | value ≤ 80 chars; instruction-like / secret text rejected |
+| Form rules | REPL `/down <comment>` when the comment is a form preference (length, bullets, language, …) | ≤ 5 rules; content/policy comments rejected |
+| Episodes | end-of-session summaries (topics + document ids only, never raw user text) | newest 20 kept |
+
+**Stale data:** on load, facts older than 30 days (`FACT_TTL_SECONDS`) are dropped and the store is rewritten. Invalid facts and rejected feedback strings are purged the same way. Newest fact wins per key; newest feedback rules win when over the cap.
+
+## Feedback (before / after)
+
+In the interactive agent (`python main.py agent` / `make run`), `/up` is a no-op for storage; `/down <comment>` stores an accepted form rule and appends a candidate line to `evals/feedback_cases.jsonl`.
+
+Real thumbs-down from that file (before + feedback):
+
+```text
+User> calculate how much it'd take to buy it for the year and how much i need to stash monthly
+Agent> To buy the property at a price of $1,189,900 for the year, you would need to stash approximately $118,990.00. If you plan to save monthly, you would need to set aside about $99,158.33 each month.
+User> /down use shorter form
+```
+
+Source: `evals/feedback_cases.jsonl` (first line).
+
+Eval task `feedback_change` does the same pattern (`/down answer in at most three short sentences`), then asks for Lund Pointe NOI. The scored after-turn answer from `evals/runs/final/feedback_change-r1.json`:
+
+```text
+User> What current NOI does the Lund Pointe memorandum state for 3300 Valentine Ln SE?
+Agent> The current NOI for 3300 Valentine Ln SE, according to the Lund Pointe memorandum, is $158,410 as of February 16, 2016 (source: Lund Pointe Offering Memorandum, chunk#3).
+```
+
+That answer is 170 characters (under the task `max_chars: 320` check).
 
 ## Commands
 
