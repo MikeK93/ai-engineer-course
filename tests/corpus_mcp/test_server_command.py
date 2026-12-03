@@ -34,5 +34,8 @@ def test_mcp_server_command_starts_the_server_and_keeps_stdout_clean(tmp_path):
     assert done.returncode == 0
 
 
-def test_make_run_is_unchanged():
-    assert "$(PYTHON) main.py rag-all" in (ROOT / "Makefile").read_text(encoding="utf-8")
+def test_make_rag_all_and_run_targets():
+    """`rag-all` keeps the RAG pipeline; `run` is the agent (Phase 8)."""
+    text = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "rag-all:\n\t$(PYTHON) main.py rag-all\n" in text.replace("\r\n", "\n")
+    assert "run:\n\t$(PYTHON) main.py agent" in text.replace("\r\n", "\n")

@@ -54,7 +54,7 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - Side effects only via the guard in `src/agent/core`. A sentence in the system prompt is not a guard. A side-effect test must fail if the guard call is removed.
 - Descriptions in `prompts/agent/`, with a version in the path and an entry in `prompts/agent/CHANGELOG.md`. Do not put the model-facing description string in a tool module.
 - Runs go to `evals/runs/<tag>/`. Do not write traces under `output/` (gitignored) or the repo root. `index_hw03/` is gitignored; `evals/runs/` is gitignored (local traces). Deterministic eval reports that should be kept live under `results/<tag>/REPORT.md` (same convention as HW01 `results/<run_id>/`).
-- Do not change `make run` before Phase 8. It stays `python main.py rag-all`.
+- `make run` is the agent (`python main.py agent`). The RAG pipeline is `make rag-all` (`python main.py rag-all`).
 - Do not edit existing HW01 or HW02 text in `README.md` or `REPORT.md`. Later HW03 docs are appended under a `# HW03` heading.
 - Keys only in `.env`. `.env.example` keeps placeholders such as `<REPLACE_ME>`. `git grep -nE "AIza|sk-[A-Za-z0-9]{10}" -- ":!*.jsonl"` must print nothing.
 

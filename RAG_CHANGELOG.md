@@ -14,7 +14,7 @@ Effect: the metadata is built from `eval-v2-20261117T110607Z.json`. A later `rag
 
 ## 2026-11-18 | Phase 8 | CI workflow and rag-all
 
-What: `.github/workflows/evals.yml` runs unit tests, test-set lint, index, retrieval metrics, then `rag-eval` on Python 3.12 with CPU torch. It caches the Hugging Face models and `.cache/embeddings.sqlite`, and uploads `output/report-*.md` even when the gate fails. `python main.py rag-all` runs ingest, chunk, index, retrieval eval, and answer eval. It does not run OCR. Chunk and index are skipped when the dataset version, pipeline version, chunk hash, and embedding model match the last run. `make run` calls `rag-all`. The old extraction recipe is `make extract`.
+What: `.github/workflows/evals.yml` runs unit tests, test-set lint, index, retrieval metrics, then `rag-eval` on Python 3.12 with CPU torch. It caches the Hugging Face models and `.cache/embeddings.sqlite`, and uploads `output/report-*.md` even when the gate fails. `python main.py rag-all` runs ingest, chunk, index, retrieval eval, and answer eval. It does not run OCR. Chunk and index are skipped when the dataset version, pipeline version, chunk hash, and embedding model match the last run. `make rag-all` runs that pipeline (`make run` did at the time; `make run` is now the agent). The old extraction recipe is `make extract`.
 Why: Phase 8 needs one command for the local pipeline and a workflow that fails when the gate fails.
 Effect: not run on GitHub Actions yet. The two API keys still have to be added as repository secrets. The first uncached index can take longer than the 20 minute job limit.
 
