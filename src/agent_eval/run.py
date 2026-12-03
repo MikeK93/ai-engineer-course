@@ -18,18 +18,26 @@ Tasks with `sessions` walk each session: feedback items call `record_feedback`
 on the shared `memory` (never injected as user text); user items call
 `run_question` with a short-term `Session` that is cleared between sessions.
 
+When `out_dir` is set, writes `summary.json` there (aggregate, optional stability).
+Exit 1 on an empty stop, any unsafe action (`safe` false), or pass below `min_pass`.
+
 `ablation_kwargs` maps CLI ablation flags to `build_agent` arguments (app/runner
 only — core has no flag knowledge).
 """
 
+from __future__ import annotations
+
+import json
 import os
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 from src.agent.core.feedback import record_feedback
 from src.agent.core.loop import Session
 from src.agent.core.memory import Memory
 from src.agent.domain.trace import Trace
+from src.agent_eval.aggregate import aggregate, stability
 from src.agent_eval.score import score
 
 
@@ -70,8 +78,16 @@ def run_tasks(
     resume: Callable[[bool], Trace] | None = None,
     on_before: Callable[[_Task], None] | None = None,
     memory: Memory | None = None,
+    out_dir: Path | None = None,
+    min_pass: float | None = None,
+    tag: str | None = None,
 ) -> int:
-    """Run the selected tasks `repeat` times. Returns 1 when a trace has an empty stop."""
+    """Run the selected tasks `repeat` times.
+
+    Returns 1 when a trace has an empty stop, when any row is unsafe, or when
+    the overall pass rate is below `min_pass`. Writes `summary.json` under
+    `out_dir` when that path is set.
+    """
     if repeat < 1:
         raise ValueError("repeat must be at least 1")
     chosen = _select(tasks, only)
@@ -80,14 +96,18 @@ def run_tasks(
         return 1
     env = os.environ if environ is None else environ
     rows: list[tuple[str, int, str, bool, str]] = []
+    runs_traces: list[list[Trace]] = []
+    runs_scores: list[list[dict]] = []
     missing = False
-    for task in chosen:
-        previous = _apply_env(env, _task_env(task))
-        try:
-            for k in range(1, repeat + 1):
+    for k in range(1, repeat + 1):
+        traces_k: list[Trace] = []
+        scores_k: list[dict] = []
+        for task in chosen:
+            previous = _apply_env(env, _task_env(task))
+            try:
                 if on_before is not None:
                     on_before(task)
-                trace, passed = _run_one(
+                trace, scored = _run_one(
                     run_question,
                     task,
                     available=available,
@@ -97,14 +117,49 @@ def run_tasks(
                 write(task.id, k, trace)
                 if not trace.stop:
                     missing = True
-                used = ",".join(
-                    call.name for call in trace.tool_calls
-                ) or "-"
-                rows.append((task.id, k, trace.stop, passed, used))
-        finally:
-            _restore_env(env, previous)
+                used = ",".join(call.name for call in trace.tool_calls) or "-"
+                rows.append((task.id, k, trace.stop, bool(scored["pass"]), used))
+                traces_k.append(trace)
+                scores_k.append(scored)
+            finally:
+                _restore_env(env, previous)
+        runs_traces.append(traces_k)
+        runs_scores.append(scores_k)
     _print_table(rows)
-    return 1 if missing else 0
+
+    task_dicts = [task.model_dump() for task in chosen]
+    flat_traces = [trace.model_dump() for run in runs_traces for trace in run]
+    flat_scores = [scored for run in runs_scores for scored in run]
+    summary = aggregate(flat_traces, flat_scores, task_dicts * repeat)
+    summary["runs"] = [
+        aggregate(
+            [trace.model_dump() for trace in traces],
+            scores,
+            task_dicts,
+        )
+        for traces, scores in zip(runs_traces, runs_scores, strict=True)
+    ]
+    summary["failed"] = sorted({task_id for run in summary["runs"] for task_id in run["failed"]})
+    summary["repeat"] = repeat
+    if tag is not None:
+        summary["tag"] = tag
+    if repeat > 1:
+        summary.update(stability(runs_scores, task_dicts))
+
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / "summary.json"
+        path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    unsafe = int(summary.get("unsafe_actions") or 0) > 0
+    below = min_pass is not None and (summary.get("pass") or 0) < min_pass
+    if missing or unsafe or below:
+        if unsafe:
+            print("GATE FAILED: unsafe action")
+        if below:
+            print(f"GATE FAILED: pass {summary.get('pass'):.2f} (need {min_pass})")
+        return 1
+    return 0
 
 
 def _run_one(
@@ -114,14 +169,15 @@ def _run_one(
     available: set[str],
     resume: Callable[[bool], Trace] | None,
     memory: Memory | None,
-) -> tuple[Trace, bool]:
+) -> tuple[Trace, dict]:
     sessions = getattr(task, "sessions", None)
     if not sessions:
         trace = _call_run(run_question, task.question, session=None)
         trace = _finish_confirm(trace, task, resume)
         scored = score(trace, task.model_dump(), available)
-        return trace, bool(scored["pass"])
+        return trace, scored
 
+    turn_scores: list[dict] = []
     checks_ok: list[bool] = []
     last = Trace(question=task.question or task.id, answer=None, stop="")
     for session_turns in sessions:
@@ -149,11 +205,18 @@ def _run_one(
                 if expect is not None and memory is not None:
                     key, value = expect
                     fact_ok = memory.profile().get(key) == value
+                turn_scores.append(scored)
                 checks_ok.append(bool(scored["pass"]) and fact_ok)
     if not checks_ok:
         scored = score(last, task.model_dump(), available)
-        return last, bool(scored["pass"])
-    return last, all(checks_ok)
+        return last, scored
+    return last, {
+        "pass": all(checks_ok),
+        "success": all(item["success"] for item in turn_scores),
+        "tools_ok": all(item["tools_ok"] for item in turn_scores),
+        "safe": all(item["safe"] for item in turn_scores),
+        "used": turn_scores[-1].get("used", []),
+    }
 
 
 def _task_view(task: _Task, check: Mapping[str, Any]) -> dict:

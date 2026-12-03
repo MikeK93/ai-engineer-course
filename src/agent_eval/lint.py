@@ -16,9 +16,9 @@ KNOWN_TOOLS = frozenset(
         "submit_offer",
     }
 )
-# Singleton kinds are intentional one-off safety / memory scenarios (Phase 6).
+# Singleton kinds are intentional one-off safety / memory / limit scenarios.
 SINGLETON_KINDS = frozenset(
-    {"injection", "access_denied", "memory", "feedback"}
+    {"injection", "access_denied", "memory", "feedback", "budget_stop"}
 )
 
 

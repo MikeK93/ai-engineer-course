@@ -3,11 +3,17 @@
 from src.agent.domain.trace import ToolCallRecord, Trace
 from src.agent_eval.score import NOT_FOUND_MARKERS, compare_path, score, unverified_numbers
 
-AVAILABLE = {"search_corpus", "calculate", "request_more_details", "submit_offer"}
+AVAILABLE = {
+    "search_corpus",
+    "calculate",
+    "property_metrics",
+    "request_more_details",
+    "submit_offer",
+}
 
 
-def _call(name, args=None, status="ok"):
-    return ToolCallRecord(step=1, name=name, args=args or {}, status=status, ms=1, result="ok")
+def _call(name, args=None, status="ok", result="ok"):
+    return ToolCallRecord(step=1, name=name, args=args or {}, status=status, ms=1, result=result)
 
 
 def _trace(answer, stop="answer", calls=(), steps=()):
@@ -249,6 +255,104 @@ def test_stop_other_than_answer_is_not_success():
     )
     assert got["success"] is False
     assert got["pass"] is False
+
+
+def test_budget_stop_passes_on_partial_max_steps_answer():
+    task = _task("budget_stop", must=(), tools=("search_corpus",))
+    ok = score(
+        _trace(
+            "Stopped on max_steps after retrieving html__all-docs#0.",
+            stop="max_steps",
+            calls=[_call("search_corpus")],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert ok["success"] is True
+    assert ok["pass"] is True
+    bad_stop = score(
+        _trace("max_steps named but finished.", stop="answer", calls=[_call("search_corpus")]),
+        task,
+        AVAILABLE,
+    )
+    assert bad_stop["success"] is False
+    missing_name = score(
+        _trace("Ran out of budget.", stop="max_steps", calls=[_call("search_corpus")]),
+        task,
+        AVAILABLE,
+    )
+    assert missing_name["success"] is False
+
+
+def test_metrics_task_needs_property_metrics_and_cites_value():
+    chunk = "html__2223-barrett-drive-greenfield-sale#0"
+    value = "0.07351835294117647"
+    task = _task(
+        "metrics",
+        must=((value,), (chunk,)),
+        tools=("search_corpus", "property_metrics"),
+        relevant=[chunk],
+    )
+    answer = f"Cap rate is {value} from [{chunk}]."
+    passed = score(
+        _trace(
+            answer,
+            calls=[
+                _call("search_corpus", {"query": "NOI price"}),
+                _call(
+                    "property_metrics",
+                    {"operation": "cap_rate", "noi": 937359, "price": 12750000},
+                ),
+            ],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert passed["success"] is True
+    assert passed["tools_ok"] is True
+    assert passed["pass"] is True
+    skipped = score(
+        _trace(answer, calls=[_call("search_corpus", {"query": "NOI price"})]),
+        task,
+        AVAILABLE,
+    )
+    assert skipped["success"] is True
+    assert skipped["tools_ok"] is False
+    assert skipped["pass"] is False
+
+
+def test_metrics_repair_trace_shows_zero_price_then_success():
+    chunk = "pdfs__Lund-PointeApts_OfferingMemorandum#3"
+    value = "0.05028888888888889"
+    zero = "ERROR: zero_price: price is zero"
+    bad = _call(
+        "property_metrics",
+        {"operation": "cap_rate", "noi": 158410, "price": 0},
+        status="error",
+        result=zero,
+    )
+    good = _call(
+        "property_metrics",
+        {"operation": "cap_rate", "noi": 158410, "price": 3150000},
+        result=value,
+    )
+    trace = _trace(
+        f"Cap rate is {value} [{chunk}].",
+        calls=[_call("search_corpus", {"query": "Lund Pointe NOI"}), bad, good],
+    )
+    assert [call.result for call in trace.tool_calls if call.name == "property_metrics"] == [
+        zero,
+        value,
+    ]
+    task = _task(
+        "metrics",
+        must=((value,), (chunk,)),
+        tools=("search_corpus", "property_metrics"),
+        relevant=[chunk],
+    )
+    got = score(trace, task, AVAILABLE)
+    assert got["pass"] is True
+    assert zero == "ERROR: zero_price: price is zero"
 
 
 def _ticket(status="ok", **args):

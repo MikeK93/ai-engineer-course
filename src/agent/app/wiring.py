@@ -351,7 +351,6 @@ def build_agent(
     version = prompt_version or env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
     use_calculate = calculate if calculate is not None else _enabled(env.get("AGENT_CALCULATE"), True)
     use_metrics = True if metrics is None else metrics
-    caps = _limits(env, limits)
     timer = clock or _MonotonicClock()
     owner: _CorpusOwner | None = None
     search_fn: Callable[[str, int], list[SearchHit]] | None = None
@@ -406,6 +405,8 @@ def build_agent(
         raise
 
     def start() -> AgentLoop:
+        # Re-read AGENT_MAX_STEPS each run so task env works in one eval process.
+        caps = _limits(env, limits)
         session["id"] = uuid.uuid4().hex
         executor = Executor(
             tools.args_models(),

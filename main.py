@@ -330,6 +330,9 @@ def cmd_agent_eval(args):
                 resume=getattr(agent, "resume", None),
                 on_before=on_before,
                 memory=getattr(agent, "memory", None),
+                out_dir=directory,
+                min_pass=getattr(args, "min_pass", None),
+                tag=tag,
             )
         finally:
             agent.close()
@@ -639,6 +642,12 @@ def main():
     )
     p.add_argument("--repeat", type=int, default=1, help="How many times to run each selected task")
     p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
+    p.add_argument(
+        "--min-pass",
+        type=float,
+        default=None,
+        help="Exit 1 when overall pass rate is below this value",
+    )
     _add_ablation_flags(p)
     p.set_defaults(fn=cmd_agent_eval)
 

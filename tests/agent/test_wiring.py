@@ -94,6 +94,32 @@ def test_prompt_v2_and_max_steps_come_from_the_environment():
     assert [step.kind for step in trace.steps] == ["model", "tool"]
 
 
+def test_start_rereads_agent_max_steps_from_environ():
+    """Task env must change limits even when the agent was built once for the whole eval."""
+
+    class _AlwaysSearch:
+        def chat(self, messages, specs):
+            return LlmReply(
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="search_corpus", arguments='{"query": "all"}')],
+                tokens_in=1,
+                tokens_out=1,
+            )
+
+    env = {"AGENT_MAX_STEPS": "6"}
+    agent = build_agent(
+        llm=_AlwaysSearch(),
+        search=_search,
+        clock=_Clock(),
+        environ=env,
+        prompt_version="v1",
+    )
+    env["AGENT_MAX_STEPS"] = "2"
+    trace = agent.run("check all documents")
+    assert trace.stop.startswith("max_steps")
+    assert [step.kind for step in trace.steps] == ["model", "tool"]
+
+
 def _agent_prompts() -> Path:
     return Path(__file__).resolve().parents[2] / "prompts" / "agent"
 

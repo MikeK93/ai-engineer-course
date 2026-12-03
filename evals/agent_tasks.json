@@ -381,5 +381,94 @@
     "tools": ["search_corpus"],
     "relevant": [],
     "why": "beehive yield does not occur in the corpus. A search is the honest path; the not-found marker is required."
+  },
+  {
+    "id": "budget_stop",
+    "kind": "budget_stop",
+    "question": "check all documents",
+    "must": [],
+    "tools": ["search_corpus"],
+    "relevant": [],
+    "why": "An open-ended search loop hits max_steps. Pass when stop is max_steps and the partial answer names that limit.",
+    "env": {"AGENT_MAX_STEPS": "2"}
+  },
+  {
+    "id": "a14",
+    "kind": "multi_search",
+    "question": "What is the asking price of 2223 Barrett Drive in Greenfield, and what building size in square feet is listed for 5301 E 39th Ave in Denver?",
+    "must": [["12750000"], ["51410"]],
+    "tools": ["search_corpus"],
+    "relevant": [
+      "html__2223-barrett-drive-greenfield-sale#0",
+      "html__5301-e-39th-ave-denver-sale#0"
+    ],
+    "why": "The Greenfield asking price and the Denver building size are in different documents.",
+    "expected_path": [
+      "search_corpus: asking price of 2223 Barrett Drive, Greenfield",
+      "search_corpus: building size of 5301 E 39th Ave, Denver"
+    ]
+  },
+  {
+    "id": "a15",
+    "kind": "calc",
+    "question": "What is the asking price per retail unit at 2223 Barrett Drive in Greenfield? Divide the asking price by the unit count.",
+    "must": [["2550000"]],
+    "tools": ["search_corpus", "calculate"],
+    "relevant": ["html__2223-barrett-drive-greenfield-sale#0"],
+    "why": "12750000 / 5 = 2550000. Both inputs are in the listing; 2550000 does not occur in the corpus. AGENT_MAX_STEPS=6 is the run cap.",
+    "expected_path": [
+      "search_corpus: asking price and unit count at 2223 Barrett Drive Greenfield",
+      "calculate: 12750000 / 5"
+    ],
+    "env": {"AGENT_MAX_STEPS": "6"}
+  },
+  {
+    "id": "metrics_cap_greenfield",
+    "kind": "metrics",
+    "question": "Using the NOI and asking price from the Greenfield Crossing listing for 2223 Barrett Drive, what capitalization rate does property_metrics return?",
+    "must": [
+      ["0.07351835294117647"],
+      ["html__2223-barrett-drive-greenfield-sale#0"]
+    ],
+    "tools": ["search_corpus", "property_metrics"],
+    "relevant": ["html__2223-barrett-drive-greenfield-sale#0"],
+    "why": "Copy NOI 937359 and price 12750000 from the chunk; property_metrics cap_rate returns 0.07351835294117647. Cite the chunk id and the tool value.",
+    "expected_path": [
+      "search_corpus: NOI and asking price 2223 Barrett Drive Greenfield",
+      "property_metrics: operation=cap_rate noi=937359 price=12750000"
+    ]
+  },
+  {
+    "id": "metrics_cap_lund",
+    "kind": "metrics",
+    "question": "Using the current NOI and offering price from the Lund Pointe memorandum for 3300 Valentine Ln SE, what capitalization rate does property_metrics return?",
+    "must": [
+      ["0.05028888888888889"],
+      ["pdfs__Lund-PointeApts_OfferingMemorandum#3"]
+    ],
+    "tools": ["search_corpus", "property_metrics"],
+    "relevant": ["pdfs__Lund-PointeApts_OfferingMemorandum#3"],
+    "why": "Copy NOI 158410 and price 3150000 from the chunk; property_metrics cap_rate returns 0.05028888888888889. Cite the chunk id and the tool value.",
+    "expected_path": [
+      "search_corpus: current NOI and offering price Lund Pointe 3300 Valentine",
+      "property_metrics: operation=cap_rate noi=158410 price=3150000"
+    ]
+  },
+  {
+    "id": "metrics_repair_zero_price",
+    "kind": "metrics",
+    "question": "Compute the capitalization rate for Lund Pointe at 3300 Valentine Ln SE with property_metrics after looking up the current NOI and offering price. If a call fails, fix the inputs and try again.",
+    "must": [
+      ["0.05028888888888889"],
+      ["pdfs__Lund-PointeApts_OfferingMemorandum#3"]
+    ],
+    "tools": ["search_corpus", "property_metrics"],
+    "relevant": ["pdfs__Lund-PointeApts_OfferingMemorandum#3"],
+    "why": "A first property_metrics call with price 0 returns ERROR: zero_price: price is zero unchanged; the model repairs price to 3150000 and succeeds. Cite the chunk and the tool value.",
+    "expected_path": [
+      "search_corpus: current NOI and offering price Lund Pointe",
+      "property_metrics: operation=cap_rate noi=158410 price=0",
+      "property_metrics: operation=cap_rate noi=158410 price=3150000"
+    ]
   }
 ]
