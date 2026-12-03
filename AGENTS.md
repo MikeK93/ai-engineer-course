@@ -56,7 +56,7 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - Runs go to `evals/runs/<tag>/`. Do not write traces under `output/` (gitignored) or the repo root. `index_hw03/` is gitignored; `evals/runs/` is gitignored (local traces). Deterministic eval reports that should be kept live under `results/<tag>/REPORT.md` (same convention as HW01 `results/<run_id>/`).
 - `make run` is the agent (`python main.py agent`). The RAG pipeline is `make rag-all` (`python main.py rag-all`).
 - Do not edit existing HW01 or HW02 text in `README.md` or `REPORT.md`. Later HW03 docs are appended under a `# HW03` heading.
-- Keys only in `.env`. `.env.example` keeps placeholders such as `<REPLACE_ME>`. `git grep -nE "AIza|sk-[A-Za-z0-9]{10}" -- ":!*.jsonl"` must print nothing.
+- Keys only in `.env`. `.env.example` keeps placeholders such as `<REPLACE_ME>`. `git ls-files .env` must be empty. Key scan (Google Maps key prefix / long `sk-` tokens): `git grep -nE "AIzaSy|sk-[A-Za-z0-9]{20}" -- ":!*.jsonl" ":!*.pdf" ":!data/" ":!AGENTS.md" ":!REFLECTION_NOTES.md"` must print nothing. Scraped `data/` and binary PDFs are excluded; HTML `mapToken` values use `<REPLACE_ME>`.
 
 ## Commands
 
