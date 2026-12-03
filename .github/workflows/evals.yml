@@ -2,6 +2,8 @@ name: RAG evals
 
 on:
   push:
+    branches:
+      - master
     paths:
       - "prompts/rag/**"
       - "evals/**"
@@ -11,6 +13,8 @@ on:
       - "requirements.txt"
       - ".github/workflows/evals.yml"
   pull_request:
+    branches:
+      - master
     paths:
       - "prompts/rag/**"
       - "evals/**"
