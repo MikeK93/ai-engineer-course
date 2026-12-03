@@ -9,7 +9,7 @@ Role = Literal["reader", "writer"]
 
 
 def role_from_env(environ: Mapping[str, str] | None = None) -> Role:
-    """`ROLE` from env. Default `writer` when write tools may be enabled; unknown -> reader."""
+    """`ROLE` from env (`reader` / `writer`). Unset or unknown -> `reader` (no write tools listed)."""
     import os
 
     env = os.environ if environ is None else environ

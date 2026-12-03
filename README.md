@@ -268,6 +268,12 @@ CLI (main.py agent / agent-eval)
 
 Layers: `domain` (types/ports) <- `core` (loop, executor, guard, limits) ; `tools` (pure specs/logic) ; `adapters` (LLM, MCP, faults, stores) ; `app` is the only composition root. `src/corpus_mcp` is a separate deployable and does not import `src.agent`.
 
+## Why MCP
+
+The corpus tools are not only for `python main.py agent`. The same server is a second (and third) host: Cursor talks to it over streamable-HTTP (`.cursor/mcp.json` with a `url`), and the test suite / eval runner attach as MCP clients too. One process, one index warm-up, one policy (`src/corpus_mcp/policy.py`), one tool list — instead of re-implementing search and write rules inside each client.
+
+That is the main reason for MCP here. In-process function calling would be enough if the only caller were the CLI agent loop. `remember` stays local for that reason (session preference store, not shared). Spawning a stdio child per agent run still costs a cold embedder load; prefer one HTTP server and `MCP_URL` / `--mcp-url` when Cursor or long evals are in play.
+
 ## Run commands
 
 ```powershell
@@ -290,7 +296,7 @@ $env:FAULTS = "search_corpus:503"
 python main.py agent --ask "..."
 ```
 
-`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail. Details stay in later Agent / MCP subsections (why MCP, memory, cost).
+`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail. Details stay in later Agent / MCP subsections (memory, cost).
 
 ## Commands
 

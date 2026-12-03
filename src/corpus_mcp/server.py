@@ -118,15 +118,24 @@ def serve(
         enable_write_tools,
         resolved,
     )
+    if enable_write_tools and resolved != "writer":
+        log.warning(
+            "corpus-mcp: ENABLE_WRITE_TOOLS=1 but ROLE=%s — write tools not listed; set ROLE=writer",
+            resolved,
+        )
     server = build_server(
         backend, allowed, enable_write_tools=enable_write_tools, role=resolved
     )
+    url = config.listen_url()
     if config.transport == "http":
-        url = config.listen_url()
         log.info("corpus-mcp: ready, streamable-http at %s (Ctrl+C to stop)", url)
         server.run(transport="streamable-http", host=config.host, port=config.port)
         return
-    log.info("corpus-mcp: ready, waiting for JSON-RPC on stdin (Ctrl+C to stop)")
+    log.info(
+        "corpus-mcp: ready, waiting for JSON-RPC on stdin (Ctrl+C to stop); "
+        "no HTTP URL in stdio mode — for Cursor/shared clients use --http → %s",
+        url,
+    )
     server.run()
 
 
