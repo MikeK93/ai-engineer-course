@@ -333,6 +333,31 @@ Agent> The current NOI for 3300 Valentine Ln SE, according to the Lund Pointe me
 
 That answer is 170 characters (under the task `max_chars: 320` check).
 
+## Model and cost
+
+Default model: `openrouter/openai/gpt-4o-mini` (`AGENT_MODEL` in `.env`). Token prices used by the agent and the eval aggregator (`src/agent/app/config.py`, `src/agent_eval/aggregate.py`), USD per million tokens:
+
+| Direction | USD / 1M tokens |
+| --- | --- |
+| input (`PRICE_IN`) | 0.15 |
+| output (`PRICE_OUT`) | 0.60 |
+
+Per request (one task run):
+
+```text
+usd = (tokens_in * 0.15 + tokens_out * 0.60) / 1_000_000
+```
+
+Cost per 1000 requests is the mean of those per-task costs, times 1000. From `evals/runs/final/summary.json` (final eval, `--repeat 3`):
+
+| Metric | Value |
+| --- | --- |
+| `usd_per_task` | 0.001315690789473684 |
+| `usd_per_1000` | 1.315690789473684 |
+| mean tokens (in+out accounting in the run) | 8391.035087719298 |
+
+So about **$1.32 per 1000 requests** on that final run.
+
 ## Commands
 
 | Target | Runs | Notes |
