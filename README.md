@@ -232,6 +232,62 @@ index/, .cache/, output/   rebuilt locally, not committed
 
 `prompts/rag/` holds versioned answer prompts (`v1` through `v5`) and the judge prompts (`judge-v1`). Their history is [`RAG_CHANGELOG.md`](RAG_CHANGELOG.md). `prompts/rag/` has no `CHANGELOG.md`. `evals/` holds `testset.json`, `labels.json`, `baseline.json`, and `baseline.source-metadata.json`. `index/`, `.cache/`, and `output/` are rebuilt locally and are not committed.
 
-# HW03
+# Agent / MCP
 
-Tool-calling agent with a shared corpus MCP server (`src/corpus_mcp`). Prefer one streamable-HTTP process so Cursor and the agent share the index: `python main.py mcp-server --http`, then `MCP_URL=http://127.0.0.1:8000/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md) `# HW03`, [`AGENTS.md`](AGENTS.md) MCP section.
+Hand-written tool-calling agent over the commercial real-estate corpus, with a shared corpus MCP server (`src/corpus_mcp`). The model calls tools in a loop (`AgentLoop`) until it answers or a limit stops it. With MCP connected, the agent routes every tool the server lists over MCP (`search_corpus`, `calculate`, `property_metrics`, and write tools when enabled) and keeps only unlisted tools local (`remember`, plus ticket/offer when the server does not expose them). Side effects go through a confirmation guard.
+
+Prefer one streamable-HTTP process so Cursor and the agent share the index: `python main.py mcp-server --http`, then `MCP_URL=http://127.0.0.1:8000/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md), [`AGENTS.md`](AGENTS.md).
+
+Eval tasks are in `evals/agent_tasks.json`; traces land under `evals/runs/<tag>/`. Agent rules for coding agents are in [`AGENTS.md`](AGENTS.md). Metrics and the first-vs-final comparison are in [`REPORT.md`](REPORT.md).
+
+## Tools
+
+| Tool | Where | Safe? | Role |
+| --- | --- | --- | --- |
+| `search_corpus` | MCP | yes | Hybrid search over the indexed docs; returns citeable hits |
+| `calculate` | MCP | yes | Ordinary arithmetic (products, sums, min/max) |
+| `property_metrics` | MCP | yes | Named CRE metrics: NOI, cap rate, cash-on-cash, equity multiple, IRR |
+| `request_more_details` | MCP* | no | Open a ticket for a missing fact; needs confirmation |
+| `submit_offer` | MCP* | no | Record an offer; needs confirmation |
+| `remember` | Local | yes | Store a lasting preference (`focus_property`, `currency_unit`, `answer_style`) |
+
+\*MCP when `ENABLE_WRITE_TOOLS=1`; otherwise Local. Model-facing descriptions live under `prompts/agent/` (system prompt + `tools-vN.json`), not in the tool modules.
+
+## Architecture
+
+```
+CLI (main.py agent / agent-eval)
+  -> app wiring (build_agent, open_mcp)
+       -> AgentLoop + Executor + Guard + Memory
+            -> LLM adapter (LiteLLM / OpenRouter)
+            -> local tools (remember; ticket/offer only if MCP does not list them)
+            -> MCP client -> corpus MCP server (search_corpus, calculate, property_metrics; write tools when enabled)
+                 -> Qdrant index (index_hw03) + policy
+  -> agent_eval (lint, score, report) reads traces only
+```
+
+Layers: `domain` (types/ports) <- `core` (loop, executor, guard, limits) ; `tools` (pure specs/logic) ; `adapters` (LLM, MCP, faults, stores) ; `app` is the only composition root. `src/corpus_mcp` is a separate deployable and does not import `src.agent`.
+
+## Run commands
+
+```powershell
+# one question (spawns stdio MCP unless MCP_URL / --mcp-url is set)
+python main.py agent --ask "What is the asking price for Johnson Creek?"
+
+# interactive REPL (same wiring)
+python main.py agent
+
+# shared HTTP MCP, then point the agent at it
+python main.py mcp-server --http
+$env:MCP_URL = "http://127.0.0.1:8000/mcp"
+python main.py agent --ask "..."
+
+# eval suite (writes evals/runs/<tag>/)
+python main.py agent-eval --tag smoke --only a01 --repeat 1
+
+# inject tool faults for resilience checks (timeout, 503, 429, schema, dupe)
+$env:FAULTS = "search_corpus:503"
+python main.py agent --ask "..."
+```
+
+`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail. Details stay in later Agent / MCP subsections (why MCP, memory, cost, Make targets).
