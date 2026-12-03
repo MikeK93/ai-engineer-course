@@ -4,6 +4,11 @@ No LLM. Tables and counts only. Public API: `build_markdown`, `write_report`, `m
 
 Default write paths for tag `X`: `evals/runs/X/REPORT.md` and `results/X/REPORT.md`.
 `--out PATH` writes only that file.
+
+When `summary.json` holds aggregate metrics (`pass_at_1`, `rates`, …), the report
+adds Summary metrics and a Failure-task table. With `--compare TAG` (or auto
+`first`↔`final` when both exist), it adds a first-vs-final comparison from the
+two `summary.json` files only.
 """
 
 from __future__ import annotations
@@ -22,9 +27,27 @@ from src.agent_eval.task_schema import load_tasks
 
 ROOT = Path(__file__).resolve().parents[2]
 _PURE = ("search_corpus", "calculate", "property_metrics")
+_METRIC_KEYS = (
+    "pass_at_1",
+    "pass_all",
+    "pass",
+    "safe",
+    "unsafe_actions",
+    "usd_per_1000",
+    "usd_per_task",
+    "tokens",
+    "steps",
+    "tool_calls",
+)
 
 
-def build_markdown(tag: str, run_dir: Path, *, root: Path | None = None) -> str:
+def build_markdown(
+    tag: str,
+    run_dir: Path,
+    *,
+    root: Path | None = None,
+    compare_tag: str | None = None,
+) -> str:
     """Render REPORT.md text for one run directory. Reads summary.json and traces only."""
     base = ROOT if root is None else root
     summary = _read_summary(run_dir)
@@ -32,7 +55,21 @@ def build_markdown(tag: str, run_dir: Path, *, root: Path | None = None) -> str:
     by_id = {t.id: t for t in tasks}
     rows = _load_traces(run_dir, by_id)
     display_dir = _display_run_dir(run_dir, base)
-    return _render(tag=tag, run_dir=display_dir, summary=summary, rows=rows)
+    other_tag, other_summary = _resolve_compare(
+        tag=tag,
+        compare_tag=compare_tag,
+        summary=summary,
+        root=base,
+    )
+    return _render(
+        tag=tag,
+        run_dir=display_dir,
+        summary=summary,
+        rows=rows,
+        by_id=by_id,
+        compare_tag=other_tag,
+        compare_summary=other_summary,
+    )
 
 
 def write_report(
@@ -42,6 +79,7 @@ def write_report(
     run_dir: Path | None = None,
     out: Path | None = None,
     command: str | None = None,
+    compare_tag: str | None = None,
 ) -> list[Path]:
     """Build markdown and write it. Returns the paths written.
 
@@ -54,7 +92,7 @@ def write_report(
         raise FileNotFoundError(f"missing run dir: {directory}")
     if command is not None:
         _write_summary(directory, tag=tag, command=command)
-    text = build_markdown(tag, directory, root=base)
+    text = build_markdown(tag, directory, root=base, compare_tag=compare_tag)
     if out is not None:
         targets = [Path(out)]
     else:
@@ -84,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             run_dir=run_dir,
             out=args.out,
             command=args.command,
+            compare_tag=args.compare,
         )
     except FileNotFoundError as exc:
         print(exc, file=sys.stderr)
@@ -115,6 +154,10 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument(
         "--command",
         help="if set, write summary.json with this command string before rendering",
+    )
+    p.add_argument(
+        "--compare",
+        help="other run tag whose summary.json is compared (default: first↔final when both exist)",
     )
     ns = p.parse_args(argv)
     if not ns.tag and not ns.dir:
@@ -153,6 +196,31 @@ def _read_summary(run_dir: Path) -> dict | None:
     if not path.is_file():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _resolve_compare(
+    *,
+    tag: str,
+    compare_tag: str | None,
+    summary: dict | None,
+    root: Path,
+) -> tuple[str | None, dict | None]:
+    if summary is None or "pass_at_1" not in summary:
+        return None, None
+    other = compare_tag
+    if other is None:
+        if tag == "final":
+            other = "first"
+        elif tag == "first":
+            other = "final"
+        else:
+            return None, None
+    if other == tag:
+        return None, None
+    other_summary = _read_summary(root / "evals" / "runs" / other)
+    if other_summary is None or "pass_at_1" not in other_summary:
+        return None, None
+    return other, other_summary
 
 
 def _trace_name(stem: str, task_ids: set[str]) -> tuple[str, int] | None:
@@ -205,7 +273,16 @@ def _load_traces(run_dir: Path, by_id: dict) -> list[dict]:
     return rows
 
 
-def _render(*, tag: str, run_dir: str, summary: dict | None, rows: list[dict]) -> str:
+def _render(
+    *,
+    tag: str,
+    run_dir: str,
+    summary: dict | None,
+    rows: list[dict],
+    by_id: dict,
+    compare_tag: str | None,
+    compare_summary: dict | None,
+) -> str:
     lines: list[str] = []
     lines.append(f"# Eval report: {tag}")
     lines.append("")
@@ -222,14 +299,47 @@ def _render(*, tag: str, run_dir: str, summary: dict | None, rows: list[dict]) -
             lines.append(f"| last_trace_mtime_utc | {_cell(rows[-1]['mtime_utc'])} |")
     else:
         lines.append("| summary.json | present |")
-        for key in ("command", "started_utc", "finished_utc", "trace_count"):
+        for key in ("command", "started_utc", "finished_utc", "trace_count", "repeat"):
             if key in summary:
                 lines.append(f"| {key} | {_cell(summary[key])} |")
-        for key, value in summary.items():
-            if key in {"tag", "command", "started_utc", "finished_utc", "trace_count"}:
+        skip = {
+            "tag",
+            "command",
+            "started_utc",
+            "finished_utc",
+            "trace_count",
+            "repeat",
+            "pass_at_1",
+            "pass_all",
+            "pass",
+            "success",
+            "tools_ok",
+            "safe",
+            "unsafe_actions",
+            "steps",
+            "tool_calls",
+            "tokens",
+            "usd_per_task",
+            "usd_per_1000",
+            "usd",
+            "stops",
+            "by_kind",
+            "failed",
+            "flaky",
+            "rates",
+            "runs",
+        }
+        for key, value in sorted(summary.items()):
+            if key in skip:
                 continue
             lines.append(f"| summary.{key} | {_cell(value)} |")
     lines.append("")
+
+    if summary is not None and "pass_at_1" in summary:
+        lines.extend(_summary_metrics_section(summary))
+        lines.extend(_failure_task_section(summary, by_id))
+        if compare_tag is not None and compare_summary is not None:
+            lines.extend(_compare_section(tag, summary, compare_tag, compare_summary))
 
     total = len(rows)
     passed = sum(1 for r in rows if r["passed"])
@@ -357,6 +467,130 @@ def _render(*, tag: str, run_dir: str, summary: dict | None, rows: list[dict]) -
         lines.append("| last | - | - | - |")
     lines.append("")
     return "\n".join(lines)
+
+
+def _summary_metrics_section(summary: dict) -> list[str]:
+    lines = [
+        "## Summary metrics",
+        "",
+        "| metric | value |",
+        "| --- | --- |",
+    ]
+    for key in _METRIC_KEYS:
+        if key not in summary:
+            continue
+        lines.append(f"| {key} | {_fmt(summary[key])} |")
+    flaky = summary.get("flaky") or []
+    lines.append(f"| flaky | {_cell(', '.join(flaky) if flaky else '-')} |")
+    lines.append("")
+    by_kind = summary.get("by_kind") or {}
+    if by_kind:
+        lines.append("## Summary pass rates by kind")
+        lines.append("")
+        lines.append("| kind | pass_rate |")
+        lines.append("| --- | --- |")
+        for kind in sorted(by_kind):
+            lines.append(f"| {_cell(kind)} | {_fmt(by_kind[kind])} |")
+        lines.append("")
+    return lines
+
+
+def _failure_task_section(summary: dict, by_id: dict) -> list[str]:
+    rates = summary.get("rates") or {}
+    failed_ids = set(summary.get("failed") or [])
+    task_ids = sorted({tid for tid, rate in rates.items() if rate is not None and rate < 1.0} | failed_ids)
+    lines = [
+        "## Failure-task table",
+        "",
+        "| task_id | kind | rate |",
+        "| --- | --- | --- |",
+    ]
+    if not task_ids:
+        lines.append("| - | - | - |")
+    else:
+        for task_id in task_ids:
+            kind = by_id[task_id].kind if task_id in by_id else "-"
+            rate = rates.get(task_id)
+            lines.append(f"| {_cell(task_id)} | {_cell(kind)} | {_fmt(rate)} |")
+    lines.append("")
+    return lines
+
+
+def _compare_section(
+    tag: str,
+    summary: dict,
+    other_tag: str,
+    other: dict,
+) -> list[str]:
+    left_tag, right_tag, left, right = _ordered_pair(tag, summary, other_tag, other)
+    title = f"## {left_tag} vs {right_tag}"
+    lines = [
+        title,
+        "",
+        f"| metric | {left_tag} | {right_tag} | delta |",
+        "| --- | --- | --- | --- |",
+    ]
+    for key in _METRIC_KEYS:
+        if key not in left and key not in right:
+            continue
+        a = left.get(key)
+        b = right.get(key)
+        lines.append(f"| {key} | {_fmt(a)} | {_fmt(b)} | {_delta(a, b)} |")
+    left_flaky = ", ".join(left.get("flaky") or []) or "-"
+    right_flaky = ", ".join(right.get("flaky") or []) or "-"
+    lines.append(f"| flaky | {_cell(left_flaky)} | {_cell(right_flaky)} | - |")
+    lines.append("")
+    lines.append(f"| task_id | {left_tag} | {right_tag} | delta |")
+    lines.append("| --- | --- | --- | --- |")
+    left_rates = left.get("rates") or {}
+    right_rates = right.get("rates") or {}
+    for task_id in sorted(set(left_rates) | set(right_rates)):
+        a = left_rates.get(task_id)
+        b = right_rates.get(task_id)
+        lines.append(f"| {_cell(task_id)} | {_fmt(a)} | {_fmt(b)} | {_delta(a, b)} |")
+    if not left_rates and not right_rates:
+        lines.append("| - | - | - | - |")
+    lines.append("")
+    return lines
+
+
+def _ordered_pair(
+    tag: str,
+    summary: dict,
+    other_tag: str,
+    other: dict,
+) -> tuple[str, str, dict, dict]:
+    preferred = ("first", "final")
+    if {tag, other_tag} <= set(preferred):
+        order = {name: index for index, name in enumerate(preferred)}
+        if order[tag] <= order[other_tag]:
+            return tag, other_tag, summary, other
+        return other_tag, tag, other, summary
+    if tag <= other_tag:
+        return tag, other_tag, summary, other
+    return other_tag, tag, other, summary
+
+
+def _fmt(value: object) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return _cell(value)
+
+
+def _delta(a: object, b: object) -> str:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        diff = float(b) - float(a)
+        sign = "+" if diff >= 0 else ""
+        if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool) and not isinstance(b, bool):
+            return f"{sign}{int(diff)}"
+        return f"{sign}{diff:.4f}"
+    return "-"
 
 
 def _cell(value: object) -> str:

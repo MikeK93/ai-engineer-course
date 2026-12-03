@@ -284,6 +284,8 @@ def cmd_agent_report(args):
         argv.extend(["--out", str(args.out)])
     if args.command:
         argv.extend(["--command", args.command])
+    if getattr(args, "compare", None):
+        argv.extend(["--compare", args.compare])
     raise SystemExit(agent_report(argv))
 
 
@@ -681,6 +683,10 @@ def main():
     p.add_argument(
         "--command",
         help="if set, write summary.json with this command string before rendering",
+    )
+    p.add_argument(
+        "--compare",
+        help="other run tag to compare via summary.json (default: first↔final when both exist)",
     )
     p.set_defaults(fn=cmd_agent_report)
 
