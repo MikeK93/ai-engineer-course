@@ -292,11 +292,16 @@ python main.py agent --ask "..."
 python main.py agent-eval --tag smoke --only a01 --repeat 1
 
 # inject tool faults for resilience checks (timeout, 503, 429, schema, dupe)
+# FAULTS=search_corpus:503 python main.py agent --ask "..."   # POSIX
 $env:FAULTS = "search_corpus:503"
 python main.py agent --ask "..."
+
+# lint tasks; write REPORT.md from a run tag
+python main.py agent-lint
+python main.py agent-report --tag final
 ```
 
-`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail.
+`FAULTS=` is a comma-separated list of fault names or `tool:fault` (example: `FAULTS=search_corpus:503`). Optional `FAULT_FIRST_N` limits how many matching calls fail.
 
 ## Memory
 
@@ -369,3 +374,14 @@ So about **$1.32 per 1000 requests** on that final run.
 | `make poisoned` | ingest + chunk + index for `index_hw03` | Does not rewrite `data/chunks.jsonl` or `index/`. |
 
 Earlier sections above still say `make run` calls `rag-all`; that is superseded here: `make run` is the agent, and `make rag-all` is the RAG pipeline.
+
+## Links
+
+| What | Where |
+| --- | --- |
+| Metrics / first vs final | [`REPORT.md`](REPORT.md) (`# HW03: Agent system`), also [`results/final/REPORT.md`](results/final/REPORT.md) |
+| First eval run | [`evals/runs/first/`](evals/runs/first/) (`summary.json` + traces; local, gitignored) |
+| Final eval run | [`evals/runs/final/`](evals/runs/final/) (`summary.json` + traces; local, gitignored) |
+| Eval tasks | [`evals/agent_tasks.json`](evals/agent_tasks.json) |
+| Prompt history | [`prompts/agent/CHANGELOG.md`](prompts/agent/CHANGELOG.md) |
+| Agent coding rules | [`AGENTS.md`](AGENTS.md) |
