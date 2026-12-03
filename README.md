@@ -290,4 +290,16 @@ $env:FAULTS = "search_corpus:503"
 python main.py agent --ask "..."
 ```
 
-`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail. Details stay in later Agent / MCP subsections (why MCP, memory, cost, Make targets).
+`FAULTS` is a comma-separated list of fault names or `tool:fault`. Optional `FAULT_FIRST_N` limits how many matching calls fail. Details stay in later Agent / MCP subsections (why MCP, memory, cost).
+
+## Commands
+
+| Target | Runs | Notes |
+| --- | --- | --- |
+| `make run` | `python main.py agent` | Agent REPL; one-shot with `ASK="…"`. |
+| `make rag-all` | `python main.py rag-all` | Ingest → chunk → index → retrieval eval → answer eval. |
+| `make extract` | block-1 extraction golden run | Structured extraction recipe (unchanged). |
+| `make agent-eval` | `python main.py agent-eval` | Optional `ONLY=`, `REPEAT=`, `TAG=`. |
+| `make poisoned` | ingest + chunk + index for `index_hw03` | Does not rewrite `data/chunks.jsonl` or `index/`. |
+
+Earlier sections above still say `make run` calls `rag-all`; that is superseded here: `make run` is the agent, and `make rag-all` is the RAG pipeline.
