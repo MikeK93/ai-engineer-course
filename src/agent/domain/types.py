@@ -70,4 +70,5 @@ class Limits(BaseModel):
     max_tokens: int = 20_000
     max_usd: float = 0.01
     max_seconds: float = 60
+    max_call_seconds: float = 15
     max_repeats: int = 2

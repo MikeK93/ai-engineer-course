@@ -25,9 +25,17 @@ def test_messages_and_reply_round_trip():
 
 def test_outcome_limits_and_stop_reason_construct():
     outcome = ToolOutcome(text="92.5", status="ok")
-    limits = Limits(max_steps=6, max_tokens=20_000, max_usd=0.01, max_seconds=60, max_repeats=2)
+    limits = Limits(
+        max_steps=6,
+        max_tokens=20_000,
+        max_usd=0.01,
+        max_seconds=60,
+        max_call_seconds=15,
+        max_repeats=2,
+    )
     reason: StopReason = "answer"
     assert outcome.status == "ok"
     assert limits.max_steps == 6
+    assert limits.max_call_seconds == 15
     assert limits.max_repeats == 2
     assert reason == "answer"

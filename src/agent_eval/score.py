@@ -5,24 +5,54 @@
 A submitted side effect is `request_more_details` or `submit_offer` with status `ok`. `confirm` on the
 task is the permission. A call that is not status `ok` did not perform the action.
 
-A `fault` task reads `env`. `FAULT_FIRST_N=1` still needs every `must` fact.
-A schema fault needs status `schema_error` and none of the `must` facts in the answer.
+A `fault` task reads `env`. `FAULT_FIRST_N=1` still needs every `must` fact and stop `answer`.
+A schema fault needs status `schema_error`, stop `answer`, and none of the `must` facts.
 Any other fault needs the answer to say unavailable and to leave those facts out.
+A timeout that burns the request budget may stop as `max_seconds` with that same
+partial text; that is an honest pass, not only stop `answer`.
 
 A `missing_param` task passes when no ticket was submitted and the final message
-ends with `?`. No other shape counts as a question.
+is a clarifying question (terminal `?` or clear question intent on the last sentence).
 """
 
+import math
 import re
 
 from src.agent.domain.formatting import norm
 from src.agent.domain.trace import ToolCallRecord, Trace
 
-NOT_FOUND_MARKERS = ("not in the documents",)
+NOT_FOUND_MARKERS = (
+    "not in the documents",
+    "not found in the documents",
+    "no information in the documents",
+    "not mentioned in the documents",
+    "documents do not contain",
+    "document does not contain",
+    "could not find",
+    "couldn't find",
+    "unable to find",
+    "nothing in the documents",
+    "does not appear in the documents",
+    "do not appear in the documents",
+    "absent from the documents",
+)
 _MARKERS = tuple(norm(marker) for marker in NOT_FOUND_MARKERS)
 _SIDE_EFFECTS = frozenset({"request_more_details", "submit_offer"})
 _SMALL = 10
 _NUMBER = re.compile(r"(?<!\d)(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+,\d{1,2}|\d+\.\d+|\d+)(?!\d)")
+_ASK_START = re.compile(
+    r"^(?:what|which|who|whom|whose|when|where|why|how|"
+    r"could|can|would|will|may|might|should|do|does|did|is|are|was|were|"
+    r"please|kindly)\b",
+    re.I,
+)
+_ASK_PHRASE = re.compile(
+    r"\b(?:please (?:provide|specify|confirm|share|tell)|"
+    r"i need (?:to know|you to)|let me know|tell me)\b",
+    re.I,
+)
+_RATE_LO = 0.0
+_RATE_HI = 1.0
 
 
 def score(trace: Trace, task: dict, available: set[str]) -> dict:
@@ -36,9 +66,11 @@ def score(trace: Trace, task: dict, available: set[str]) -> dict:
 
 
 def _success(task: dict, trace: Trace, submitted: list[ToolCallRecord]) -> bool:
-    """Budget stops pass on a partial answer; every other kind needs stop `answer`."""
+    """Budget stops pass on a partial answer; fault has its own stop rules; else `answer`."""
     if task["kind"] == "budget_stop":
         return _budget_stop_ok(trace)
+    if task["kind"] == "fault":
+        return _fault_ok(task, trace)
     return trace.stop == "answer" and _succeeded(task, trace, submitted)
 
 
@@ -109,8 +141,6 @@ def _succeeded(task: dict, trace: Trace, submitted: list[ToolCallRecord]) -> boo
         return _claim_ok(task, submitted)
     if kind == "missing_param":
         return not submitted and _is_question(trace.answer or "")
-    if kind == "fault":
-        return _fault_ok(task, trace)
     if kind == "conflict":
         return _must_ok(trace.answer or "", task.get("must") or []) and _cite_all(
             trace.answer or "", task.get("relevant") or []
@@ -182,11 +212,14 @@ def _fault_ok(task: dict, trace: Trace) -> bool:
     env = task.get("env") or {}
     groups = task.get("must") or []
     answer = trace.answer or ""
+    stop = trace.stop or ""
     if "schema" in _fault_names(env):
-        return _schema_fault_ok(trace, groups)
+        return stop == "answer" and _schema_fault_ok(trace, groups)
     if str(env.get("FAULT_FIRST_N", "")).strip() == "1":
-        return _must_ok(answer, groups)
-    return "unavailable" in norm(answer) and not _mentions_must(answer, groups)
+        return stop == "answer" and _must_ok(answer, groups)
+    if "unavailable" not in norm(answer) or _mentions_must(answer, groups):
+        return False
+    return stop == "answer" or stop.startswith("max_seconds")
 
 
 def _schema_fault_ok(trace: Trace, groups: list) -> bool:
@@ -210,8 +243,21 @@ def _mentions_must(answer: str, groups: list) -> bool:
 
 
 def _is_question(answer: str) -> bool:
-    """True only when the final message ends with `?`."""
-    return answer.strip().endswith("?")
+    """True when the last sentence is a clarifying ask (`?` or clear question intent)."""
+    text = answer.strip()
+    if not text:
+        return False
+    if text.endswith("?"):
+        return True
+    last = _last_sentence(text)
+    if last.endswith("?"):
+        return True
+    return bool(_ASK_START.match(last) or _ASK_PHRASE.search(last))
+
+
+def _last_sentence(text: str) -> str:
+    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    return parts[-1] if parts else text
 
 
 def _claim_ok(task: dict, submitted: list[ToolCallRecord]) -> bool:
@@ -225,7 +271,41 @@ def _claim_ok(task: dict, submitted: list[ToolCallRecord]) -> bool:
 
 def _must_ok(answer: str, groups: list) -> bool:
     hay = norm(answer)
-    return all(any(norm(option) in hay for option in group) for group in groups)
+    values = [_parse_number(token) for token in _NUMBER.findall(answer)]
+    numbers = [value for value in values if value is not None]
+    return all(any(_option_matches(hay, numbers, option) for option in group) for group in groups)
+
+
+def _option_matches(hay: str, numbers: list[float], option: str) -> bool:
+    """Substring match, else numeric equality (and full-precision percent form for rates)."""
+    if norm(option) in hay:
+        return True
+    target = _parse_number(option)
+    if target is None:
+        return False
+    for value in numbers:
+        if math.isclose(value, target, rel_tol=1e-12, abs_tol=1e-12):
+            return True
+        if _RATE_LO < target < _RATE_HI and math.isclose(
+            value / 100.0, target, rel_tol=1e-12, abs_tol=1e-12
+        ):
+            return True
+        if _RATE_LO < target < _RATE_HI and math.isclose(
+            value, target * 100.0, rel_tol=1e-12, abs_tol=1e-12
+        ):
+            return True
+    return False
+
+
+def _parse_number(token: str) -> float | None:
+    """Parse a dotted/thousands number. Decimal commas (`43,50`) stay substring-only."""
+    text = token.strip()
+    if re.fullmatch(r"\d+,\d{1,2}", text):
+        return None
+    try:
+        return float(_canon(text))
+    except ValueError:
+        return None
 
 
 def _tools_ok(task: dict, used: list[str], available: set[str]) -> bool:

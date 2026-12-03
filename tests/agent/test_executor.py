@@ -145,6 +145,38 @@ def test_sleeping_tool_times_out_inside_the_deadline():
     assert elapsed < 1.5
 
 
+def test_max_call_seconds_caps_each_timeout_attempt():
+    """A timeout fault sleeps past the call budget, not the whole request deadline."""
+    deadlines: list[float] = []
+    slept: list[float] = []
+
+    class Spy(FaultyTools):
+        def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+            deadlines.append(deadline)
+            return super().call(name, args, deadline)
+
+    tools = Spy(
+        OkTools(),
+        parse_faults({"FAULTS": "timeout"}),
+        FrozenClock(0.0),
+        sleep=slept.append,
+    )
+    executor = Executor(
+        {"search_corpus": NoArgs},
+        tools,
+        FrozenClock(0.0),
+        deadline=60,
+        max_call_seconds=0.2,
+        retry=RetryPolicy({"search_corpus": True}, sleep=lambda _d: None, jitter=lambda: 0.0),
+    )
+    outcome, attempts = executor.execute(_call("search_corpus", "{}"))
+    assert outcome.status == "error"
+    assert "unavailable" in outcome.text
+    assert len(attempts) == 3
+    assert deadlines == [0.2, 0.2, 0.2]
+    assert slept == [0.201, 0.201, 0.201]
+
+
 class Hit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

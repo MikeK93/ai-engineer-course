@@ -413,6 +413,7 @@ def build_agent(
             FaultyTools(tools, parse_faults(env), timer),
             timer,
             deadline=timer.now() + caps.max_seconds,
+            max_call_seconds=caps.max_call_seconds,
             retry=RetryPolicy({spec.name: spec.safe for spec in listed}),
             guard=guard,
             untrusted={spec.name for spec in listed if spec.untrusted},

@@ -42,6 +42,38 @@ def test_the_default_index_is_under_the_repo_not_the_working_directory(monkeypat
     assert IndexPaths().index == ROOT / "index"
 
 
+def test_index_hw03_pairs_with_poisoned_chunks_by_default():
+    from src.corpus_mcp.index_backend import index_paths_for
+
+    paths = index_paths_for(ROOT / "index_hw03")
+    assert paths.index == ROOT / "index_hw03"
+    assert paths.chunks == ROOT / "data" / "poisoned" / "chunks.jsonl"
+
+
+def test_explicit_chunks_override_the_poisoned_default(tmp_path):
+    from src.corpus_mcp.index_backend import index_paths_for
+
+    custom = tmp_path / "chunks.jsonl"
+    paths = index_paths_for(ROOT / "index_hw03", chunks=custom)
+    assert paths.chunks == custom
+
+
+def test_hw02_index_keeps_default_chunks():
+    from src.corpus_mcp.index_backend import index_paths_for
+
+    paths = index_paths_for(ROOT / "index")
+    assert paths.chunks == IndexPaths().chunks
+
+
+def test_corpus_chunks_env_overrides_poisoned_default(tmp_path):
+    from src.corpus_mcp.index_backend import index_paths_for
+
+    custom = tmp_path / "alt.jsonl"
+    paths = index_paths_for(ROOT / "index_hw03", env={"CORPUS_CHUNKS": str(custom)})
+    assert paths.chunks == custom
+
+
+
 def test_a_relative_index_dir_is_resolved_against_the_repo(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(IndexUnavailable) as err:

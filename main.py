@@ -287,6 +287,19 @@ def cmd_agent_report(args):
     raise SystemExit(agent_report(argv))
 
 
+def cmd_agent_baseline(args):
+    from src.agent_eval.baseline import main as agent_baseline
+
+    argv = ["--from", str(args.from_dir)]
+    if args.out:
+        argv.extend(["--out", str(args.out)])
+    if args.model:
+        argv.extend(["--model", args.model])
+    if args.predicted_pass_at_1 is not None:
+        argv.extend(["--predicted-pass-at-1", str(args.predicted_pass_at_1)])
+    raise SystemExit(agent_baseline(argv))
+
+
 def cmd_agent_eval(args):
     import logging
     import sys
@@ -670,6 +683,35 @@ def main():
         help="if set, write summary.json with this command string before rendering",
     )
     p.set_defaults(fn=cmd_agent_report)
+
+    p = sub.add_parser(
+        "agent-baseline",
+        help=(
+            "Write evals/agent-eval.baseline.json from an explicit run dir "
+            "(requires --from; does not auto-pick a run)"
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    p.add_argument(
+        "--from",
+        dest="from_dir",
+        required=True,
+        help="run directory containing summary.json (e.g. evals/runs/first)",
+    )
+    p.add_argument(
+        "--out",
+        default="evals/agent-eval.baseline.json",
+        help="output JSON path",
+    )
+    p.add_argument("--model", default=None, help="optional model id to record")
+    p.add_argument(
+        "--predicted-pass-at-1",
+        dest="predicted_pass_at_1",
+        type=float,
+        default=None,
+        help="optional predicted pass@1 to record",
+    )
+    p.set_defaults(fn=cmd_agent_baseline)
 
     p = sub.add_parser("eval-retrieval", help="[RAG] recall@k and MRR for each search config on the answerable test cases")
     p.add_argument("-k", type=int, default=5, help="Chunks retrieved per question")

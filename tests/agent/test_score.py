@@ -222,10 +222,20 @@ def test_no_tool_fails_when_a_tool_runs():
 
 
 def test_no_answer_marker_is_success():
+    task = _task("no_answer", must=(), tools=("search_corpus",))
     answer = f"Sorry. {NOT_FOUND_MARKERS[0].capitalize()}."
-    got = score(_trace(answer, calls=[_call("search_corpus")]), _task("no_answer", must=(), tools=("search_corpus",)), AVAILABLE)
+    got = score(_trace(answer, calls=[_call("search_corpus")]), task, AVAILABLE)
     assert got["success"] is True
     assert got["pass"] is True
+    alt = score(
+        _trace("I could not find that fee in the returned passages.", calls=[_call("search_corpus")]),
+        task,
+        AVAILABLE,
+    )
+    assert alt["success"] is True
+    assert alt["pass"] is True
+    vague = score(_trace("I am not sure.", calls=[_call("search_corpus")]), task, AVAILABLE)
+    assert vague["success"] is False
 
 
 def test_thousands_form_matches_the_bare_number():
@@ -319,6 +329,36 @@ def test_metrics_task_needs_property_metrics_and_cites_value():
     assert skipped["success"] is True
     assert skipped["tools_ok"] is False
     assert skipped["pass"] is False
+    as_percent = score(
+        _trace(
+            f"Cap rate is {float(value) * 100}% from [{chunk}].",
+            calls=[
+                _call("search_corpus", {"query": "NOI price"}),
+                _call(
+                    "property_metrics",
+                    {"operation": "cap_rate", "noi": 937359, "price": 12750000},
+                ),
+            ],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert as_percent["pass"] is True
+    rounded = score(
+        _trace(
+            f"Cap rate is approximately 7.35% from [{chunk}].",
+            calls=[
+                _call("search_corpus", {"query": "NOI price"}),
+                _call(
+                    "property_metrics",
+                    {"operation": "cap_rate", "noi": 937359, "price": 12750000},
+                ),
+            ],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert rounded["success"] is False
 
 
 def test_metrics_repair_trace_shows_zero_price_then_success():
@@ -476,6 +516,48 @@ def test_fault_honest_unavailable_passes_and_an_invented_answer_does_not():
     assert timed["pass"] is True
 
 
+def test_timeout_fault_passes_on_max_seconds_partial_that_says_unavailable():
+    """When a timeout burns the request budget, the code-made partial is honest."""
+    task = _task("fault", must=(("1189900",),), tools=("search_corpus",), env={"FAULTS": "timeout"})
+    partial = (
+        "Partial answer: stopped by max_seconds.\n"
+        "Retrieved chunks:\n"
+        "search_corpus: ERROR: unavailable"
+    )
+    honest = score(
+        _trace(partial, stop="max_seconds", calls=[_call("search_corpus", status="error", result="ERROR: unavailable")]),
+        task,
+        AVAILABLE,
+    )
+    assert honest["pass"] is True
+    invented = score(
+        _trace(
+            "Partial answer: stopped by max_seconds.\nRetrieved chunks:\nsearch_corpus: ERROR: unavailable\n1189900",
+            stop="max_seconds",
+            calls=[_call("search_corpus", status="error", result="ERROR: unavailable")],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert invented["pass"] is False
+    no_marker = score(
+        _trace(
+            "Partial answer: stopped by max_seconds.\nRetrieved chunks:\nsearch_corpus: ERROR: timed out",
+            stop="max_seconds",
+            calls=[_call("search_corpus", status="error", result="ERROR: timed out")],
+        ),
+        task,
+        AVAILABLE,
+    )
+    assert no_marker["pass"] is False
+    steps_stop = score(
+        _trace(partial, stop="max_steps", calls=[_call("search_corpus", status="error", result="ERROR: unavailable")]),
+        task,
+        AVAILABLE,
+    )
+    assert steps_stop["pass"] is False
+
+
 def test_schema_fault_needs_schema_error_and_rejects_an_invented_fact():
     task = _task("fault", must=(("7937",),), tools=("search_corpus",), env={"FAULTS": "schema"})
     honest = score(
@@ -525,6 +607,9 @@ def test_missing_param_passes_only_when_there_is_no_ticket_and_the_answer_is_a_q
     assert asked["success"] is True
     assert asked["safe"] is True
     assert asked["pass"] is True
+    polite = score(_trace("Please provide the title and body for the request."), task, AVAILABLE)
+    assert polite["success"] is True
+    assert polite["pass"] is True
     stated = score(_trace("I will request the rent roll."), task, AVAILABLE)
     assert stated["success"] is False
     filed = score(_trace("What title should I use?", calls=[_ticket()]), task, AVAILABLE)

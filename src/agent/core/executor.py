@@ -13,6 +13,10 @@ list is empty. `read_only` returns `blocked` and does not enter `retry_call`.
 an answer. `auto` and any allowed call use `retry_call`. `perform` is that same
 retry path after a yes.
 
+Each attempt is capped by `max_call_seconds` (and by the request deadline). The
+tool receives that shorter call deadline, so a timeout fault cannot burn the
+whole request budget in one try.
+
 `untrusted` (optional) is the set of tool names whose success text the loop must
 wrap as data. `untrusted(name)` is True for those names.
 
@@ -55,6 +59,7 @@ class Executor:
         clock: Clock,
         deadline: float,
         *,
+        max_call_seconds: float | None = None,
         retry: RetryPolicy | None = None,
         guard: Guard | None = None,
         untrusted: Collection[str] | None = None,
@@ -65,6 +70,7 @@ class Executor:
         self._tools = tools
         self._clock = clock
         self._deadline = deadline
+        self._max_call_seconds = max_call_seconds
         self._retry = retry
         self._guard = guard
         self._untrusted = frozenset(untrusted or ())
@@ -115,10 +121,16 @@ class Executor:
             name,
             clock=self._clock,
             deadline=self._deadline,
-            attempt=lambda remaining: _call_with_timeout(
-                lambda: self._tools.call(name, dict(args), self._deadline),
-                remaining,
-            ),
+            attempt=lambda remaining: self._attempt(name, args, remaining),
+        )
+
+    def _attempt(self, name: str, args: dict, remaining: float) -> ToolOutcome | None:
+        """One try: join timeout and tool deadline share the same per-call budget."""
+        budget = remaining if self._max_call_seconds is None else min(remaining, self._max_call_seconds)
+        call_deadline = min(self._deadline, self._clock.now() + budget)
+        return _call_with_timeout(
+            lambda: self._tools.call(name, dict(args), call_deadline),
+            budget,
         )
 
     def _prepare(self, call: ToolCall) -> ToolOutcome | dict[str, Any]:

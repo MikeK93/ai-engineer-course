@@ -263,3 +263,40 @@ def test_v5_submit_offer_asks_when_fields_are_missing_and_v4_is_unchanged():
     assert "v5" in changelog
     assert "submit_offer" in changelog
 
+
+def test_v8_system_requires_exact_tool_digits_question_mark_and_not_found_marker():
+    system = (ROOT / "prompts" / "agent" / "v8" / "system.txt").read_text(encoding="utf-8")
+    folded = " ".join(system.lower().split())
+    assert "exactly as printed" in folded or "paste that tool return text" in folded
+    assert "question mark" in folded
+    assert "not in the documents" in folded
+    assert load_descriptions("v8") == load_descriptions("v6")
+    changelog = (ROOT / "prompts" / "agent" / "CHANGELOG.md").read_text(encoding="utf-8").lower()
+    assert "v8" in changelog
+    assert "not in the documents" in changelog
+
+
+def test_v9_system_softens_eval_shaped_rules_and_is_latest():
+    from src.agent.app.wiring import _latest_prompt
+
+    system = (ROOT / "prompts" / "agent" / "v9" / "system.txt").read_text(encoding="utf-8")
+    folded = " ".join(system.lower().split())
+    assert "same numeric value" in folded
+    assert "silently round" in folded or "do not silently round" in folded
+    assert "clarifying question" in folded
+    assert "question mark" not in folded
+    assert "not in the documents" in folded
+    assert "exactly:" not in folded
+    assert "at most 2" not in folded
+    assert "runtime" in folded or "limit stops you" in folded
+    assert "plain language" in folded or "capabilities" in folded
+    assert "tool registry" in folded or "parameter schemas" in folded
+    v9 = load_descriptions("v9")
+    assert "later instruction" not in json.dumps(v9).lower()
+    assert "after the user asked" in v9["request_more_details"]["params"]["title"].lower()
+    assert "after the user asked" in v9["submit_offer"]["params"]["property"].lower()
+    changelog = (ROOT / "prompts" / "agent" / "CHANGELOG.md").read_text(encoding="utf-8").lower()
+    assert "v9" in changelog
+    assert "product" in changelog and "eval" in changelog
+    assert _latest_prompt() == "v9"
+
