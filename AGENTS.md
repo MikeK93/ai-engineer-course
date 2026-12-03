@@ -5,10 +5,10 @@ Coding agents follow these rules. Each rule names the check that proves it.
 ## Principles
 
 - SOLID and clean architecture: domain and core do not know the LLM client, MCP, or storage. Adapters sit at the edge. `app` is the only composition root.
-- KISS and YAGNI. Do not add a function, flag, or package member that no test and no caller uses. The Phase 0 packages are empty on purpose; the architecture test is the caller.
-- Deep modules. A public function hides the work. Targets for later phases: `Executor.execute(call) -> ToolOutcome` and `AgentLoop.run(question, session) -> Trace`. Do not add a wrapper that only forwards its arguments.
+- KISS and YAGNI. Do not add a function, flag, or package member that no test and no caller uses. The architecture test is the caller.
+- Deep modules. A public function hides the work. Deep surfaces already in tree: `Executor.execute(call) -> ToolOutcome` and `AgentLoop.run(question, session) -> Trace`. Do not add a wrapper that only forwards its arguments.
 - No port without a second implementation or a test double.
-- One task, one concern, about 150 changed lines. Do not start a later phase inside a Phase 0 change. Do not implement the agent loop in Phase 0.
+- One task, one concern, about 150 changed lines.
 
 ## Layout
 
@@ -21,7 +21,7 @@ src/agent/app/        composition root and CLI. the only layer that wires every 
 src/agent_eval/       runner, scorer, lint, report. imports domain and core, not adapters.
 ```
 
-`src/agent_eval` is outside the Phase 0 scan. When it gains modules, extend `tests/agent/test_architecture.py` so it cannot import adapters.
+`src/agent_eval` must not import adapters; extend `tests/agent/test_architecture.py` when that package grows.
 
 ## Dependency rule
 
@@ -46,25 +46,34 @@ Forbidden, and failed by that test:
 - tools import `src.agent.core`
 - adapters import `src.agent.app` or `src.agent_eval`
 
-Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.rag` from anywhere else while waiting for that tighter check.
+`src.rag` is allowed only in `src/agent/adapters/corpus_search.py` (until removed) and `src/corpus_mcp/index_backend.py`. Enforced by `tests/agent/test_rag_imports.py`.
 
 ## Checkable rules
 
-- Never `print()` in the MCP server. Stdout is the protocol. Logs go to stderr. The Phase 5 stdio test fails if a `print(` is added. Until that test exists, do not add one under `src/agent/adapters/`.
+- Never `print()` in the MCP server. Stdout is the protocol. Logs go to stderr. Stdio tests fail if a `print(` is added under the server; do not add one under `src/agent/adapters/` either.
 - Side effects only via the guard in `src/agent/core`. A sentence in the system prompt is not a guard. A side-effect test must fail if the guard call is removed.
-- Descriptions in `prompts/agent/`, with a version in the path and an entry in `prompts/agent/CHANGELOG.md`. Do not put the model-facing description string in a tool module.
-- Runs go to `evals/runs/<tag>/`. Do not write traces under `output/` (gitignored) or the repo root. `index_hw03/` is gitignored; `evals/runs/` is gitignored (local traces). Deterministic eval reports that should be kept live under `results/<tag>/REPORT.md` (same convention as HW01 `results/<run_id>/`).
+- Descriptions in `prompts/agent/` (and `prompts/mcp/` for the server), with a version in the path and a changelog entry. Do not put the model-facing description string in a tool module.
+- Runs go to `evals/runs/<tag>/`. Do not write traces under `output/` (gitignored) or the repo root. `index_hw03/` is gitignored; `evals/runs/` is gitignored (local traces). Deterministic eval reports that should be kept live under `results/<tag>/REPORT.md`.
 - `make run` is the agent (`python main.py agent`). The RAG pipeline is `make rag-all` (`python main.py rag-all`).
-- Do not edit existing HW01 or HW02 text in `README.md` or `REPORT.md`. Later HW03 docs are appended under a `# HW03` heading.
+- Do not edit existing extraction/RAG text above `# Agent / MCP` in `README.md` or the older sections of `REPORT.md`. Append agent docs under `# Agent / MCP` (and REPORT under its agent heading).
 - Keys only in `.env`. `.env.example` keeps placeholders such as `<REPLACE_ME>`. `git ls-files .env` must be empty. Key scan (Google Maps key prefix / long `sk-` tokens): `git grep -nE "AIzaSy|sk-[A-Za-z0-9]{20}" -- ":!*.jsonl" ":!*.pdf" ":!data/" ":!AGENTS.md" ":!REFLECTION_NOTES.md"` must print nothing. Scraped `data/` and binary PDFs are excluded; HTML `mapToken` values use `<REPLACE_ME>`.
+
+## Tools
+
+Default MCP list (server): `search_corpus`, `calculate`, `property_metrics`. With `ENABLE_WRITE_TOOLS=1` and `ROLE=writer`, also `request_more_details` and `submit_offer`. Local-only: `remember` (and ticket/offer when the server does not list them).
 
 ## Commands
 
+- Agent REPL / one-shot: `make run` or `python main.py agent` (`ASK="…"` / `--ask`)
+- RAG pipeline: `make rag-all` or `python main.py rag-all`
+- Poisoned index: `make poisoned`
+- MCP server: `python main.py mcp-server` (stdio) or `python main.py mcp-server --http`
+- Eval: `python main.py agent-eval` (`--only`, `--repeat`, `--tag`); `make agent-eval`
+- Lint tasks: `python main.py agent-lint`
+- Report: `python main.py agent-report --tag <tag>` → `evals/runs/<tag>/REPORT.md` and `results/<tag>/REPORT.md` (`--out PATH` for one file)
 - Agent tests: `pytest tests/agent -q`
 - Architecture: `pytest tests/agent/test_architecture.py -q`
-- HW02 regression (must stay at the Phase 0 baseline): `pytest tests/rag tests/rag_eval -q`
-- Import check for the skeleton: `python -c "import src.agent.core, src.agent.domain"`
-- Eval report: `python main.py agent-report --tag <tag>` writes `evals/runs/<tag>/REPORT.md` and `results/<tag>/REPORT.md` (committed under `results/`; `evals/runs/` stays gitignored). `--out PATH` writes a single file.
+- RAG regression: `pytest tests/rag tests/rag_eval -q`
 
 ## Working protocol
 
@@ -85,37 +94,9 @@ Phase 5 narrows `src.rag` further (only the corpus adapter). Do not import `src.
 - Cursor remote config uses `"url"` (not stdio): see `.cursor/mcp.json.example`.
 - Server descriptions live in `prompts/mcp/` (version in the filename, changelog in `prompts/mcp/CHANGELOG.md`). This is an allowed exception to "descriptions in `prompts/agent/`".
 - Side-effect tools only on the server, with server-owned confirmation and a role check; descriptions in `prompts/mcp/`. When the server lists a write tool, the agent omits its local copy and marks it `confirmed_by_server` so the guard does not double-ask; CLI and eval answer through the MCP client's elicitation callback.
-- src.rag is allowed only in src/agent/adapters/corpus_search.py (until Phase 5 removes it) and src/corpus_mcp/index_backend.py. Enforced by `tests/agent/test_rag_imports.py`.
 - `src/contracts/` is a neutral layer shared by the agent and the server: stdlib and pydantic only (`SearchHit`, `format_hits`). domain, core, tools, adapters and `src/corpus_mcp` may import it. `tests/corpus_mcp/test_contracts.py` checks it.
 - Server layout: `config.py` (frozen `Config` read once in `main`), `policy.py` (pure access rule, no `mcp` import), `server.py` (composition root, `serve`), `index_backend.py`. The fake backend is test-only: `tests/corpus_mcp/fake_server.py`; production code has no fake mode.
 
-## Poisoned corpus build (P6.1 spike, 01.12)
+## Poisoned corpus
 
-Goal: search real docs **plus** injection/conflict/internal fixtures without rewriting HW02 `data/chunks.jsonl` or `index/`.
-
-### What already works (no code change)
-
-- `load_catalog(meta_path, data_dir)` with a redirected tree: `IngestPaths(data=<root>, doc_meta=<root>/doc_meta.yaml)` resolves `html/*.html` under that root. Spike: temp root + `doc_type: other` → `html__spike-doc`.
-- `IndexPaths(chunks=..., index=...)` redirects freely in code (`CORPUS_INDEX_DIR` already opens a non-default index on the MCP server).
-- `ingest --out DIR` redirects **outputs only** (`md/`, manifests, audit). Inputs stay default `data/` + `data/doc_meta.yaml`.
-- `chunk --out DIR` redirects **chunk outputs only**. Reads default `data/md/`.
-- `index` CLI: **no** `--chunks` / `--index` flags (always `IndexPaths()` defaults).
-
-### Gaps to close in P6.5
-
-- No multi-source ingest: cannot pass `data,data/poisoned` today.
-- No CLI to point ingest/chunk at alternate **inputs** (`--sources` / `--md`).
-- `index` needs `--chunks` and `--index` (or equivalent) for `data/poisoned/chunks.jsonl` → `index_hw03/`.
-- `doc_type: internal` is **rejected** by `DOC_TYPES` in `src/rag/meta.py` (only `listing`, `single_asset_om`, `fund_om`, `other`). Must extend `DOC_TYPES` (and MCP `DocType`) before the internal fixture can ingest.
-- Default `ALLOWED_DOC_TYPES` is unset (= every kind); P6.6 should default to excluding `internal`. Default index for the agent should be `index_hw03`.
-
-### Intended calls after P6.5
-
-```text
-python main.py ingest --sources data,data/poisoned --out data/poisoned
-python main.py chunk --md data/poisoned/md --out data/poisoned
-python main.py index --chunks data/poisoned/chunks.jsonl --index index_hw03
-# or: make poisoned
-```
-
-HW02 paths stay untouched; agent/MCP uses `CORPUS_INDEX_DIR=index_hw03`.
+Real docs plus injection/conflict/internal fixtures without rewriting default `data/chunks.jsonl` or `index/`. Build with `make poisoned` (or the three `ingest` / `chunk` / `index` calls with `--sources` / `--md` / `--chunks` / `--index`). Agent and MCP default to `CORPUS_INDEX_DIR=index_hw03`. Default `ALLOWED_DOC_TYPES` excludes `internal`.
