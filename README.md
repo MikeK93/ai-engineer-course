@@ -162,6 +162,7 @@ Optional `.env` variables (defaults shown in `.env.example`):
 | `JUDGE_MODEL` | LiteLLM string for the eval judge (uses `OPENROUTER_API_KEY`) | `openrouter/openai/gpt-4o-mini` |
 | `EMBED_MODEL` | Local embedding model | `BAAI/bge-small-en-v1.5` |
 | `RERANK_MODEL` | Local cross-encoder | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| `ANSWER_CACHE_TTL_MINUTES` | How long a semantic answer-cache row stays valid | `1440` (1 day) |
 
 ## RAG commands
 
@@ -173,10 +174,10 @@ Optional `.env` variables (defaults shown in `.env.example`):
 | `python main.py chunk-compare` | 4 | implemented |
 | `python main.py index` | 5 | implemented (first run embeds on CPU, about 30 min; later runs reuse `.cache/embeddings.sqlite`) |
 | `python main.py search "<query>" --config vector\|bm25\|hybrid\|rerank [-k N] [--doc-type T...] [--as-of-min YYYY] [--include-boilerplate] [--include-skip]` | 5 | implemented |
-| `python main.py ask "<question>" --config vector\|bm25\|hybrid\|rerank [-k N] [--doc-type T...] [--as-of-min YYYY] [--include-boilerplate] [--include-skip] [--log PATH]` | 6 | implemented (default config `rerank`; writes `output/answers-<timestamp>.jsonl`) |
+| `python main.py ask "<question>" --config vector\|bm25\|hybrid\|rerank [-k N] [--doc-type T...] [--as-of-min YYYY] [--include-boilerplate] [--include-skip] [--log PATH]` | 6 | implemented (default config `rerank`; writes `output/answers-<timestamp>.jsonl`; reuses `.cache/answers.sqlite` when the question is close and the packed sources match) |
 | `python main.py lint-testset` | 7 | implemented |
 | `python main.py eval-retrieval [-k N]` | 7 | implemented (vector, bm25, hybrid, rerank on answerable cases; writes `output/retrieval-<timestamp>.json`) |
-| `python main.py rag-eval [--repeat N] [-k N]` | 7 | implemented (answers the test set, scores, judges, writes `output/report-<prompt>-<timestamp>.md`) |
+| `python main.py rag-eval [--repeat N] [-k N]` | 7 | implemented (answers the test set, scores, judges, writes `output/report-<prompt>-<timestamp>.md`; same answer cache as `ask`, local only — CI does not restore it) |
 | `python main.py calibrate [--eval FILE]` | 7 | implemented (re-judges the 15 labeled answers; writes `output/calibration-judge-v1-<timestamp>.json`) |
 | `python main.py save-baseline [--eval FILE]` | 7 | implemented (writes `evals/baseline.json` and `evals/baseline.source-metadata.json` from a `rag-eval --repeat 3` JSON) |
 | `python main.py k-sweep` | 7 | implemented (k=3, 5, 10; writes `RAG_REPORT.md`) |

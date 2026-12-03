@@ -179,6 +179,7 @@ def cmd_ask(args):
     from datetime import datetime, timezone
 
     from src.rag.answer import answer_question, answers_path
+    from src.rag.answer_cache import open_answer_cache
     from src.rag.config import IndexPaths
     from src.rag.index import Filters
     from src.rag.retrieve import load_retriever
@@ -190,8 +191,10 @@ def cmd_ask(args):
     filters = Filters(doc_types=tuple(args.doc_type) if args.doc_type else None, as_of_min=args.as_of_min,
                       include_boilerplate=args.include_boilerplate, include_skip=args.include_skip)
     log_path = Path(args.log) if args.log else answers_path(datetime.now(timezone.utc))
-    result = answer_question(args.question, retriever=load_retriever(paths, log=print), config=args.config,
-                             filters=filters, k=args.k, log_path=log_path, log=print)
+    retriever = load_retriever(paths, log=print)
+    result = answer_question(
+        args.question, retriever=retriever, config=args.config, filters=filters, k=args.k,
+        cache=open_answer_cache(retriever.embedder.embed_query), log_path=log_path, log=print)
     print(json.dumps(result.to_log(), ensure_ascii=False, indent=2))
     print(f"Log: {log_path}")
 

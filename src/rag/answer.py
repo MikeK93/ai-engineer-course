@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .answer_cache import AnswerCache
 from .config import CONTEXT_BUDGET, K, OUTPUT_DIR, RAG_MODEL
 from .context import pack_context
 from .index import Filters
@@ -53,6 +54,7 @@ class AnswerResult:
     completion_tokens: int = 0
     cost_usd: float = 0.0
     latency_s: float = 0.0
+    cached: bool = False
 
     def to_log(self) -> dict:
         row = asdict(self)
@@ -66,6 +68,7 @@ def answer_question(
     retriever=None,
     hits: list | None = None,
     complete: Callable[[str, str], Completion] = complete_rag,
+    cache: AnswerCache | None = None,
     config: str = "rerank",
     filters: Filters = Filters(),
     k: int = K,
@@ -91,8 +94,14 @@ def answer_question(
         _write(log_path, base)
         return base
 
-    log("ask: calling the model")
-    done = complete(question, packed.text)
+    done = cache.get(question, model=RAG_MODEL, sources=packed.text) if cache is not None else None
+    if done is not None:
+        log("ask: answer cache hit")
+    else:
+        log("ask: calling the model")
+        done = complete(question, packed.text)
+        if cache is not None:
+            cache.put(question, done, model=RAG_MODEL, sources=packed.text)
     valid, invalid = _labels(done.citations, packed.labels)
     result = AnswerResult(
         query=question, found=done.found and bool(valid),
@@ -102,7 +111,7 @@ def answer_question(
         cited_ids=[packed.labels[label]["chunk_id"] for label in valid] if done.found else [],
         invalid_labels=invalid, config=config, model=RAG_MODEL,
         prompt_tokens=done.prompt_tokens, completion_tokens=done.completion_tokens,
-        cost_usd=done.cost_usd, latency_s=done.latency_s,
+        cost_usd=done.cost_usd, latency_s=done.latency_s, cached=done.cached,
     )
     if not result.found:
         log("ask: model gave no usable citation, answer replaced with the abstain sentence"
