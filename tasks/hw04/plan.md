@@ -118,7 +118,7 @@ Each phase ends with `P?.G` (Human review gate) and **Exit criteria**. `REVIEW S
 
 ### Phase 0. Setup (1.5 h)
 
-- [ ] P0.1 Create branch `hw04`. — git. parallel
+- [x] P0.1 Create branch `hw04`. — git. parallel
   check: `git branch --show-current` prints `hw04` | commit: none | review: based on signed-off HW03 tip
 - [ ] P0.2 [R6] Add `fastapi`, `uvicorn[standard]`, `redis`, `fakeredis`, `httpx` to `requirements.txt` (pin ranges like HW03). — `requirements.txt`. depends: P0.1
   check: `python -c "import fastapi, redis.asyncio, fakeredis"` exit 0 | commit: `P0.2: add gateway dependencies` | review: no duplicate pins
