@@ -122,7 +122,7 @@ Each phase ends with `P?.G` (Human review gate) and **Exit criteria**. `REVIEW S
   check: `git branch --show-current` prints `hw04` | commit: none | review: based on signed-off HW03 tip
 - [x] P0.2 [R6] Add `fastapi`, `uvicorn[standard]`, `redis`, `fakeredis`, `httpx` to `requirements.txt` (pin ranges like HW03). — `requirements.txt`. depends: P0.1
   check: `python -c "import fastapi, redis.asyncio, fakeredis"` exit 0 | commit: `P0.2: add gateway dependencies` | review: no duplicate pins
-- [ ] P0.3 [R16] Extend `.env.example`: `REDIS_URL`, `MCP_URL`, `LLM_FALLBACK_MODEL`, `API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`, `API_KEY_BUDGET_USD`, `RESPONSE_CACHE_TTL_SECONDS`, placeholder API keys. — `.env.example`. depends: P0.1 | parallel
+- [x] P0.3 [R16] Extend `.env.example`: `REDIS_URL`, `MCP_URL`, `LLM_FALLBACK_MODEL`, `API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`, `API_KEY_BUDGET_USD`, `RESPONSE_CACHE_TTL_SECONDS`, placeholder API keys. — `.env.example`. depends: P0.1 | parallel
   check: `git grep -nE "AIzaSy|sk-[A-Za-z0-9]{20}" .env.example` empty; placeholders only | commit: `P0.3: document gateway env vars` | review: no real secrets
 - [ ] P0.4 [R1–R16] `(plan)` Tick this requirements table mentally against tasks below; note gaps in `REFLECTION_NOTES.md` if any. — `tasks/hw04/plan.md`. depends: P0.1 | parallel
   check: every scored row in `tasks/hw04.md` maps to at least one task ID | commit: none | review: omissions?
