@@ -120,7 +120,7 @@ Each phase ends with `P?.G` (Human review gate) and **Exit criteria**. `REVIEW S
 
 - [x] P0.1 Create branch `hw04`. — git. parallel
   check: `git branch --show-current` prints `hw04` | commit: none | review: based on signed-off HW03 tip
-- [ ] P0.2 [R6] Add `fastapi`, `uvicorn[standard]`, `redis`, `fakeredis`, `httpx` to `requirements.txt` (pin ranges like HW03). — `requirements.txt`. depends: P0.1
+- [x] P0.2 [R6] Add `fastapi`, `uvicorn[standard]`, `redis`, `fakeredis`, `httpx` to `requirements.txt` (pin ranges like HW03). — `requirements.txt`. depends: P0.1
   check: `python -c "import fastapi, redis.asyncio, fakeredis"` exit 0 | commit: `P0.2: add gateway dependencies` | review: no duplicate pins
 - [ ] P0.3 [R16] Extend `.env.example`: `REDIS_URL`, `MCP_URL`, `LLM_FALLBACK_MODEL`, `API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`, `API_KEY_BUDGET_USD`, `RESPONSE_CACHE_TTL_SECONDS`, placeholder API keys. — `.env.example`. depends: P0.1 | parallel
   check: `git grep -nE "AIzaSy|sk-[A-Za-z0-9]{20}" .env.example` empty; placeholders only | commit: `P0.3: document gateway env vars` | review: no real secrets
