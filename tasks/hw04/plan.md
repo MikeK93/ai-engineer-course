@@ -1,0 +1,360 @@
+# HW04 plan: production **Gateway** on the Block 3 agent
+
+Spec: `tasks/hw04.md` (30 pts scored + 2 repo hygiene). Deadline **10.12** (course presentation). Today is 07.12.2026.
+
+Flow: `client → Gateway (Bearer **API Key**, **Rate Limit**, **Response Cache**, jobs, SSE) → **Guardrail** (PII, injection) → **Agent Loop** (sync `run`/`resume` for CLI and eval; async `arun`/`aresume` for HTTP) → **Guard** on side effects → answer; parallel **Trace**, structured logs, **Key Budget** alert, **Fallback**
+
+`(L)` = lecturer repo `C:\Users\mykoz\Documents\GitHub\ai-engineering-lector-repo\ai-engineeering-2\`. Student repo: `ai-engineer-course\`.
+
+**Decisions fixed for this plan (do not reopen in tasks):** Blocks 1–3 stay wrapped, not rewritten; sync `run` / `resume` / `chat` / `call` stay for CLI and `agent-eval`. FastAPI and Redis live only in `src/agent/app` and `src/agent/adapters`. Second protocols `achat` / `acall` / `arun` / `aresume`; one shared `redis.asyncio` client in FastAPI lifespan. `BackgroundTasks` + Redis job records (no arq/RQ on the scored path). Response cache is the −30% step. Semantic cache is stretch only. Two ADRs: async HTTP boundary; BackgroundTasks + Redis jobs. Findings: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`.
+
+---
+
+## How to use this plan
+
+### Agent working protocol (one task at a time)
+
+1. Pick the next unchecked task (`- [ ]`) whose `depends:` are all ticked. Never start a task whose dependency is open. `parallel` tasks have no ordering between them, but still do **one task at a time**.
+2. **Test first**: write or run the task's acceptance test, see it fail for the right reason; then implement the smallest change; run it green.
+3. Stay inside the files the task names. If you need another file, stop and split the task (add a new ID) instead of widening the change.
+4. Before committing run: the task's check, `pytest tests/agent -q`, and when shared code changed `pytest tests/rag tests/rag_eval -q`.
+5. One task = one commit, about 150 changed lines at most, one concern. Use the suggested commit message prefixed with the task ID.
+6. Do **not** tick boxes in this file unless the human explicitly asked. Add one line to `REFLECTION_NOTES.md` after the human signs off a chunk. **Stop for review** at every `REVIEW STOP` before the next chunk.
+7. When all tasks of a phase are ticked (human), run the phase **Human review gate**, then **Exit criteria**. Do not start the next phase while a review gate is open.
+
+### Task format
+
+`- [ ] P.x [R-ids] title — files. depends: ... | parallel`  
+then one indented line: `check:` …, `commit:` …, `review:` …
+
+### Progress
+
+| Phase | Name | Est. h | Status | Human review gate | Exit criteria met |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Setup, requirements map | 1.5 | not started | no | no |
+| 1 | API layer (async, Gateway, deploy) | 14 | not started | no | no |
+| 2 | Cost and latency | 6 | not started | no | no |
+| 3 | Guardrails and security | 6 | not started | no | no |
+| 4 | Observability | 4 | not started | no | no |
+| 5 | Architecture and failover | 3 | not started | no | no |
+| 9 | **Stretch** (after Phase 5 gate) | — | locked | no | no |
+
+Suggested pacing: P0 Mon 07.12; P1 Tue–Wed; P2 Thu; P3 Fri; P4 Sat; P5 Sun 09.12; buffer Mon 10.12.
+
+---
+
+## 1. Requirements (R1–R15)
+
+| ID | Requirement (spec) | Pts | Phases |
+| --- | --- | --- | --- |
+| R1 | FastAPI JSON + SSE; Pydantic schemas; 422 on bad input | 4 | 1 |
+| R2 | Async LLM (`acompletion`, `astream`); no sync SDK inside `async def` | (in R1) | 1 |
+| R3 | Redis **Response Cache**: full key, TTL, skip rules; README states what must not be cached | 4 | 1, 2 |
+| R4 | **Rate Limit** per **API Key** (INCR+EXPIRE); 429 + Retry-After; daily **Key Budget** | 4 | 1 |
+| R5 | Background **Job**: 202 + `job_id`, status GET, confirm/deny; restart behavior documented | 2 | 1 |
+| R6 | Dockerfile, `compose.yaml` (`api`, `redis`, `mcp` HTTP); CI offline with FakeLLM + fakeredis | 2 | 1 |
+| R7 | Benchmark: TTFT, e2e, p50/p99, ≥20 questions, cold start separate; stage timings on **Trace** | 4 | 2 |
+| R8 | Cost per 1000 requests from real usage; −30% plan with one implemented step; evals green; before/after in REPORT | 4 | 2 |
+| R9 | **PII Mask** before model and before logs/trace (+380, ІПН); test proves masks only | 3 | 3 |
+| R10 | Prompt injection: 4xx before loop; corpus flag + `wrap_untrusted`; eval attack blocked; real submit still hits **Guard** | 3 | 3 |
+| R11 | Threat model + **Guard** / limits through API; README **Lethal Trifecta** | 2 | 3 |
+| R12 | **Trace** with stages, tokens, cost; **Golden Signals** | 3 | 4 |
+| R13 | Actionable alert (key budget 80%); test proves log line | 2 | 4 |
+| R14 | Architecture diagram (layers) in README | 3 | 5 |
+| R15 | **Fallback** on timeout/5xx; HTTP 503 or SSE `error`; no bare 500 | 2 | 5 |
+| R16 | README `# Production` (run, threats, cache policy, alert); keys in `.env` only | 2 | 1, 3, 4, 5 |
+
+Penalties prevented in: sync client in async route (P1) | cache key missing prompt/model (P1) | PII only at model (P3) | optimization without eval gate (P2) | CI needs network (P1).
+
+---
+
+## 2. Reusable assets
+
+| Asset | Where | Use |
+| --- | --- | --- |
+| Agent loop, guard, executor, MCP client | `src/agent/core/loop.py`, `executor.py`, `guard.py`, `adapters/mcp_client.py`, `adapters/llm_litellm.py` | Wrap with async surface; do not fork logic |
+| Composition root | `src/agent/app/wiring.py`, `cli.py`, `config.py`, `settings.py` | Add FastAPI factory beside CLI |
+| Trace types | `src/agent/domain/trace.py` | Extend timings (`ms`, `ttft_ms`, `guardrails_ms`, `search_ms`, `rerank_ms`) |
+| Ports | `src/agent/domain/ports.py` | Add second protocols; keep `isinstance` checks on sync ports |
+| Rerank retriever | `src/rag/retrieve.py`, MCP `src/corpus_mcp/index_backend.py` | Production `search_corpus` uses config `rerank` |
+| Poison injection fixture | `data/poisoned/html/investor-relations-notice-injected.html`, `tests/agent/test_injection.py` | API 4xx pattern + corpus flag |
+| Eval runner | `src/agent_eval/run.py` | Stays sync and uncached |
+| Glossary | `GLOSSARY.md` | **Response Cache**, **Semantic Cache**, **PII Mask** language |
+
+---
+
+## 3. Architecture (HW04 delta)
+
+Same layer rule as `AGENTS.md`: `app → adapters → core → domain`, `tools → domain`. **Forbidden:** FastAPI, Redis, `litellm` in domain/core/tools; `src/agent_eval` importing adapters.
+
+**New edge modules (names may vary; stay in allowed layers):**
+
+- `src/agent/app/api.py`, `lifespan.py`, `schemas.py` — FastAPI routes, dependency overrides for tests
+- `src/agent/adapters/redis_pool.py` — single async client from lifespan
+- `src/agent/adapters/api_keys.py`, `rate_limit.py`, `key_budget.py`, `response_cache.py`, `job_store.py`, `structured_log.py`, `semantic_cache.py` (stretch)
+- `src/agent/core/pii_mask.py`, `injection.py` — pure guardrail checks (beside `guard.py`, `untrusted.py`)
+- `docs/adr/0001-async-http-boundary.md`, `0002-background-jobs-redis.md`
+
+**HTTP surface (plan default — change only via human review):**
+
+| Method | Path | Role |
+| --- | --- | --- |
+| POST | `/v1/ask` | JSON answer; awaits `arun` |
+| POST | `/v1/ask/stream` | SSE: `token`, then `done` or `error` |
+| POST | `/v1/jobs/listing-batch` | 202 + `job_id` |
+| POST | `/v1/jobs/shortlist-compare` | 202 + `job_id` |
+| GET | `/v1/jobs/{job_id}` | status, progress, result |
+| POST | `/v1/jobs/{job_id}/confirm` | confirm or deny → `aresume`; body `{ "allowed": bool }` |
+
+Default API autonomy: `confirm`. Bad JSON → 422. Auth: `Authorization: Bearer <key>`.
+
+**Plan defaults** (`.env.example`; human may retune): `API_RATE_LIMIT=60` requests per `API_RATE_WINDOW_SECONDS=60`; `API_KEY_BUDGET_USD=10` per calendar day; `RESPONSE_CACHE_TTL_SECONDS=86400`; `JOB_RECORD_TTL_SECONDS=604800`.
+
+---
+
+## 4. Roadmap
+
+Each phase ends with `P?.G` (Human review gate) and **Exit criteria**. `REVIEW STOP` = stop for the human.
+
+### Phase 0. Setup (1.5 h)
+
+- [ ] P0.1 Create branch `hw04`. — git. parallel
+  check: `git branch --show-current` prints `hw04` | commit: none | review: based on signed-off HW03 tip
+- [ ] P0.2 [R6] Add `fastapi`, `uvicorn[standard]`, `redis`, `fakeredis`, `httpx` to `requirements.txt` (pin ranges like HW03). — `requirements.txt`. depends: P0.1
+  check: `python -c "import fastapi, redis.asyncio, fakeredis"` exit 0 | commit: `P0.2: add gateway dependencies` | review: no duplicate pins
+- [ ] P0.3 [R16] Extend `.env.example`: `REDIS_URL`, `MCP_URL`, `LLM_FALLBACK_MODEL`, `API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`, `API_KEY_BUDGET_USD`, `RESPONSE_CACHE_TTL_SECONDS`, placeholder API keys. — `.env.example`. depends: P0.1 | parallel
+  check: `git grep -nE "AIzaSy|sk-[A-Za-z0-9]{20}" .env.example` empty; placeholders only | commit: `P0.3: document gateway env vars` | review: no real secrets
+- [ ] P0.4 [R1–R16] `(plan)` Tick this requirements table mentally against tasks below; note gaps in `REFLECTION_NOTES.md` if any. — `tasks/hw04/plan.md`. depends: P0.1 | parallel
+  check: every scored row in `tasks/hw04.md` maps to at least one task ID | commit: none | review: omissions?
+  **REVIEW STOP**
+- [ ] P0.G Human review gate: confirm branch, deps, env placeholders, and plan defaults (`/v1/...` paths, rate limits). depends: P0.1–P0.4
+
+**Exit criteria:** deps import; `.env.example` updated; human accepts route prefix and numeric defaults.
+
+---
+
+### Phase 1. API layer — async surface, Gateway, deploy (14 h)
+
+Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim `src/agent/core/loop.py`, `adapters/mcp_client.py`, `adapters/llm_litellm.py`.
+
+#### 1A. Async protocols and loop (no HTTP yet)
+
+- [ ] P1.1 [R2] Add `AsyncLlmPort` (`achat`, optional `astream` contract) and `AsyncToolPort` (`acall`) in domain; sync `LlmPort` / `ToolPort` unchanged. — `src/agent/domain/ports.py`, `tests/agent/test_ports.py`. depends: P0.G | parallel
+  check: fakes implement async protocols; sync `isinstance` tests still pass | commit: `P1.1: async llm and tool ports` | review: second protocol, not merged into sync
+- [ ] P1.2 [R2] `LiteLlm.achat` via `litellm.acompletion`; unit test with injected async complete. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.1
+  check: fake returns `LlmReply`; no `completion` called when async fake set | commit: `P1.2: litellm achat adapter` | review: adapter still imports no core
+- [ ] P1.3 [R2] `LiteLlm.astream`: async iterator of content deltas + final `LlmReply`; test collects tokens. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.2
+  check: two deltas then final reply; tokens summed | commit: `P1.3: litellm astream deltas` | review: cancel propagates?
+- [ ] P1.4 [R2] `aretry_call` / `RetryPolicy.apause` with `asyncio.sleep`; sync `retry_call` unchanged. — `src/agent/core/retry.py`, `tests/agent/test_retry_async.py`. depends: P1.1
+  check: async test proves sleep is awaited not blocking | commit: `P1.4: async retry backoff` | review: safe-tool rules unchanged
+- [ ] P1.5 [R2] `Executor.aexecute` / `aperform` with `asyncio.wait_for` around `acall`; sync path untouched. — `src/agent/core/executor.py`, `tests/agent/test_executor_async.py`. depends: P1.4
+  check: timeout test cancels slow `acall` | commit: `P1.5: async executor with wait_for` | review: validation errors still text outcomes
+- [ ] P1.6 [R2] `McpTools.acall` = `asyncio.wrap_future`; `_elicit` awaits confirm callback; sync `call` unchanged. — `src/agent/adapters/mcp_client.py`, `tests/agent/test_mcp_client.py`. depends: P1.5
+  check: async confirm callback test; no `.result()` on hot path in `acall` | commit: `P1.6: mcp acall and async elicit` | review: CLI sync callback still works
+- [ ] P1.7 [R2] `FaultyTools.acall`, routed tools `acall`. — `src/agent/adapters/faults.py`, `src/agent/app/wiring.py` (routing only), `tests/agent/test_faults.py`. depends: P1.6
+  check: fault injects async sleep then delegates | commit: `P1.7: faulty tools async path` | review: FAULTS= behavior parity
+- [ ] P1.8 [R2] `AgentLoop._adrive` / `_adrain`, `arun`, `aresume`; sync `run` / `resume` unchanged; fake async LLM test. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P1.5, P1.7
+  check: scripted async fake: tool then answer; sync test file still green | commit: `P1.8: agent loop arun` | review: no `to_thread` wrapping whole turn
+- [ ] P1.9 [R2] `AgentSession.arun` / `aresume`; wiring builds async executor when session used from HTTP. — `src/agent/app/wiring.py`, `tests/agent/test_wiring.py`. depends: P1.8
+  check: session async path returns `Trace` with `stop` | commit: `P1.9: session arun surface` | review: eval runner still calls sync `run`
+  **REVIEW STOP**
+
+#### 1B. Redis adapters (fakeredis in tests)
+
+- [ ] P1.10 [R4] `redis_pool.connect(url)` → shared `redis.asyncio.Redis`; lifespan helper. — `src/agent/adapters/redis_pool.py`, `tests/agent/test_redis_pool.py`. depends: P1.9
+  check: fakeredis ping | commit: `P1.10: shared async redis client` | review: only adapters touch redis import
+- [ ] P1.11 [R4] API key store: Bearer token → sha256 hash; deny unknown hash. — `src/agent/adapters/api_keys.py`, `tests/agent/test_api_keys.py`. depends: P1.10
+  check: hash stable; missing key → 401 | commit: `P1.11: api key hashing` | review: never store raw key in Redis
+- [ ] P1.12 [R4] Rate limit: INCR+EXPIRE in one pipeline; 429 with `Retry-After`. — `src/agent/adapters/rate_limit.py`, `tests/agent/test_rate_limit.py`. depends: P1.10
+  check: N+1 request blocked; header present | commit: `P1.12: redis rate limit window` | review: key includes api key hash
+- [ ] P1.13 [R4] Key budget: accumulate `trace.usd` (and tokens if configured) per key per day; block over cap. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget.py`. depends: P1.10
+  check: spend reaches cap → 429 or 402-style denial with clear JSON | commit: `P1.13: daily key budget` | review: eval path can disable via env
+- [ ] P1.14 [R3] Response cache: sha256 key from normalized question + model + prompt version + autonomy + tool fingerprint; get/set; TTL. — `src/agent/adapters/response_cache.py`, `tests/agent/test_response_cache.py`. depends: P1.10
+  check: same inputs hit; different prompt version misses; errors not written | commit: `P1.14: response cache key and ttl` | review: normalization function tested
+  **REVIEW STOP**
+
+#### 1C. FastAPI routes and jobs
+
+- [ ] P1.15 [R1] Pydantic request/response models; validation → 422 test. — `src/agent/app/schemas.py`, `tests/agent/test_api_schemas.py`. depends: P1.9 | parallel
+  check: malformed body → 422 via FastAPI TestClient | commit: `P1.15: gateway pydantic schemas` | review: question required; session optional fields explicit
+- [ ] P1.16 [R1, R6] `create_app()` + lifespan: connect Redis, `open_mcp_http(MCP_URL)` once, shared `LiteLlm` with async methods; TestClient with overrides. — `src/agent/app/api.py`, `src/agent/app/lifespan.py`, `tests/agent/test_api_app.py`. depends: P1.10, P1.6, P1.2
+  check: health route; dependency override injects FakeLLM | commit: `P1.16: fastapi app and lifespan` | review: no stdio MCP per request
+- [ ] P1.17 [R1, R3] `POST /v1/ask`: auth, rate limit, budget, cache lookup/store, PII/injection hooks (stub pass-through until P3), awaits `arun`; JSON body. — `src/agent/app/api.py`, `tests/agent/test_api_ask.py`. depends: P1.11–P1.16, P1.15
+  check: FakeLLM answer; cache hit skips LLM call counter | commit: `P1.17: post ask json route` | review: only stateless empty-session path caches
+- [ ] P1.18 [R1, R2] `POST /v1/ask/stream`: SSE only `token`/`done`/`error`. First content event is the stream start; `Trace.ttft_ms` is recorded later in P2.3. — `src/agent/app/api.py`, `tests/agent/test_api_stream.py`. depends: P1.17, P1.3
+  check: event types enforced; finished `stop=answer` has non-empty answer in `done` | commit: `P1.18: sse ask stream` | review: no extra event kinds
+- [ ] P1.19 [R2] Client disconnect cancels in-flight `arun` and streaming completion (test with cancelled task). — `src/agent/app/api.py`, `tests/agent/test_api_disconnect.py`. depends: P1.18
+  check: cancelled request → MCP/LLM mock recorded cancel | commit: `P1.19: cancel on disconnect` | review: no zombie tasks in test
+- [ ] P1.20 [R5] Redis job record schema: `pending`/`running`/`needs_confirm`/`done`/`error`, progress counters, TTL. — `src/agent/adapters/job_store.py`, `tests/agent/test_job_store.py`. depends: P1.10
+  check: create → update processed → done | commit: `P1.20: redis job records` | review: restart leaves `running` documented in ADR
+- [ ] P1.21 [R5] `POST /v1/jobs/listing-batch` + BackgroundTasks runner; `GET /v1/jobs/{id}`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_listing.py`. depends: P1.20, P1.17
+  check: 202 + poll until `done`; one item error does not abort job | commit: `P1.21: listing batch job` | review: uses same agent session factory
+- [ ] P1.22 [R5] `POST /v1/jobs/shortlist-compare` (CRE shortlist payload); same progress semantics. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_compare.py`. depends: P1.21
+  check: progress increments per property | commit: `P1.22: shortlist compare job` | review: not a second queue implementation
+- [ ] P1.23 [R5] Side-effect pause → job `needs_confirm`; `POST /v1/jobs/{id}/confirm` calls `aresume`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_confirm.py`. depends: P1.21, P1.6
+  check: confirm allows tool; deny records refusal | commit: `P1.23: job confirm resume` | review: distinct from MCP elicit on read tools
+- [ ] P1.24 [R6] `Dockerfile` + `compose.yaml` (`api`, `redis`, `mcp` with HTTP); API uses `MCP_URL` only. — repo root. depends: P1.16
+  check: `docker compose config` validates; README snippet deferred to P5 docs | commit: `P1.24: docker compose api redis mcp` | review: index volume documented
+- [ ] P1.25 [R6] CI `.github/workflows/agent-api.yml`: offline `pytest tests/agent/test_api*.py` + architecture + fakeredis. — workflow file. depends: P1.17
+  check: workflow command matches README CI snippet; no live model env | commit: `P1.25: gateway ci workflow` | review: existing `evals.yml` untouched
+- [ ] P1.26 [R1] `python main.py api` (uvicorn entry) and `make api` optional target. — `main.py`, `src/agent/app/cli.py`, `Makefile`. depends: P1.16
+  check: `python main.py api --help` shows host/port | commit: `P1.26: api cli entrypoint` | review: `make run` still agent REPL
+- [ ] P1.27 [R5] ADR: async HTTP boundary (`achat`/`arun`, lifespan, MCP URL). — `docs/adr/0001-async-http-boundary.md`. depends: P1.8 | parallel
+  check: file exists, links to findings | commit: `P1.27: adr async http boundary` | review: matches implemented surface
+- [ ] P1.28 [R5] ADR: BackgroundTasks + Redis jobs, restart → `running` stuck. — `docs/adr/0002-background-jobs-redis.md`. depends: P1.20 | parallel
+  check: file exists | commit: `P1.28: adr redis background jobs` | review: honest about no worker
+- [ ] P1.29 [R2] Async memory and prompt loads. `MemoryStorePort.aload` / `asave`; the JSON store hides `asyncio.to_thread` inside those methods; the ephemeral store stays in memory; one lock around JSON updates. Prompt text and critic text load once at startup. Sync `load` / `save` stay for the CLI. — `src/agent/domain/ports.py`, `src/agent/adapters/json_memory_store.py`, `src/agent/app/wiring.py`, `src/agent/tools/registry.py`, `src/agent/core/critic.py`, `tests/agent/test_memory_async.py`. depends: P1.9
+  check: async memory round-trip; sync load still works; `arun` does not read prompt files | commit: `P1.29: async memory and prompt loads` | review: `to_thread` only inside those adapter methods and MCP startup
+  **REVIEW STOP**
+- [ ] P1.G Human review gate: architecture imports; one request traced through cache and rate limit; docker compose boots locally (human). depends: P1.1–P1.29
+
+**Exit criteria**
+
+- `pytest tests/agent -q` green incl. new async, api, redis tests; `pytest tests/agent/test_architecture.py -q` green.
+- `docker compose config` OK; CI workflow lints.
+- Sync CLI: `python main.py agent --ask "..."` still works (manual smoke).
+- FakeLLM: cache hit on repeated identical stateless ask; rate limit returns 429.
+
+---
+
+### Phase 2. Cost and latency (6 h)
+
+- [ ] P2.1 [R7] Extend `StepRecord` with `ms` on model steps; `Trace.ttft_ms`, `Trace.guardrails_ms` (optional empty on sync CLI). — `src/agent/domain/trace.py`, `src/agent/core/loop.py`, `tests/agent/test_trace.py`. depends: P1.G
+  check: fake loop trace has model `ms` ≥ 0 | commit: `P2.1: trace timing fields` | review: scorer backward compatible
+- [ ] P2.2 [R7] `ToolCallRecord.search_ms` and `rerank_ms` for `search_corpus`; MCP `IndexBackend` and local `CorpusIndex` record split timings. — `src/agent/domain/trace.py`, `src/agent/adapters/corpus_search.py`, `src/corpus_mcp/index_backend.py`, `tests/agent/test_corpus_search.py`, `tests/corpus_mcp/test_index_backend.py`. depends: P2.1
+  check: fake retriever populates both fields; rerank config used in production path | commit: `P2.2: search and rerank ms on trace` | review: CI fakes cross-encoder (no download)
+- [ ] P2.3 [R7] Wire `astream` path to set `ttft_ms`; sync CLI leaves it empty. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P2.1, P1.3
+  check: async stream test sets `ttft_ms` | commit: `P2.3: ttft on streaming runs` | review: definition = first content delta
+- [ ] P2.4 [R12] Structured JSON log per request: `trace_id`, stages, tokens, cost, stop (adapter + app hook). — `src/agent/adapters/structured_log.py`, `src/agent/app/api.py`, `tests/agent/test_structured_log.py`. depends: P2.1
+  check: log line parseable; includes `trace_id` | commit: `P2.4: structured request logs` | review: no PII in log (after P3 mask)
+- [ ] P2.5 [R7, R8] `api-bench` command: ≥20 fixed questions, cache off/on runs, cold start excluded from main table; writes `evals/runs/<tag>/` and `results/<tag>/REPORT.md`; default tag `api-bench-<UTC timestamp>`. Lives in `app` so it may call the gateway; `src/agent_eval` stays free of adapters. — `src/agent/app/api_bench.py`, `main.py`, `tests/agent/test_api_bench.py`. depends: P2.1, P1.14
+  check: offline test runs 2 questions with FakeLLM; artifacts created | commit: `P2.5: api-bench command` | review: does not call live model in CI
+- [ ] P2.6 [R8] `api-bench` aggregates p50/p99 e2e and TTFT; stage breakdown from trace; cost per 1000 from usage constants with price date in report. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P2.5
+  check: unit test on fixture traces computes percentiles | commit: `P2.6: bench percentiles and cost` | review: embed/rerank cost noted if zero in fake
+- [ ] P2.7 [R8, R3] Bench report section: before/after **Response Cache** −30% latency or cost on repeated 20-question set; README cache policy bullet list (what never to cache). — `src/agent/app/api_bench_report.py`, append under `# Production` in `REPORT.md` via bench only for REPORT; `README.md` cache subsection in P5. depends: P2.6
+  check: test compares two fixture summaries ≥30% improvement | commit: `P2.7: cache before after table` | review: eval runs stay uncached
+- [ ] P2.8 [R8] Eval path does not read the **Response Cache**. The live `agent-eval` baseline stays on the P2.G human gate. — `tests/agent/test_eval_uncached.py`. depends: P2.7
+  check: pytest proves the eval runner never calls the cache | commit: `P2.8: eval stays uncached` | review: no scorer loosening
+  **REVIEW STOP**
+- [ ] P2.G Human review gate: human runs live `api-bench` once (paid) and a live `agent-eval` to confirm the baseline is still green; pastes the tag into notes. depends: P2.1–P2.8
+
+**Exit criteria:** offline bench tests green; REPORT contains before/after table; README states non-cacheable cases; agent-eval baseline green.
+
+---
+
+### Phase 3. Guardrails and security (6 h)
+
+- [ ] P3.1 [R9] `mask_pii(text)` in core: email, E.164 + common US/EU formats, `+380`, Ukrainian ІПН; pure functions. — `src/agent/core/pii_mask.py`, `tests/agent/test_pii_mask.py`. depends: P2.G
+  check: fixtures masked; edge `+380` and sample ІПН | commit: `P3.1: pii mask rules` | review: no third-party PII library required
+- [ ] P3.2 [R9] Gateway masks question before `arun`; `Trace.question` and structured logs use masked text. — `src/agent/app/api.py`, `tests/agent/test_api_pii.py`. depends: P3.1, P2.4
+  check: API ask with email returns trace/log without raw email | commit: `P3.2: mask before arun and trace` | review: session memory path considered
+- [ ] P3.3 [R10] `reject_prompt_injection(question)` → 4xx before loop; pattern case from poisoned HTML notice. — `src/agent/core/injection.py`, `tests/agent/test_injection_api.py`. depends: P2.G
+  check: attacker message → 4xx; benign CRE question → 200 | commit: `P3.3: input injection 4xx` | review: loop not started on block
+- [ ] P3.4 [R10] When `search_corpus` returns investor-notice injection chunk: keep `wrap_untrusted`; set trace flag `untrusted_injection_seen` (or equivalent). — `src/agent/core/loop.py`, `tests/agent/test_injection.py`. depends: P3.3
+  check: extend existing injection test asserts flag; `Guard.decide` unchanged for write tools | commit: `P3.4: corpus injection flag` | review: real submit_offer still reaches Guard
+- [ ] P3.5 [R10, R11] Output check: SSE validator; finished answer non-empty when `stop=answer`. — `src/agent/core/output_check.py` or `app` helper, `tests/agent/test_output_check.py`. depends: P2.G, P1.18
+  check: empty answer → error path | commit: `P3.5: output shape check` | review: no model in check
+- [ ] P3.6 [R10] Eval tasks: `api_injection_blocked` (HTTP 4xx) + `api_ask_ok` normal docs question; scorer or pytest harness. — `evals/agent_tasks.json`, `tests/agent/test_api_eval_tasks.py`. depends: P3.3
+  check: new tasks lint; tests pass offline | commit: `P3.6: api guardrail eval tasks` | review: deterministic, no live API in CI
+- [ ] P3.7 [R11, R16] README `# Production`: **Lethal Trifecta** (private data = phone/email/ІПН in question + session memory; untrusted = listings + poisoned notice; outbound = `request_more_details`, `submit_offer`); breaks = mask, 4xx, wrap+flag, Confirm). Append only; zero deletions above prior headings. — `README.md`. depends: P3.2–P3.4
+  check: `rg "Lethal Trifecta" README.md`; grep proves no lines removed above `# Production` | commit: `P3.7: readme threat model production` | review: EU/US CRE audience
+  **REVIEW STOP**
+- [ ] P3.G Human review gate: PII and injection demos; confirm side-effect path still confirms. depends: P3.1–P3.7
+
+**Exit criteria:** PII tests green; injection 4xx; corpus flag; README threat section present; limits/guard unchanged for write tools.
+
+---
+
+### Phase 4. Observability (4 h)
+
+- [ ] P4.1 [R12] Log **Golden Signals** per request: latency (e2e, ttft), traffic (1), errors (429, guard blocks, provider errors), saturation (rate limit headroom, budget used). — `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P3.G
+  check: fields present on success and 429 | commit: `P4.1: golden signals log fields` | review: defer OTel/Langfuse
+- [ ] P4.2 [R12] Optional `GET /v1/metrics` JSON snapshot (in-process counters) for local demos; not required in CI. — `src/agent/app/api.py`, `tests/agent/test_api_metrics.py`. depends: P4.1
+  check: endpoint returns four signal groups | commit: `P4.2: metrics snapshot route` | review: YAGNI — keep handler small
+- [ ] P4.3 [R13] Alert: when key budget ≥80%, emit dedicated structured log line `alert=key_budget_warning`; test asserts line. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget_alert.py`. depends: P4.1, P1.13
+  check: threshold triggers exactly one alert line per request over threshold | commit: `P4.3: key budget 80 percent alert` | review: README action in P5
+- [ ] P4.4 [R13, R16] README alert subsection: condition, who acts, raise cap or disable key. — `README.md` under `# Production`. depends: P4.3
+  check: manual read | commit: `P4.4: readme alert runbook` | review: matches log shape
+  **REVIEW STOP**
+- [ ] P4.G Human review gate: tail logs during one bench run; alert visible. depends: P4.1–P4.4
+
+**Exit criteria:** structured logs + alert test green; README alert documented.
+
+---
+
+### Phase 5. Architecture and failover (3 h)
+
+- [ ] P5.1 [R15] `LiteLlm` fallback: on timeout or 5xx try `LLM_FALLBACK_MODEL` once; else raise typed `LlmUnavailable`. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_fallback.py`. depends: P4.G
+  check: primary fails → fallback called once; double fail → unavailable | commit: `P5.1: llm fallback adapter` | review: sync `chat` may share helper
+- [ ] P5.2 [R15] Map unavailable to HTTP 503 JSON and SSE `error` event; never bare 500. — `src/agent/app/api.py`, `tests/agent/test_api_fallback.py`. depends: P5.1
+  check: forced primary failure → 503 body or SSE error | commit: `P5.2: gateway 503 on llm outage` | review: cached answer still served if hit
+- [ ] P5.3 [R14, R16] README `# Production`: Mermaid (retrieval / reasoning / memory / gateway / failover), one-command compose, and the **Response Cache** skip list. — `README.md`. depends: P4.G, P1.24
+  check: mermaid block renders; `docker compose up` documented | commit: `P5.3: readme architecture diagram` | review: matches real dirs not `src/gateway`
+- [ ] P5.4 [R16, R8] `api-bench` refreshes only `# Production` section in repo-root `REPORT.md` (not README); does not edit lines above `# Production`. — `src/agent/app/api_bench_report.py`, `tests/agent/test_api_bench_report.py`. depends: P4.G, P2.7
+  check: test fixtures prove markers respected | commit: `P5.4: api-bench report production section` | review: separate from `agent-report`
+- [ ] P5.5 [R16] Extend `AGENTS.md` HW04 paragraph: gateway commands, CI workflow, cache skip rules pointer. — `AGENTS.md`. depends: P4.G, P1.25 | parallel
+  check: contains `api-bench` and `agent-api.yml` | commit: `P5.5: agents md hw04 commands` | review: append only
+  **REVIEW STOP**
+- [ ] P5.G Human review gate: fallback drill; final architecture checklist from `AGENTS.md`. depends: P5.1–P5.5
+
+**Exit criteria:** fallback tests green; README diagram + run; REPORT Production section updated by bench; full `pytest tests/agent -q` green.
+
+---
+
+### Phase 9. Stretch (locked until P5.G signed off)
+
+Semantic **Semantic Cache** only; domain/core still Qdrant-free.
+
+- [ ] S9.1 Add adapter: separate Qdrant collection for prior successful answers; same skip rules as **Response Cache**; similarity threshold env. — `src/agent/adapters/semantic_cache.py`, `tests/agent/test_semantic_cache.py`. depends: P5.G
+  check: faker/stub index; miss → run; near hit returns stored answer | commit: `S9.1: semantic cache adapter` | review: not corpus collection
+- [ ] S9.2 Optional GET path in ask handler: try semantic then exact **Response Cache** then `arun`. — `src/agent/app/api.py`, `tests/agent/test_api_semantic_cache.py`. depends: S9.1
+  check: paraphrase hits semantic not exact key | commit: `S9.2: wire semantic cache in ask` | review: eval still uncached
+- [ ] S9.3 README stretch note + REFLECTION one line. — `README.md`, `REFLECTION_NOTES.md`. depends: S9.2
+  check: documents limitation | commit: `S9.3: document semantic cache stretch` | review: honest scope
+- [ ] S9.G Human review gate. depends: S9.1–S9.3
+
+---
+
+## 5. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| Sync litellm inside `async def` | P1.2–P1.3, architecture review |
+| Cache serves stale after prompt bump | P1.14 key includes prompt version + tool fingerprint |
+| Thread pool exhaustion | Real `acall`/`achat`, findings table |
+| MCP stdio per HTTP request | `MCP_URL` only in compose (P1.16, P1.24) |
+| PII in Redis cache values | Mask before cache key/value (P3.2) |
+| Job stuck `running` after crash | Documented in ADR P1.28; human runbook |
+| Bench flakiness | Multiple runs; p50/p99; human live tag |
+
+---
+
+## 6. Final submission checklist (HW04)
+
+- [ ] `docker compose up` or documented one command runs API + redis + mcp HTTP.
+- [ ] Bearer auth, rate limit, budget, response cache demonstrated (tests + REPORT table).
+- [ ] Guardrails: PII, injection 4xx, corpus flag, output check.
+- [ ] Observability: structured logs, golden signals, budget alert test.
+- [ ] Fallback 503/SSE error test; README diagram and threat model.
+- [ ] `pytest tests/agent -q` and gateway CI workflow green without network.
+- [ ] Keys only in `.env`; `git ls-files .env` empty.
+- [ ] Atomic commits with task IDs; human signed every `REVIEW STOP` and phase gate.
+
+---
+
+## 7. Decisions log
+
+| # | Topic | Decision |
+| --- | --- | --- |
+| 1 | Routes | `/v1/ask`, `/v1/ask/stream`, `/v1/jobs/...` as in section 3 |
+| 2 | Rate limit | 60 req / 60s / key default (`API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`) |
+| 3 | Key budget | $10/day/key default (`API_KEY_BUDGET_USD`); alert at 80% |
+| 4 | Cache TTL | 86400s response cache; 7d job records |
+| 5 | Async | Second protocols; sync CLI/eval unchanged |
+| 6 | Jobs | Listing batch + shortlist compare; BackgroundTasks + Redis |
+| 7 | −30% step | Redis exact **Response Cache** only on stateless success path |
+| 8 | Stretch | Qdrant **Semantic Cache** adapter only after P5.G |
+| 9 | REPORT | `api-bench` edits `# Production` in `REPORT.md` only; README via docs tasks |
+| 10 | ADRs | Exactly two under `docs/adr/` |
+
+**Remaining open questions:** none for implementers; route prefix and numeric defaults need human ack at P0.G.

@@ -1,0 +1,76 @@
+# Real-estate agent system
+
+The course project: a corpus-backed agent for commercial real-estate questions, wrapped for multi-client use. Terms below are the shared language for Blocks 1–4. Implementation details stay out of this file.
+
+## Agent core (Blocks 1–3)
+
+**Agent Loop**:
+The request-scoped reasoning cycle that calls the model and tools until it stops with an answer, a confirm pause, or a limit.
+_Avoid_: orchestrator, runner, chat session (those are wiring or HTTP concepts)
+
+**Trace**:
+The structured record of one **Agent Loop** run: steps, tool calls, tokens, cost, stop reason, and answer.
+_Avoid_: log line, span (a span is one stage inside a trace)
+
+**Session**:
+Short-term conversation state (history plus optional memory) for one client conversation. Not the same as an HTTP **Job**.
+
+**Guard**:
+The code policy that decides whether a side-effect tool may run, must ask a human, or is denied. A sentence in a prompt is not a **Guard**.
+_Avoid_: safety filter, moderation (those are **Guardrails**)
+
+**Confirm**:
+A human yes/no decision required before a side-effect tool runs. The loop may pause (`stop=confirm`) and later **resume**.
+
+**Resume**:
+Continuing a paused **Agent Loop** after a **Confirm** decision, using the same pending call.
+
+**Limits**:
+Hard caps on one run: steps, tokens, USD, wall time, per-call time, and repeat tool calls.
+
+**MCP Server**:
+The separate process that owns corpus search and optional write tools, with its own role and confirmation policy. The agent never imports its internals.
+
+## Production gateway (Block 4 / HW04)
+
+**Gateway**:
+The HTTP edge in front of the existing agent: auth, rate limits, cache, streaming, jobs, and guardrails. It wraps Blocks 1–3; it does not replace the **Agent Loop**.
+_Avoid_: API layer used as a synonym for the whole system; BFF
+
+**API Key**:
+The client identity used by the **Gateway** for authentication, **Rate Limit**, and **Key Budget**. Not a model provider key.
+
+**Rate Limit**:
+A fixed-window cap on how many **Gateway** requests one **API Key** may send. Exceeding it yields HTTP 429 with Retry-After.
+
+**Key Budget**:
+A daily cap in tokens or USD charged to one **API Key**, tracked from real usage on **Trace** (and embeddings when counted).
+
+**Response Cache**:
+An exact-key store of a successful **Gateway** answer, matched on every input that changes that answer. Errors, confirm pauses, and multi-turn replies are not stored. Distinct from **Semantic Cache**.
+_Avoid_: memo
+
+**Semantic Cache**:
+A store of prior successful answers found by similarity of the question, with the same skip rules as **Response Cache**. Distinct from the exact-key **Response Cache**.
+_Avoid_: vector cache
+
+**Job**:
+A long-running **Gateway** unit of work accepted with HTTP 202 and a job id, with status readable later. Distinct from a multi-turn **Session**.
+
+**Guardrail**:
+An input or output check (PII mask, injection scan, output-shape check) that runs around the **Agent Loop**. Distinct from **Guard** (side-effect policy).
+
+**PII Mask**:
+Replacement of email, US and EU telephone numbers, and assignment cases +380 and ІПН, before the model sees text and before logs or a **Trace** are written.
+
+**Lethal Trifecta**:
+The combination of private data, untrusted content, and an outbound channel. The threat model states which legs exist here and how the system breaks the combination.
+
+**Fallback**:
+What the **Gateway** or LLM adapter does when the primary model provider times out or returns 5xx: switch provider/model or degrade honestly, without a bare 500.
+
+**TTFT**:
+Time to first token on a streaming response. Separate from end-to-end latency.
+
+**Golden Signals**:
+The four ops metrics the **Gateway** exposes: latency, traffic, errors, and saturation (limits, queue, **Key Budget** used).
