@@ -13,6 +13,7 @@ fixture ids in Qdrant that BM25/chunks cannot resolve (KeyError on search).
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -95,10 +96,39 @@ class IndexBackend:
     def search(
         self, query: str, k: int, *, doc_types: tuple[str, ...] | None, as_of_min: str | None
     ) -> list[SearchHit]:
-        found = self._retriever.search(
-            query, "hybrid", filters=Filters(doc_types=doc_types, as_of_min=as_of_min), k=k
+        found, self.search_ms, self.rerank_ms = _timed_rerank(
+            self._retriever,
+            query,
+            filters=Filters(doc_types=doc_types, as_of_min=as_of_min),
+            k=k,
         )
         return [_hit(hit.chunk) for hit in found]
+
+
+def _timed_rerank(retriever, query: str, *, filters, k: int):
+    """Time retrieve and rerank separately. The retriever is called with config `rerank`."""
+    rerank_ms = 0
+    reranker = getattr(retriever, "reranker", None)
+    original = getattr(reranker, "rerank", None) if reranker is not None else None
+
+    def timed(*args, **kwargs):
+        nonlocal rerank_ms
+        started = time.perf_counter()
+        try:
+            return original(*args, **kwargs)
+        finally:
+            rerank_ms += int((time.perf_counter() - started) * 1000)
+
+    if original is not None:
+        reranker.rerank = timed
+    started = time.perf_counter()
+    try:
+        hits = retriever.search(query, "rerank", filters=filters, k=k)
+    finally:
+        if original is not None:
+            reranker.rerank = original
+    total = int((time.perf_counter() - started) * 1000)
+    return hits, max(0, total - rerank_ms), rerank_ms
 
 
 def _require_built(paths: IndexPaths) -> None:

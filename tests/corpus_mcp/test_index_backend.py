@@ -81,6 +81,47 @@ def test_a_relative_index_dir_is_resolved_against_the_repo(monkeypatch, tmp_path
     assert str(ROOT / "no-such-index-dir") in str(err.value)
 
 
+def test_fake_retriever_populates_search_and_rerank_ms():
+    class _Reranker:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def rerank(self, query, hits, top=5):
+            self.calls += 1
+            return hits
+
+    class _Retriever:
+        def __init__(self) -> None:
+            self.config = None
+            self.reranker = _Reranker()
+
+        def search(self, query, config="hybrid", *, filters=None, k=5):
+            self.config = config
+            hit = type("Hit", (), {"chunk": {
+                "chunk_id": "c1",
+                "source": "om.pdf",
+                "section": "",
+                "as_of": "",
+                "text": "Rent",
+            }})()
+            if config == "rerank":
+                return self.reranker.rerank(query, [hit], top=k)
+            return [hit]
+
+    class _Backend(IndexBackend):
+        def __init__(self, retriever) -> None:
+            self._retriever = retriever
+
+    raw = _Retriever()
+    backend = _Backend(raw)
+    hits = backend.search("rent", 2, doc_types=("om",), as_of_min=None)
+    assert raw.config == "rerank"
+    assert raw.reranker.calls == 1
+    assert hits[0].chunk_id == "c1"
+    assert backend.search_ms >= 0
+    assert backend.rerank_ms >= 0
+
+
 def test_the_real_entry_exits_with_the_message_and_clean_stdout_when_the_index_is_missing(tmp_path):
     env = {**os.environ, "PYTHONPATH": str(ROOT), "CORPUS_INDEX_DIR": str(tmp_path / "gone")}
     done = subprocess.run(

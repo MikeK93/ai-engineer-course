@@ -37,6 +37,8 @@ class AttemptRecord(BaseModel):
 
 
 class ToolCallRecord(BaseModel):
+    """One tool call. `search_ms` and `rerank_ms` are set for `search_corpus`."""
+
     model_config = ConfigDict(extra="forbid")
 
     step: int
@@ -48,6 +50,8 @@ class ToolCallRecord(BaseModel):
     attempt: int | None = None
     transport: str | None = None
     attempts: list[AttemptRecord] = Field(default_factory=list)
+    search_ms: int | None = None
+    rerank_ms: int | None = None
 
 
 class Trace(BaseModel):
