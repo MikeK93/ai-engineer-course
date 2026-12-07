@@ -147,7 +147,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: two deltas then final reply; tokens summed | commit: `P1.3: litellm astream deltas` | review: cancel propagates?
 - [x] P1.4 [R2] `aretry_call` / `RetryPolicy.apause` with `asyncio.sleep`; sync `retry_call` unchanged. — `src/agent/core/retry.py`, `tests/agent/test_retry_async.py`. depends: P1.1
   check: async test proves sleep is awaited not blocking | commit: `P1.4: async retry backoff` | review: safe-tool rules unchanged
-- [ ] P1.5 [R2] `Executor.aexecute` / `aperform` with `asyncio.wait_for` around `acall`; sync path untouched. — `src/agent/core/executor.py`, `tests/agent/test_executor_async.py`. depends: P1.4
+- [x] P1.5 [R2] `Executor.aexecute` / `aperform` with `asyncio.wait_for` around `acall`; sync path untouched. — `src/agent/core/executor.py`, `tests/agent/test_executor_async.py`. depends: P1.4
   check: timeout test cancels slow `acall` | commit: `P1.5: async executor with wait_for` | review: validation errors still text outcomes
 - [ ] P1.6 [R2] `McpTools.acall` = `asyncio.wrap_future`; `_elicit` awaits confirm callback; sync `call` unchanged. — `src/agent/adapters/mcp_client.py`, `tests/agent/test_mcp_client.py`. depends: P1.5
   check: async confirm callback test; no `.result()` on hot path in `acall` | commit: `P1.6: mcp acall and async elicit` | review: CLI sync callback still works

@@ -1,5 +1,8 @@
 """Run one tool call. Public API: `Executor`, `ArgDefaults`.
 
+`aexecute` and `aperform` are the async twins. They wait with `asyncio.wait_for`
+around `acall`. The sync path still uses `_call_with_timeout`.
+
 A failure is a `ToolOutcome` with status `error` and text starting `ERROR:`.
 A guard refusal is status `blocked` and the guard's own text. It is not an exception.
 `execute` does not check the tool result and does not promise `schema_error`.
@@ -33,6 +36,7 @@ for it, and the request deadline stops the next model call. This does not cancel
 the tool.
 """
 
+import asyncio
 import json
 import threading
 from collections.abc import Callable, Collection, Mapping
@@ -41,7 +45,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from src.agent.core.guard import Guard
-from src.agent.core.retry import RetryPolicy, retry_call
+from src.agent.core.retry import RetryPolicy, aretry_call, retry_call
 from src.agent.domain.ports import Clock, ToolPort
 from src.agent.domain.trace import AttemptRecord
 from src.agent.domain.types import PendingCall, ToolCall, ToolOutcome
@@ -115,6 +119,28 @@ class Executor:
             return prepared, []
         return self._run(call.name, prepared)
 
+    async def aexecute(
+        self, call: ToolCall
+    ) -> tuple[ToolOutcome | PendingCall | None, list[AttemptRecord]]:
+        """Async `execute`. A slow `acall` is cancelled when the call budget ends."""
+        prepared = self._prepare(call)
+        if isinstance(prepared, ToolOutcome):
+            return prepared, []
+        if self._guard is not None:
+            decision = self._guard.decide(call.name)
+            if decision == "ask":
+                return PendingCall(name=call.name, args=dict(prepared)), []
+            if decision == "refuse":
+                return ToolOutcome(text=self._guard.refusal(call.name), status="blocked"), []
+        return await self._arun(call.name, prepared)
+
+    async def aperform(self, call: ToolCall) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
+        """Async `perform`. Same retry path, no guard question."""
+        prepared = self._prepare(call)
+        if isinstance(prepared, ToolOutcome):
+            return prepared, []
+        return await self._arun(call.name, prepared)
+
     def _run(self, name: str, args: dict) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
         return retry_call(
             self._retry,
@@ -122,6 +148,15 @@ class Executor:
             clock=self._clock,
             deadline=self._deadline,
             attempt=lambda remaining: self._attempt(name, args, remaining),
+        )
+
+    async def _arun(self, name: str, args: dict) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
+        return await aretry_call(
+            self._retry,
+            name,
+            clock=self._clock,
+            deadline=self._deadline,
+            attempt=lambda remaining: self._aattempt(name, args, remaining),
         )
 
     def _attempt(self, name: str, args: dict, remaining: float) -> ToolOutcome | None:
@@ -132,6 +167,11 @@ class Executor:
             lambda: self._tools.call(name, dict(args), call_deadline),
             budget,
         )
+
+    async def _aattempt(self, name: str, args: dict, remaining: float) -> ToolOutcome | None:
+        budget = remaining if self._max_call_seconds is None else min(remaining, self._max_call_seconds)
+        call_deadline = min(self._deadline, self._clock.now() + budget)
+        return await asyncio.wait_for(self._tools.acall(name, dict(args), call_deadline), budget)
 
     def _prepare(self, call: ToolCall) -> ToolOutcome | dict[str, Any]:
         model = self._args_models.get(call.name)
