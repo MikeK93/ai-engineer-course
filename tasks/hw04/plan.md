@@ -167,7 +167,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: hash stable; missing key → 401 | commit: `P1.11: api key hashing` | review: never store raw key in Redis
 - [x] P1.12 [R4] Rate limit: INCR+EXPIRE in one pipeline; 429 with `Retry-After`. — `src/agent/adapters/rate_limit.py`, `tests/agent/test_rate_limit.py`. depends: P1.10
   check: N+1 request blocked; header present | commit: `P1.12: redis rate limit window` | review: key includes api key hash
-- [ ] P1.13 [R4] Key budget: accumulate `trace.usd` (and tokens if configured) per key per day; block over cap. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget.py`. depends: P1.10
+- [x] P1.13 [R4] Key budget: accumulate `trace.usd` (and tokens if configured) per key per day; block over cap. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget.py`. depends: P1.10
   check: spend reaches cap → HTTP 402 with clear JSON; 429 stays the rate-limit signal | commit: `P1.13: daily key budget` | review: eval path can disable via env
 - [ ] P1.14 [R3] Response cache: sha256 key from normalized question + model + prompt version + autonomy + tool fingerprint; get/set; TTL. — `src/agent/adapters/response_cache.py`, `tests/agent/test_response_cache.py`. depends: P1.10
   check: same inputs hit; different prompt version misses; errors not written | commit: `P1.14: response cache key and ttl` | review: normalization function tested
