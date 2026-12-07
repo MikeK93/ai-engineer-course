@@ -1,5 +1,5 @@
 """Agent commands. Public API: `agent_lint`, `agent_ask`, `agent_repl`,
-`handle_feedback_command`, `confirm_cli`.
+`handle_feedback_command`, `confirm_cli`, `serve_api`.
 
 `agent_lint` reads the task file and the chunk ids, then prints lint problems.
 The linter itself does not open either file. `agent_ask` prints one question's
@@ -251,6 +251,15 @@ def _readable_hits(hits: list[dict]) -> list[str]:
         text = str(hit.get("text", ""))
         lines.extend(text.splitlines() or [""])
     return lines
+
+
+def serve_api(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Run the HTTP gateway on `host` and `port`."""
+    import uvicorn
+
+    from src.agent.app.api import create_app
+
+    uvicorn.run(create_app(), host=host, port=port)
 
 
 def agent_lint(tasks_path: Path = TASKS, chunks_path: Path = CHUNKS) -> int:

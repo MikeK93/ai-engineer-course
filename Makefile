@@ -2,7 +2,7 @@ PYTHON ?= python
 AGENT_MEMORY_PATH ?= output/agent_memory.json
 export AGENT_MEMORY_PATH
 
-.PHONY: install run rag-all extract poisoned agent agent-eval
+.PHONY: install run rag-all extract poisoned agent agent-eval api
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -14,6 +14,9 @@ rag-all:
 # Agent. One-shot: make run ASK="your question"; omit ASK for the interactive REPL.
 run:
 	$(PYTHON) main.py agent $(if $(ASK),--ask "$(ASK)")
+
+api:
+	$(PYTHON) main.py api
 
 extract:
 	$(PYTHON) main.py run --config configs/api_t0.yaml --golden --prompt latest --golden-version latest

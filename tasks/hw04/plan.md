@@ -197,7 +197,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: `docker compose config` validates; README snippet deferred to P5 docs | commit: `P1.24: docker compose api redis mcp` | review: index volume documented
 - [x] P1.25 [R6] CI `.github/workflows/agent-api.yml`: offline `pytest tests/agent/test_api*.py` + architecture + fakeredis. — workflow file. depends: P1.17
   check: workflow command matches README CI snippet; no live model env | commit: `P1.25: gateway ci workflow` | review: existing `evals.yml` untouched
-- [ ] P1.26 [R1] `python main.py api` (uvicorn entry) and `make api` optional target. — `main.py`, `src/agent/app/cli.py`, `Makefile`. depends: P1.16
+- [x] P1.26 [R1] `python main.py api` (uvicorn entry) and `make api` optional target. — `main.py`, `src/agent/app/cli.py`, `Makefile`. depends: P1.16
   check: `python main.py api --help` shows host/port | commit: `P1.26: api cli entrypoint` | review: `make run` still agent REPL
 - [ ] P1.27 [R5] ADR: async HTTP boundary (`achat`/`arun`, lifespan, MCP URL). — `docs/adr/0001-async-http-boundary.md`. depends: P1.8 | parallel
   check: file exists, links to findings | commit: `P1.27: adr async http boundary` | review: matches implemented surface

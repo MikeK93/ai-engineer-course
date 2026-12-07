@@ -225,6 +225,12 @@ def cmd_mcp_server(args):
     serve()
 
 
+def cmd_api(args):
+    from src.agent.app.cli import serve_api
+
+    serve_api(host=args.host, port=args.port)
+
+
 def _apply_mcp_url(args) -> None:
     import os
 
@@ -624,6 +630,11 @@ def main():
     p.add_argument("--host", default=None, help="HTTP bind host (default 127.0.0.1 / CORPUS_MCP_HOST)")
     p.add_argument("--port", type=int, default=None, help="HTTP bind port (default 8000 / CORPUS_MCP_PORT)")
     p.set_defaults(fn=cmd_mcp_server)
+
+    p = sub.add_parser("api", help="Run the HTTP gateway")
+    p.add_argument("--host", default="127.0.0.1", help="Bind host")
+    p.add_argument("--port", type=int, default=8000, help="Bind port")
+    p.set_defaults(fn=cmd_api)
 
     p = sub.add_parser(
         "agent",
