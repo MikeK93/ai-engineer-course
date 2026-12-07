@@ -201,7 +201,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: `python main.py api --help` shows host/port | commit: `P1.26: api cli entrypoint` | review: `make run` still agent REPL
 - [x] P1.27 [R5] ADR: async HTTP boundary (`achat`/`arun`, lifespan, MCP URL). — `docs/adr/0001-async-http-boundary.md`. depends: P1.8 | parallel
   check: file exists, links to findings | commit: `P1.27: adr async http boundary` | review: matches implemented surface
-- [ ] P1.28 [R5] ADR: BackgroundTasks + Redis jobs, restart → `running` stuck. — `docs/adr/0002-background-jobs-redis.md`. depends: P1.20 | parallel
+- [x] P1.28 [R5] ADR: BackgroundTasks + Redis jobs, restart → `running` stuck. — `docs/adr/0002-background-jobs-redis.md`. depends: P1.20 | parallel
   check: file exists | commit: `P1.28: adr redis background jobs` | review: honest about no worker
 - [ ] P1.29 [R2] Async memory and prompt loads. `MemoryStorePort.aload` / `asave`; the JSON store hides `asyncio.to_thread` inside those methods; the ephemeral store stays in memory; one lock around JSON updates. Prompt text and critic text load once at startup. Sync `load` / `save` stay for the CLI. — `src/agent/domain/ports.py`, `src/agent/adapters/json_memory_store.py`, `src/agent/app/wiring.py`, `src/agent/tools/registry.py`, `src/agent/core/critic.py`, `tests/agent/test_memory_async.py`. depends: P1.9
   check: async memory round-trip; sync load still works; `arun` does not read prompt files | commit: `P1.29: async memory and prompt loads` | review: `to_thread` only inside those adapter methods and MCP startup
