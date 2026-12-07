@@ -5,7 +5,6 @@ cold start and stays out of the main table. Writes `runs/<tag>/rows.json` and
 `results/<tag>/REPORT.md`.
 """
 
-import asyncio
 import json
 import math
 import time
@@ -76,7 +75,8 @@ def run_api_bench(*, questions: tuple[str, ...], llm, tag: str, runs_dir: Path, 
     app.dependency_overrides[get_llm] = lambda: counter
     rows: list[dict] = []
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["bench"]))
+        assert client.portal is not None
+        client.portal.call(load_keys, app.state.redis, ["bench"])
         headers = {"Authorization": "Bearer bench"}
         for label in ("off", "on"):
             for index, question in enumerate(questions):

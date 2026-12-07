@@ -238,6 +238,8 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 - [x] P2.8 [R8] Eval path does not read the **Response Cache**. The live `agent-eval` baseline stays on the P2.G human gate. — `tests/agent/test_eval_uncached.py`. depends: P2.7
   check: pytest proves the eval runner never calls the cache | commit: `P2.8: eval stays uncached` | review: no scorer loosening
   **REVIEW STOP**
+- [x] P2.8a Load bench API keys on the Redis client's event loop so the next ask can call Redis. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P2.8
+  check: offline bench ask reaches Redis after `load_keys` | commit: `P2.8a: keep redis loop open` | review: no live model
 - [ ] P2.G Human review gate: human runs live `api-bench` once (paid) and a live `agent-eval` to confirm the baseline is still green; pastes the tag into notes. depends: P2.1–P2.8
 
 **Exit criteria:** offline bench tests green; REPORT contains before/after table; README states non-cacheable cases; agent-eval baseline green.

@@ -1,5 +1,6 @@
 """Offline api-bench: two questions, no live model, artifacts on disk."""
 
+import asyncio
 import json
 
 import fakeredis
@@ -45,6 +46,53 @@ def test_offline_bench_writes_artifacts(tmp_path, monkeypatch):
     cold = next(row for row in rows if row["cold"])
     assert f"| off | {cold['question']} |" not in text
     assert f"| on | {cold['question']} |" in text
+
+
+class _LoopRedis:
+    """Fakeredis that rejects commands after the loop of its first command has closed."""
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self._loop = None
+
+    def __getattr__(self, name):
+        attr = getattr(self._inner, name)
+        if not callable(attr):
+            return attr
+
+        def wrapped(*args, **kwargs):
+            result = attr(*args, **kwargs)
+            if not asyncio.iscoroutine(result):
+                return result
+
+            async def run():
+                loop = asyncio.get_running_loop()
+                if self._loop is None:
+                    self._loop = loop
+                elif self._loop.is_closed():
+                    raise RuntimeError("Event loop is closed")
+                return await result
+
+            return run()
+
+        return wrapped
+
+
+def test_bench_ask_reaches_redis_after_load_keys(tmp_path, monkeypatch):
+    inner = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr(
+        "src.agent.app.lifespan.connect",
+        lambda url, factory=None: _LoopRedis(inner),
+    )
+    run_api_bench(
+        questions=("What is the price?",),
+        llm=_FakeLLM(),
+        tag="api-bench-loop",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+    )
+    rows = json.loads((tmp_path / "runs" / "api-bench-loop" / "rows.json").read_text(encoding="utf-8"))
+    assert rows[0]["status"] == 200
 
 
 def _trace(seconds: float, ttft: int, model_ms: int, search_ms: int, rerank_ms: int) -> Trace:
