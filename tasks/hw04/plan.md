@@ -187,7 +187,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: cancelled request → MCP/LLM mock recorded cancel | commit: `P1.19: cancel on disconnect` | review: no zombie tasks in test
 - [x] P1.20 [R5] Redis job record schema: `pending`/`running`/`needs_confirm`/`done`/`error`, progress counters, TTL. — `src/agent/adapters/job_store.py`, `tests/agent/test_job_store.py`. depends: P1.10
   check: create → update processed → done | commit: `P1.20: redis job records` | review: restart leaves `running` documented in ADR
-- [ ] P1.21 [R5] `POST /v1/jobs/listing-batch` + BackgroundTasks runner; `GET /v1/jobs/{id}`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_listing.py`. depends: P1.20, P1.17
+- [x] P1.21 [R5] `POST /v1/jobs/listing-batch` + BackgroundTasks runner; `GET /v1/jobs/{id}`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_listing.py`. depends: P1.20, P1.17
   check: 202 + poll until `done`; one item error does not abort job | commit: `P1.21: listing batch job` | review: uses same agent session factory
 - [ ] P1.22 [R5] `POST /v1/jobs/shortlist-compare` (CRE shortlist payload); same progress semantics. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_compare.py`. depends: P1.21
   check: progress increments per property | commit: `P1.22: shortlist compare job` | review: not a second queue implementation

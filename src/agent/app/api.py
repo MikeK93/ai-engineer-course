@@ -6,10 +6,12 @@ import time
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict
 
 from src.agent.adapters.api_keys import AuthDenied, lookup
+from src.agent.adapters.job_store import create, get, update
 from src.agent.adapters.key_budget import charge
 from src.agent.adapters.rate_limit import hit
 from src.agent.adapters.response_cache import cache_key, fetch, store
@@ -58,6 +60,70 @@ def _run_session(body: AskRequest) -> Session | None:
     return Session(history=history)
 
 
+def _agent(llm, env, mcp, autonomy: str = "confirm"):
+    """One agent session. Ask and jobs both use this."""
+    return build_agent(
+        llm=llm,
+        mcp=mcp,
+        search=None if mcp is not None else (lambda _query, _k: []),
+        environ=env,
+        autonomy=autonomy,
+    )
+
+
+async def _admit(request: Request) -> JSONResponse | str:
+    """Bearer, rate limit, and budget. The key hash, or an error response."""
+    token = _bearer(request)
+    if token is None:
+        return JSONResponse({"error": "missing api key"}, status_code=401)
+    redis = request.app.state.redis
+    try:
+        digest = await lookup(redis, token)
+    except AuthDenied:
+        return JSONResponse({"error": "unknown api key"}, status_code=401)
+    env = request.app.state.env
+    decision = await hit(
+        redis,
+        digest,
+        limit=int(env.get("API_RATE_LIMIT", "60")),
+        window_seconds=int(env.get("API_RATE_WINDOW_SECONDS", "60")),
+        now=time.time(),
+    )
+    if decision.status == 429:
+        return JSONResponse({"error": "rate limit"}, status_code=429, headers=decision.headers)
+    cap = float(env.get("API_KEY_BUDGET_USD", "10"))
+    day = datetime.now(timezone.utc).date().isoformat()
+    budget = await charge(redis, digest, 0, cap_usd=cap, day=day)
+    if budget.status == 402:
+        return JSONResponse(budget.body, status_code=402)
+    return digest
+
+
+class ListingBatch(BaseModel):
+    """Several independent questions. One job runs them in order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    questions: list[str]
+
+
+async def _run_questions(redis, env, llm, mcp, job_id: str, questions: list[str]) -> None:
+    """Run each question. One failure is recorded; the job still finishes."""
+    await update(redis, job_id, status="running")
+    results: list[dict] = []
+    for index, question in enumerate(questions, start=1):
+        try:
+            trace = await _agent(llm, env, mcp).arun(_guard_question(question))
+            if trace.stop == "answer":
+                results.append({"answer": trace.answer, "stop": trace.stop})
+            else:
+                results.append({"error": trace.stop, "stop": trace.stop})
+        except Exception as exc:
+            results.append({"error": str(exc)})
+        await update(redis, job_id, processed=index)
+    await update(redis, job_id, status="done", result=results)
+
+
 def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     """Build the app. Lifespan runs when the server starts, not per request."""
     app = FastAPI(lifespan=lifespan)
@@ -70,38 +136,15 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     @app.post("/v1/ask", response_model=AskResponse)
     async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         question = _guard_question(body.question)
-        token = _bearer(request)
-        if token is None:
-            return JSONResponse({"error": "missing api key"}, status_code=401)
-        redis = request.app.state.redis
-        try:
-            digest = await lookup(redis, token)
-        except AuthDenied:
-            return JSONResponse({"error": "unknown api key"}, status_code=401)
+        admitted = await _admit(request)
+        if isinstance(admitted, JSONResponse):
+            return admitted
+        digest = admitted
         env = request.app.state.env
-        window = int(env.get("API_RATE_WINDOW_SECONDS", "60"))
-        decision = await hit(
-            redis,
-            digest,
-            limit=int(env.get("API_RATE_LIMIT", "60")),
-            window_seconds=window,
-            now=time.time(),
-        )
-        if decision.status == 429:
-            return JSONResponse({"error": "rate limit"}, status_code=429, headers=decision.headers)
+        redis = request.app.state.redis
         cap = float(env.get("API_KEY_BUDGET_USD", "10"))
         day = datetime.now(timezone.utc).date().isoformat()
-        budget = await charge(redis, digest, 0, cap_usd=cap, day=day)
-        if budget.status == 402:
-            return JSONResponse(budget.body, status_code=402)
-        mcp = request.app.state.mcp
-        agent = build_agent(
-            llm=llm,
-            mcp=mcp,
-            search=None if mcp is not None else (lambda _query, _k: []),
-            environ=env,
-            autonomy=body.autonomy,
-        )
+        agent = _agent(llm, env, request.app.state.mcp, body.autonomy)
         version = env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
         key = cache_key(
             question=question,
@@ -136,5 +179,39 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
                 yield _sse("error", {"stop": result.stop, "answer": answer})
 
         return StreamingResponse(chunks(), media_type="text/event-stream")
+
+    @app.post("/v1/jobs/listing-batch", status_code=202)
+    async def listing_batch(
+        body: ListingBatch,
+        request: Request,
+        background: BackgroundTasks,
+        llm=Depends(get_llm),
+    ):
+        admitted = await _admit(request)
+        if isinstance(admitted, JSONResponse):
+            return admitted
+        redis = request.app.state.redis
+        ttl = int(request.app.state.env.get("JOB_RECORD_TTL_SECONDS", "604800"))
+        job = await create(redis, kind="listing-batch", total=len(body.questions), ttl=ttl)
+        background.add_task(
+            _run_questions,
+            redis,
+            request.app.state.env,
+            llm,
+            request.app.state.mcp,
+            job["id"],
+            list(body.questions),
+        )
+        return {"job_id": job["id"]}
+
+    @app.get("/v1/jobs/{job_id}")
+    async def read_job(job_id: str, request: Request):
+        admitted = await _admit(request)
+        if isinstance(admitted, JSONResponse):
+            return admitted
+        record = await get(request.app.state.redis, job_id)
+        if record is None:
+            return JSONResponse({"error": "unknown job"}, status_code=404)
+        return record
 
     return app
