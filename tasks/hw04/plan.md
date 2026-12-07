@@ -145,7 +145,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: fake returns `LlmReply`; no `completion` called when async fake set | commit: `P1.2: litellm achat adapter` | review: adapter still imports no core
 - [x] P1.3 [R2] `LiteLlm.astream`: async iterator of content deltas + final `LlmReply`; test collects tokens. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.2
   check: two deltas then final reply; tokens summed | commit: `P1.3: litellm astream deltas` | review: cancel propagates?
-- [ ] P1.4 [R2] `aretry_call` / `RetryPolicy.apause` with `asyncio.sleep`; sync `retry_call` unchanged. — `src/agent/core/retry.py`, `tests/agent/test_retry_async.py`. depends: P1.1
+- [x] P1.4 [R2] `aretry_call` / `RetryPolicy.apause` with `asyncio.sleep`; sync `retry_call` unchanged. — `src/agent/core/retry.py`, `tests/agent/test_retry_async.py`. depends: P1.1
   check: async test proves sleep is awaited not blocking | commit: `P1.4: async retry backoff` | review: safe-tool rules unchanged
 - [ ] P1.5 [R2] `Executor.aexecute` / `aperform` with `asyncio.wait_for` around `acall`; sync path untouched. — `src/agent/core/executor.py`, `tests/agent/test_executor_async.py`. depends: P1.4
   check: timeout test cancels slow `acall` | commit: `P1.5: async executor with wait_for` | review: validation errors still text outcomes
