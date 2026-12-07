@@ -1,5 +1,8 @@
 """Memory rules: allowed keys, length, instruction-like values, replace-on-write."""
 
+from collections.abc import Mapping
+from typing import Any
+
 from src.agent.core.memory import Memory, validate_fact
 from src.agent.domain.ports import MemoryStorePort
 
@@ -13,6 +16,12 @@ class InMemoryStore:
 
     def save(self, data: dict) -> None:
         self.data = dict(data)
+
+    async def aload(self) -> dict[str, Any]:
+        return self.load()
+
+    async def asave(self, data: Mapping[str, Any]) -> None:
+        self.save(dict(data))
 
 
 def test_memory_store_port_is_satisfied_by_in_memory():

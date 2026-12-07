@@ -206,7 +206,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 - [x] P1.29 [R2] Async memory and prompt loads. `MemoryStorePort.aload` / `asave`; the JSON store hides `asyncio.to_thread` inside those methods; the ephemeral store stays in memory; one lock around JSON updates. Prompt text and critic text load once at startup. Sync `load` / `save` stay for the CLI. — `src/agent/domain/ports.py`, `src/agent/adapters/json_memory_store.py`, `src/agent/app/wiring.py`, `src/agent/tools/registry.py`, `src/agent/core/critic.py`, `tests/agent/test_memory_async.py`. depends: P1.9
   check: async memory round-trip; sync load still works; `arun` does not read prompt files | commit: `P1.29: async memory and prompt loads` | review: `to_thread` only inside those adapter methods and MCP startup
   **REVIEW STOP**
-- [ ] P1.29a [R2] Give the two `InMemoryStore` fakes `aload` / `asave` so they still satisfy `MemoryStorePort`. No production change. — `tests/agent/test_memory.py`, `tests/agent/test_feedback.py`. depends: P1.29
+- [x] P1.29a [R2] Give the two `InMemoryStore` fakes `aload` / `asave` so they still satisfy `MemoryStorePort`. No production change. — `tests/agent/test_memory.py`, `tests/agent/test_feedback.py`. depends: P1.29
   check: `pytest tests/agent/test_memory.py::test_memory_store_port_is_satisfied_by_in_memory tests/agent/test_feedback.py::test_memory_store_port_is_satisfied_by_in_memory -q` | commit: `P1.29a: memory port fakes` | review: fakes only
 - [ ] P1.G Human review gate: architecture imports; one request traced through cache and rate limit; docker compose boots locally (human). depends: P1.1–P1.29
 
