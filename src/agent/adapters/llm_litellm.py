@@ -4,8 +4,9 @@ Does not import core. Tool-call arguments stay the raw string the provider sent.
 `usd_cost` is USD for one call: token counts times the USD-per-million prices.
 """
 
+import inspect
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import litellm
@@ -30,12 +31,14 @@ class LiteLlm:
         api_key: str | None = None,
         complete: Callable[..., Any] | None = None,
         acomplete: Callable[..., Any] | None = None,
+        stream: Callable[..., Any] | None = None,
         timeout: float = 60,
     ) -> None:
         self._model = model
         self._api_key = api_key
         self._complete = complete or litellm.completion
         self._acomplete = acomplete or litellm.acompletion
+        self._stream = stream
         self._timeout = timeout
 
     def chat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
@@ -45,6 +48,32 @@ class LiteLlm:
     async def achat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
         """One async completion. Uses `acomplete`, not `complete`."""
         return _reply(await self._acomplete(**self._kwargs(messages, specs)))
+
+    async def astream(
+        self, messages: list[Message], specs: list[dict[str, Any]]
+    ) -> AsyncIterator[str | LlmReply]:
+        """Content deltas, then one `LlmReply` whose tokens are the sum of the chunks."""
+        kwargs = self._kwargs(messages, specs)
+        kwargs["stream"] = True
+        source = self._stream(**kwargs) if self._stream is not None else litellm.acompletion(**kwargs)
+        if inspect.isawaitable(source):
+            source = await source
+        parts: list[str] = []
+        tokens_in = 0
+        tokens_out = 0
+        async for chunk in source:
+            text, got_in, got_out = _stream_delta(chunk)
+            tokens_in += got_in
+            tokens_out += got_out
+            if text:
+                parts.append(text)
+                yield text
+        content = "".join(parts)
+        yield LlmReply(
+            content=content if content.strip() else None,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+        )
 
     def _kwargs(self, messages: list[Message], specs: list[dict[str, Any]]) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
@@ -92,6 +121,20 @@ def _reply(resp: Any) -> LlmReply:
         tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
         tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
     )
+
+
+def _stream_delta(chunk: Any) -> tuple[str, int, int]:
+    choices = getattr(chunk, "choices", None) or []
+    text = ""
+    if choices:
+        delta = getattr(choices[0], "delta", None)
+        content = getattr(delta, "content", None) if delta is not None else None
+        if isinstance(content, str):
+            text = content
+    usage = getattr(chunk, "usage", None)
+    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+    return text, tokens_in, tokens_out
 
 
 def _tool_calls(message: Any) -> list[ToolCall]:

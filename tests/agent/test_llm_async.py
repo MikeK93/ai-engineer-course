@@ -23,6 +23,33 @@ def test_achat_returns_a_reply_without_calling_completion():
     assert reply.tokens_out == 3
 
 
+def test_astream_yields_two_deltas_then_sums_tokens():
+    def complete(**_kwargs):
+        raise AssertionError("completion")
+
+    async def chunks():
+        yield _Chunk("Hel", 1, 1)
+        yield _Chunk("lo", 2, 3)
+
+    def stream(**kwargs):
+        assert kwargs["stream"] is True
+        return chunks()
+
+    llm = LiteLlm(model="fake-model", complete=complete, stream=stream)
+
+    async def collect():
+        return [item async for item in llm.astream([Message(role="user", content="hi")], [])]
+
+    items = asyncio.run(collect())
+    assert items[0] == "Hel"
+    assert items[1] == "lo"
+    reply = items[2]
+    assert isinstance(reply, LlmReply)
+    assert reply.content == "Hello"
+    assert reply.tokens_in == 1 + 2
+    assert reply.tokens_out == 1 + 3
+
+
 class _Msg:
     def __init__(self, content: str) -> None:
         self.content = content
@@ -43,4 +70,20 @@ class _Usage:
 class _Resp:
     def __init__(self, content: str, tokens_in: int, tokens_out: int) -> None:
         self.choices = [_Choice(_Msg(content))]
+        self.usage = _Usage(tokens_in, tokens_out)
+
+
+class _Delta:
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+
+class _StreamChoice:
+    def __init__(self, content: str) -> None:
+        self.delta = _Delta(content)
+
+
+class _Chunk:
+    def __init__(self, content: str, tokens_in: int, tokens_out: int) -> None:
+        self.choices = [_StreamChoice(content)]
         self.usage = _Usage(tokens_in, tokens_out)

@@ -143,7 +143,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: fakes implement async protocols; sync `isinstance` tests still pass | commit: `P1.1: async llm and tool ports` | review: second protocol, not merged into sync
 - [x] P1.2 [R2] `LiteLlm.achat` via `litellm.acompletion`; unit test with injected async complete. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.1
   check: fake returns `LlmReply`; no `completion` called when async fake set | commit: `P1.2: litellm achat adapter` | review: adapter still imports no core
-- [ ] P1.3 [R2] `LiteLlm.astream`: async iterator of content deltas + final `LlmReply`; test collects tokens. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.2
+- [x] P1.3 [R2] `LiteLlm.astream`: async iterator of content deltas + final `LlmReply`; test collects tokens. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.2
   check: two deltas then final reply; tokens summed | commit: `P1.3: litellm astream deltas` | review: cancel propagates?
 - [ ] P1.4 [R2] `aretry_call` / `RetryPolicy.apause` with `asyncio.sleep`; sync `retry_call` unchanged. — `src/agent/core/retry.py`, `tests/agent/test_retry_async.py`. depends: P1.1
   check: async test proves sleep is awaited not blocking | commit: `P1.4: async retry backoff` | review: safe-tool rules unchanged
