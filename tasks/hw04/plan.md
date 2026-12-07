@@ -185,7 +185,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: event types enforced; finished `stop=answer` has non-empty answer in `done` | commit: `P1.18: sse ask stream` | review: no extra event kinds
 - [x] P1.19 [R2] Client disconnect cancels in-flight `arun` and streaming completion (test with cancelled task). — `src/agent/app/api.py`, `tests/agent/test_api_disconnect.py`. depends: P1.18
   check: cancelled request → MCP/LLM mock recorded cancel | commit: `P1.19: cancel on disconnect` | review: no zombie tasks in test
-- [ ] P1.20 [R5] Redis job record schema: `pending`/`running`/`needs_confirm`/`done`/`error`, progress counters, TTL. — `src/agent/adapters/job_store.py`, `tests/agent/test_job_store.py`. depends: P1.10
+- [x] P1.20 [R5] Redis job record schema: `pending`/`running`/`needs_confirm`/`done`/`error`, progress counters, TTL. — `src/agent/adapters/job_store.py`, `tests/agent/test_job_store.py`. depends: P1.10
   check: create → update processed → done | commit: `P1.20: redis job records` | review: restart leaves `running` documented in ADR
 - [ ] P1.21 [R5] `POST /v1/jobs/listing-batch` + BackgroundTasks runner; `GET /v1/jobs/{id}`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_listing.py`. depends: P1.20, P1.17
   check: 202 + poll until `done`; one item error does not abort job | commit: `P1.21: listing batch job` | review: uses same agent session factory
