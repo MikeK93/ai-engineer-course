@@ -231,6 +231,23 @@ def cmd_api(args):
     serve_api(host=args.host, port=args.port)
 
 
+def cmd_api_bench(args):
+    from pathlib import Path
+
+    from src.agent.adapters.llm_litellm import LiteLlm
+    from src.agent.app.api_bench import QUESTIONS, default_tag, run_api_bench
+    from src.agent.app.config import load_agent_config
+
+    cfg = load_agent_config()
+    run_api_bench(
+        questions=QUESTIONS,
+        llm=LiteLlm(model=cfg.model, api_key=cfg.api_key),
+        tag=args.tag or default_tag(),
+        runs_dir=Path("evals/runs"),
+        results_dir=Path("results"),
+    )
+
+
 def _apply_mcp_url(args) -> None:
     import os
 
@@ -635,6 +652,10 @@ def main():
     p.add_argument("--host", default="127.0.0.1", help="Bind host")
     p.add_argument("--port", type=int, default=8000, help="Bind port")
     p.set_defaults(fn=cmd_api)
+
+    p = sub.add_parser("api-bench", help="Bench POST /v1/ask with the response cache off, then on")
+    p.add_argument("--tag", default=None, help="Run tag (default api-bench-<UTC timestamp>)")
+    p.set_defaults(fn=cmd_api_bench)
 
     p = sub.add_parser(
         "agent",
