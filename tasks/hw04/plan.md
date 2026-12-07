@@ -161,7 +161,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 #### 1B. Redis adapters (fakeredis in tests)
 
-- [ ] P1.10 [R4] `redis_pool.connect(url)` → shared `redis.asyncio.Redis`; lifespan helper. — `src/agent/adapters/redis_pool.py`, `tests/agent/test_redis_pool.py`. depends: P1.9
+- [x] P1.10 [R4] `redis_pool.connect(url)` → shared `redis.asyncio.Redis`; lifespan helper. — `src/agent/adapters/redis_pool.py`, `tests/agent/test_redis_pool.py`. depends: P1.9
   check: fakeredis ping | commit: `P1.10: shared async redis client` | review: only adapters touch redis import
 - [ ] P1.11 [R4] API key store: Bearer token → sha256 hash; deny unknown hash. — `src/agent/adapters/api_keys.py`, `tests/agent/test_api_keys.py`. depends: P1.10
   check: hash stable; missing key → 401 | commit: `P1.11: api key hashing` | review: never store raw key in Redis
