@@ -163,7 +163,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 - [x] P1.10 [R4] `redis_pool.connect(url)` → shared `redis.asyncio.Redis`; lifespan helper. — `src/agent/adapters/redis_pool.py`, `tests/agent/test_redis_pool.py`. depends: P1.9
   check: fakeredis ping | commit: `P1.10: shared async redis client` | review: only adapters touch redis import
-- [ ] P1.11 [R4] API key store: Bearer token → sha256 hash; deny unknown hash. — `src/agent/adapters/api_keys.py`, `tests/agent/test_api_keys.py`. depends: P1.10
+- [x] P1.11 [R4] API key store: Bearer token → sha256 hash; deny unknown hash. — `src/agent/adapters/api_keys.py`, `tests/agent/test_api_keys.py`. depends: P1.10
   check: hash stable; missing key → 401 | commit: `P1.11: api key hashing` | review: never store raw key in Redis
 - [ ] P1.12 [R4] Rate limit: INCR+EXPIRE in one pipeline; 429 with `Retry-After`. — `src/agent/adapters/rate_limit.py`, `tests/agent/test_rate_limit.py`. depends: P1.10
   check: N+1 request blocked; header present | commit: `P1.12: redis rate limit window` | review: key includes api key hash
