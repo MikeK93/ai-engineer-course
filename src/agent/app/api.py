@@ -132,27 +132,51 @@ def _property_question(item: ShortlistProperty) -> str:
     )
 
 
-async def _run_questions(redis, env, llm, mcp, job_id: str, questions: list[str]) -> None:
-    """Run each question. One failure is recorded; the job still finishes."""
+async def _run_questions(redis, env, llm, mcp, job_id: str, questions: list[str], sessions: dict) -> None:
+    """Run each question. A confirm pause is stored; one failure does not abort the rest."""
     await update(redis, job_id, status="running")
     results: list[dict] = []
     for index, question in enumerate(questions, start=1):
         try:
-            trace = await _agent(llm, env, mcp).arun(_guard_question(question))
-            if trace.stop == "answer":
-                results.append({"answer": trace.answer, "stop": trace.stop})
-            else:
-                results.append({"error": trace.stop, "stop": trace.stop})
+            agent = _agent(llm, env, mcp)
+            trace = await agent.arun(_guard_question(question))
         except Exception as exc:
             results.append({"error": str(exc)})
+            await update(redis, job_id, processed=index)
+            continue
+        if trace.stop == "confirm":
+            sessions[job_id] = agent
+            await update(redis, job_id, status="needs_confirm", processed=index, result=results)
+            return
+        if trace.stop == "answer":
+            item = {"answer": trace.answer, "stop": trace.stop}
+        else:
+            item = {"error": trace.stop, "stop": trace.stop}
+        results.append(item)
         await update(redis, job_id, processed=index)
     await update(redis, job_id, status="done", result=results)
+
+
+class JobConfirm(BaseModel):
+    """Allow or refuse the paused side effect."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allow: bool
+
+
+def _trace_item(trace) -> dict:
+    item = {"stop": trace.stop, "answer": trace.answer}
+    if trace.tool_calls:
+        item["tool_status"] = trace.tool_calls[-1].status
+    return item
 
 
 def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     """Build the app. Lifespan runs when the server starts, not per request."""
     app = FastAPI(lifespan=lifespan)
     app.state.env = dict(os.environ if environ is None else environ)
+    app.state.sessions = {}
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -226,6 +250,7 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
             request.app.state.mcp,
             job["id"],
             list(body.questions),
+            request.app.state.sessions,
         )
         return {"job_id": job["id"]}
 
@@ -251,6 +276,7 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
             request.app.state.mcp,
             job["id"],
             questions,
+            request.app.state.sessions,
         )
         return {"job_id": job["id"]}
 
@@ -263,5 +289,19 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
         if record is None:
             return JSONResponse({"error": "unknown job"}, status_code=404)
         return record
+
+    @app.post("/v1/jobs/{job_id}/confirm")
+    async def confirm_job(job_id: str, body: JobConfirm, request: Request):
+        admitted = await _admit(request)
+        if isinstance(admitted, JSONResponse):
+            return admitted
+        agent = request.app.state.sessions.pop(job_id, None)
+        if agent is None:
+            return JSONResponse({"error": "no paused job"}, status_code=404)
+        trace = await agent.aresume(body.allow)
+        record = await get(request.app.state.redis, job_id)
+        results = list((record or {}).get("result") or [])
+        results.append(_trace_item(trace))
+        return await update(request.app.state.redis, job_id, status="done", result=results)
 
     return app

@@ -191,7 +191,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: 202 + poll until `done`; one item error does not abort job | commit: `P1.21: listing batch job` | review: uses same agent session factory
 - [x] P1.22 [R5] `POST /v1/jobs/shortlist-compare` (CRE shortlist payload); same progress semantics. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_compare.py`. depends: P1.21
   check: progress increments per property | commit: `P1.22: shortlist compare job` | review: not a second queue implementation
-- [ ] P1.23 [R5] Side-effect pause → job `needs_confirm`; `POST /v1/jobs/{id}/confirm` calls `aresume`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_confirm.py`. depends: P1.21, P1.6
+- [x] P1.23 [R5] Side-effect pause → job `needs_confirm`; `POST /v1/jobs/{id}/confirm` calls `aresume`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_confirm.py`. depends: P1.21, P1.6
   check: confirm allows tool; deny records refusal | commit: `P1.23: job confirm resume` | review: distinct from MCP elicit on read tools
 - [ ] P1.24 [R6] `Dockerfile` + `compose.yaml` (`api`, `redis`, `mcp` with HTTP); API uses `MCP_URL` only. — repo root. depends: P1.16
   check: `docker compose config` validates; README snippet deferred to P5 docs | commit: `P1.24: docker compose api redis mcp` | review: index volume documented
