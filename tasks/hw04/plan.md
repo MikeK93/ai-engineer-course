@@ -175,7 +175,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 #### 1C. FastAPI routes and jobs
 
-- [ ] P1.15 [R1] Pydantic request/response models; validation → 422 test. — `src/agent/app/schemas.py`, `tests/agent/test_api_schemas.py`. depends: P1.9 | parallel
+- [x] P1.15 [R1] Pydantic request/response models; validation → 422 test. — `src/agent/app/schemas.py`, `tests/agent/test_api_schemas.py`. depends: P1.9 | parallel
   check: malformed body → 422 via FastAPI TestClient | commit: `P1.15: gateway pydantic schemas` | review: question required; session optional fields explicit
 - [ ] P1.16 [R1, R6] `create_app()` + lifespan: connect Redis, `open_mcp_http(MCP_URL)` once, shared `LiteLlm` with async methods; TestClient with overrides. — `src/agent/app/api.py`, `src/agent/app/lifespan.py`, `tests/agent/test_api_app.py`. depends: P1.10, P1.6, P1.2
   check: health route; dependency override injects FakeLLM | commit: `P1.16: fastapi app and lifespan` | review: no stdio MCP per request
