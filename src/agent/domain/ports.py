@@ -1,12 +1,13 @@
-"""Ports. Public API: `LlmPort`, `ToolPort`, `Clock`, `CorpusHit`, `CorpusIndex`, `LedgerPort`, `MemoryStorePort`.
+"""Ports. Public API: `LlmPort`, `ToolPort`, `AsyncLlmPort`, `AsyncToolPort`, `Clock`, `CorpusHit`, `CorpusIndex`, `LedgerPort`, `MemoryStorePort`.
 
-`LlmPort`, `ToolPort`, and `Clock` are what the loop calls. `CorpusIndex` is the
-open corpus the search adapter calls. `LedgerPort` stores one record per key.
-`MemoryStorePort` loads and saves the memory document (JSON I/O stays in adapters).
-A test fake stands in for each of them.
+`LlmPort`, `ToolPort`, and `Clock` are what the loop calls. `AsyncLlmPort` and
+`AsyncToolPort` are the HTTP path. They are a second protocol: a sync fake is
+not an async port. `CorpusIndex` is the open corpus the search adapter calls.
+`LedgerPort` stores one record per key. `MemoryStorePort` loads and saves the
+memory document (JSON I/O stays in adapters). A test fake stands in for each of them.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from src.agent.domain.types import LlmReply, Message, ToolOutcome
@@ -19,8 +20,27 @@ class LlmPort(Protocol):
 
 
 @runtime_checkable
+class AsyncLlmPort(Protocol):
+    """Async model calls. `astream` yields content deltas, then one final `LlmReply`."""
+
+    async def achat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
+        """One model call. Does not block the event loop."""
+
+    def astream(
+        self, messages: list[Message], specs: list[dict[str, Any]]
+    ) -> AsyncIterator[str | LlmReply]:
+        """Content deltas, then a final `LlmReply`."""
+
+
+@runtime_checkable
 class ToolPort(Protocol):
     def call(self, name: str, args: dict[str, Any], deadline: float) -> ToolOutcome:
+        """Run one tool. `deadline` is an absolute time from `Clock.now`."""
+
+
+@runtime_checkable
+class AsyncToolPort(Protocol):
+    async def acall(self, name: str, args: dict[str, Any], deadline: float) -> ToolOutcome:
         """Run one tool. `deadline` is an absolute time from `Clock.now`."""
 
 
