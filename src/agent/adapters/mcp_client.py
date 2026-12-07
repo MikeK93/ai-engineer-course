@@ -23,10 +23,11 @@ such as API keys, do not reach it.
 
 import asyncio
 import concurrent.futures
+import inspect
 import shlex
 import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +65,7 @@ class McpTools:
         env: Mapping[str, str] | None = None,
         clock: Clock,
         url: str | None = None,
-        confirm: Callable[[str], bool] | None = None,
+        confirm: Callable[[str], bool | Awaitable[bool]] | None = None,
         evidence_models: Mapping[str, type[BaseModel]] | None = None,
     ) -> None:
         if (url is None) == (command is None):
@@ -91,7 +92,7 @@ class McpTools:
         self._stop: asyncio.Event | None = None
         self._main: concurrent.futures.Future | None = None
 
-    def set_confirm(self, confirm: Callable[[str], bool] | None) -> None:
+    def set_confirm(self, confirm: Callable[[str], bool | Awaitable[bool]] | None) -> None:
         """Replace the elicitation answer function (CLI / eval task.confirm)."""
         self._confirm = confirm
 
@@ -203,8 +204,10 @@ class McpTools:
         if self._confirm is None:
             return types.ErrorData(code=types.INVALID_REQUEST, message="Elicitation not supported")
         message = getattr(params, "message", "") or ""
-        allowed = bool(self._confirm(message))
-        if allowed:
+        decision = self._confirm(message)
+        if inspect.isawaitable(decision):
+            decision = await decision
+        if decision:
             return types.ElicitResult(action="accept", content={"confirm": True})
         return types.ElicitResult(action="decline")
 
@@ -226,17 +229,27 @@ class McpTools:
             return _error(f"{name} timed out after {remaining:.0f} s")
         except Exception as exc:
             return _error(_format_mcp_exception(exc))
-        text = "".join(block.text for block in result.content if getattr(block, "type", "") == "text")
-        if result.is_error:
-            # The mcp library prefixes ToolError with "Error executing tool {name}: ".
-            prefix = f"Error executing tool {name}: "
-            if text.startswith(prefix):
-                text = text[len(prefix) :]
-            return _error(text or "tool failed")
-        # Pure MCP tools return the same ERROR: text as LocalTools (no ToolError wrap).
-        if text.startswith("ERROR:"):
-            return ToolOutcome(text=text, status="error")
-        return ToolOutcome(text=text, status="ok")
+        return _tool_outcome(name, result)
+
+    async def acall(self, name: str, args: dict[str, Any], deadline: float) -> ToolOutcome:
+        """Async `call`. Awaits the MCP-thread future. Does not call `Future.result`."""
+        remaining = deadline - self._clock.now()
+        if remaining <= 0:
+            return _error("deadline passed before the call")
+        client = self._client
+        if client is None:
+            return _error("MCP server is not running")
+        future = asyncio.run_coroutine_threadsafe(
+            client.call_tool(name, args, read_timeout_seconds=remaining), self._loop
+        )
+        try:
+            result = await asyncio.wait_for(asyncio.wrap_future(future), remaining + 1.0)
+        except TimeoutError:
+            future.cancel()
+            return _error(f"{name} timed out after {remaining:.0f} s")
+        except Exception as exc:
+            return _error(_format_mcp_exception(exc))
+        return _tool_outcome(name, result)
 
     def close(self) -> None:
         """Stop the connection and the loop thread. Safe to call twice or after a failed start."""
@@ -255,6 +268,20 @@ class McpTools:
         self._client = None
         if self._errlog is not None:
             self._errlog.close()
+
+
+def _tool_outcome(name: str, result: Any) -> ToolOutcome:
+    text = "".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+    if result.is_error:
+        # The mcp library prefixes ToolError with "Error executing tool {name}: ".
+        prefix = f"Error executing tool {name}: "
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+        return _error(text or "tool failed")
+    # Pure MCP tools return the same ERROR: text as LocalTools (no ToolError wrap).
+    if text.startswith("ERROR:"):
+        return ToolOutcome(text=text, status="error")
+    return ToolOutcome(text=text, status="ok")
 
 
 def _error(message: str) -> ToolOutcome:
