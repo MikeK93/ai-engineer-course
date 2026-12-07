@@ -46,7 +46,7 @@ from src.agent.core.untrusted import wrap_untrusted
 from src.agent.domain.evidence import Evidence
 from src.agent.domain.ports import Clock, LlmPort
 from src.agent.domain.trace import AttemptRecord, StepRecord, ToolCallRecord, Trace
-from src.agent.domain.types import Limits, Message, PendingCall, ToolCall, ToolOutcome
+from src.agent.domain.types import Limits, LlmReply, Message, PendingCall, ToolCall, ToolOutcome
 
 ArgDefaultsBinder = Callable[[Mapping[str, str]], ArgDefaults | None]
 
@@ -121,6 +121,26 @@ class AgentLoop:
         never stored as `Trace.question` or on `Session.history`. Callers that
         inject retrieved text must wrap it with `wrap_untrusted` first.
         """
+        self._open(question, session, extra_context)
+        return self._drive()
+
+    async def arun(
+        self,
+        question: str,
+        session: Session | None = None,
+        *,
+        extra_context: str | None = None,
+    ) -> Trace:
+        """Async `run`. Awaits `achat` and `aexecute`. Does not thread the whole turn."""
+        self._open(question, session, extra_context)
+        return await self._adrive()
+
+    def _open(
+        self,
+        question: str,
+        session: Session | None,
+        extra_context: str | None,
+    ) -> None:
         self._question = question
         self._session = session
         self._started = self._clock.now()
@@ -159,7 +179,6 @@ class AgentLoop:
         self._critic_retries = 0
         self._unverified = False
         self._bind_arg_defaults_for(session)
-        return self._drive()
 
     def _bind_arg_defaults_for(self, session: Session | None) -> None:
         """Install composition-supplied arg defaults for this turn's memory profile."""
@@ -188,63 +207,140 @@ class AgentLoop:
         self._record(call, outcome, attempts, before, args=effective)
         return self._drive()
 
+    async def aresume(self, allowed: bool) -> Trace:
+        """Async `resume`. Yes awaits `aperform`."""
+        call, effective, before = self._take_pending()
+        if allowed:
+            outcome, attempts = await self._executor.aperform(call)
+        else:
+            outcome = ToolOutcome(text=Guard.refusal(call.name), status="blocked")
+            attempts = []
+        self._record(call, outcome, attempts, before, args=effective)
+        return await self._adrive()
+
+    def _take_pending(self) -> tuple[ToolCall, dict[str, Any], float]:
+        call = self._pending_tool
+        if self.pending is None or call is None:
+            raise RuntimeError("no pending call")
+        self.pending = None
+        self._pending_tool = None
+        prepared = self._executor.prepare(call)
+        effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
+        return call, effective, self._clock.now()
+
     def _drive(self) -> Trace:
         while True:
             paused = self._drain()
             if paused is not None:
                 return paused
-            reason = self._stop_reason()
-            if reason is not None:
-                return self._finish(_partial(self._calls, reason), reason)
+            stopped = self._limit_stop()
+            if stopped is not None:
+                return stopped
             reply = self._llm.chat(self._messages, self._specs)
-            self._tokens_in += reply.tokens_in
-            self._tokens_out += reply.tokens_out
-            self._model_step = len(self._steps) + 1
-            self._steps.append(StepRecord(index=self._model_step, kind="model", name="llm"))
-            if not reply.tool_calls:
-                answer = reply.content or ""
-                if self._use_critic:
-                    texts = self._critic_messages or load_critic_messages()
-                    verdict = critic(answer, self._evidence, messages=texts)
-                    if verdict is not None:
-                        if self._critic_retries == 0:
-                            self._critic_retries = 1
-                            self._messages.append(Message(role="assistant", content=answer))
-                            self._messages.append(Message(role="user", content=verdict))
-                            continue
-                        self._unverified = True
-                return self._finish(answer, "answer")
-            self._messages.append(
-                Message(role="assistant", content=reply.content or "", tool_calls=list(reply.tool_calls))
-            )
-            self._queue = list(reply.tool_calls)
+            done = self._take_reply(reply)
+            if done is not None:
+                return done
+
+    async def _adrive(self) -> Trace:
+        while True:
+            paused = await self._adrain()
+            if paused is not None:
+                return paused
+            stopped = self._limit_stop()
+            if stopped is not None:
+                return stopped
+            reply = await self._llm.achat(self._messages, self._specs)
+            done = self._take_reply(reply)
+            if done is not None:
+                return done
+
+    def _limit_stop(self) -> Trace | None:
+        reason = self._stop_reason()
+        if reason is None:
+            return None
+        return self._finish(_partial(self._calls, reason), reason)
+
+    def _take_reply(self, reply: LlmReply) -> Trace | None:
+        self._tokens_in += reply.tokens_in
+        self._tokens_out += reply.tokens_out
+        self._model_step = len(self._steps) + 1
+        self._steps.append(StepRecord(index=self._model_step, kind="model", name="llm"))
+        if not reply.tool_calls:
+            answer = reply.content or ""
+            if self._use_critic:
+                texts = self._critic_messages or load_critic_messages()
+                verdict = critic(answer, self._evidence, messages=texts)
+                if verdict is not None:
+                    if self._critic_retries == 0:
+                        self._critic_retries = 1
+                        self._messages.append(Message(role="assistant", content=answer))
+                        self._messages.append(Message(role="user", content=verdict))
+                        return None
+                    self._unverified = True
+            return self._finish(answer, "answer")
+        self._messages.append(
+            Message(role="assistant", content=reply.content or "", tool_calls=list(reply.tool_calls))
+        )
+        self._queue = list(reply.tool_calls)
+        return None
 
     def _drain(self) -> Trace | None:
         while self._queue:
-            call = self._queue.pop(0)
-            prepared = self._executor.prepare(call)
-            effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
-            if isinstance(prepared, dict) and repeat_blocked(
-                self._calls, call.name, effective, self._limits.max_repeats
-            ):
-                self._queue.clear()
-                return self._finish(_partial(self._calls, "max_repeats"), "max_repeats")
+            call, effective, blocked = self._pop_call()
+            if blocked is not None:
+                return blocked
             before = self._clock.now()
             outcome, attempts = self._executor.execute(call)
-            if isinstance(outcome, PendingCall):
-                self.pending = outcome
-                self._pending_tool = call
-                self._asked.append({"tool": outcome.name, "args": dict(outcome.args)})
-                self._steps.append(
-                    StepRecord(
-                        index=len(self._steps) + 1,
-                        kind="confirm",
-                        name=outcome.name,
-                        args=dict(outcome.args),
-                    )
+            paused = self._accept_tool(call, outcome, attempts, before, effective)
+            if paused is not None:
+                return paused
+        return None
+
+    async def _adrain(self) -> Trace | None:
+        while self._queue:
+            call, effective, blocked = self._pop_call()
+            if blocked is not None:
+                return blocked
+            before = self._clock.now()
+            outcome, attempts = await self._executor.aexecute(call)
+            paused = self._accept_tool(call, outcome, attempts, before, effective)
+            if paused is not None:
+                return paused
+        return None
+
+    def _pop_call(self) -> tuple[ToolCall, dict[str, Any], Trace | None]:
+        call = self._queue.pop(0)
+        prepared = self._executor.prepare(call)
+        effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
+        if isinstance(prepared, dict) and repeat_blocked(
+            self._calls, call.name, effective, self._limits.max_repeats
+        ):
+            self._queue.clear()
+            return call, effective, self._finish(_partial(self._calls, "max_repeats"), "max_repeats")
+        return call, effective, None
+
+    def _accept_tool(
+        self,
+        call: ToolCall,
+        outcome: ToolOutcome | PendingCall | None,
+        attempts: list[AttemptRecord],
+        before: float,
+        effective: dict[str, Any],
+    ) -> Trace | None:
+        if isinstance(outcome, PendingCall):
+            self.pending = outcome
+            self._pending_tool = call
+            self._asked.append({"tool": outcome.name, "args": dict(outcome.args)})
+            self._steps.append(
+                StepRecord(
+                    index=len(self._steps) + 1,
+                    kind="confirm",
+                    name=outcome.name,
+                    args=dict(outcome.args),
                 )
-                return self._finish(None, "confirm")
-            self._record(call, outcome, attempts, before, args=effective)
+            )
+            return self._finish(None, "confirm")
+        self._record(call, outcome, attempts, before, args=effective)
         return None
 
     def _record(
