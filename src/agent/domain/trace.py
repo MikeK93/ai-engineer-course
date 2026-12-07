@@ -14,6 +14,7 @@ class StepRecord(BaseModel):
 
     `kind` is `model`, `tool`, or `confirm`. `name` is the model or the tool.
     A confirm step's `args` are the call that is waiting.
+    `ms` is the model-call duration. Tool and confirm steps leave it empty.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -22,6 +23,7 @@ class StepRecord(BaseModel):
     kind: Literal["model", "tool", "confirm"]
     name: str
     args: dict[str, Any] = Field(default_factory=dict)
+    ms: int | None = None
 
 
 class AttemptRecord(BaseModel):
@@ -53,6 +55,7 @@ class Trace(BaseModel):
 
     `stop` is `answer`, `confirm` when a side effect is waiting, or a limit name such as `max_steps`.
     `confirm_asked` is each side effect the loop paused to ask about, in order.
+    `ttft_ms` and `guardrails_ms` stay empty on the sync CLI.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -68,3 +71,5 @@ class Trace(BaseModel):
     usd: float = 0.0
     seconds: float = 0.0
     unverified: bool = False
+    ttft_ms: int | None = None
+    guardrails_ms: int | None = None

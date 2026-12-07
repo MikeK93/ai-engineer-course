@@ -236,8 +236,9 @@ class AgentLoop:
             stopped = self._limit_stop()
             if stopped is not None:
                 return stopped
+            before = self._clock.now()
             reply = self._llm.chat(self._messages, self._specs)
-            done = self._take_reply(reply)
+            done = self._take_reply(reply, before)
             if done is not None:
                 return done
 
@@ -249,8 +250,9 @@ class AgentLoop:
             stopped = self._limit_stop()
             if stopped is not None:
                 return stopped
+            before = self._clock.now()
             reply = await self._llm.achat(self._messages, self._specs)
-            done = self._take_reply(reply)
+            done = self._take_reply(reply, before)
             if done is not None:
                 return done
 
@@ -260,11 +262,18 @@ class AgentLoop:
             return None
         return self._finish(_partial(self._calls, reason), reason)
 
-    def _take_reply(self, reply: LlmReply) -> Trace | None:
+    def _take_reply(self, reply: LlmReply, before: float) -> Trace | None:
         self._tokens_in += reply.tokens_in
         self._tokens_out += reply.tokens_out
         self._model_step = len(self._steps) + 1
-        self._steps.append(StepRecord(index=self._model_step, kind="model", name="llm"))
+        self._steps.append(
+            StepRecord(
+                index=self._model_step,
+                kind="model",
+                name="llm",
+                ms=int((self._clock.now() - before) * 1000),
+            )
+        )
         if not reply.tool_calls:
             answer = reply.content or ""
             if self._use_critic:

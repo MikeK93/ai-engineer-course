@@ -221,7 +221,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 ### Phase 2. Cost and latency (6 h)
 
-- [ ] P2.1 [R7] Extend `StepRecord` with `ms` on model steps; `Trace.ttft_ms`, `Trace.guardrails_ms` (optional empty on sync CLI). — `src/agent/domain/trace.py`, `src/agent/core/loop.py`, `tests/agent/test_trace.py`. depends: P1.G
+- [x] P2.1 [R7] Extend `StepRecord` with `ms` on model steps; `Trace.ttft_ms`, `Trace.guardrails_ms` (optional empty on sync CLI). — `src/agent/domain/trace.py`, `src/agent/core/loop.py`, `tests/agent/test_trace.py`. depends: P1.G
   check: fake loop trace has model `ms` ≥ 0 | commit: `P2.1: trace timing fields` | review: scorer backward compatible
 - [ ] P2.2 [R7] `ToolCallRecord.search_ms` and `rerank_ms` for `search_corpus`; MCP `IndexBackend` and local `CorpusIndex` record split timings. — `src/agent/domain/trace.py`, `src/agent/adapters/corpus_search.py`, `src/corpus_mcp/index_backend.py`, `tests/agent/test_corpus_search.py`, `tests/corpus_mcp/test_index_backend.py`. depends: P2.1
   check: fake retriever populates both fields; rerank config used in production path | commit: `P2.2: search and rerank ms on trace` | review: CI fakes cross-encoder (no download)
