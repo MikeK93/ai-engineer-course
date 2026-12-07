@@ -4,7 +4,8 @@
 `AsyncToolPort` are the HTTP path. They are a second protocol: a sync fake is
 not an async port. `CorpusIndex` is the open corpus the search adapter calls.
 `LedgerPort` stores one record per key. `MemoryStorePort` loads and saves the
-memory document (JSON I/O stays in adapters). A test fake stands in for each of them.
+memory document (JSON I/O stays in adapters). `aload` / `asave` are the async
+pair; sync `load` / `save` stay for the CLI. A test fake stands in for each of them.
 """
 
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -88,3 +89,9 @@ class MemoryStorePort(Protocol):
 
     def save(self, data: Mapping[str, Any]) -> None:
         """Replace the store payload."""
+
+    async def aload(self) -> dict[str, Any]:
+        """Async load. File stores hide the read off the event loop."""
+
+    async def asave(self, data: Mapping[str, Any]) -> None:
+        """Async replace. File stores hide the write off the event loop."""

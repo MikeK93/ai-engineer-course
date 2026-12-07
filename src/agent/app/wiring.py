@@ -35,6 +35,7 @@ from src.agent.adapters.json_memory_store import JsonMemoryStore
 from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
 from src.agent.adapters.mcp_client import McpTools
 from src.agent.app.config import load_agent_config
+from src.agent.core.critic import load_critic_messages
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
 from src.agent.core.loop import AgentLoop, Session
@@ -412,6 +413,7 @@ def build_agent(
         mcp_function_specs = [s for s in (mcp.function_specs() if mcp else []) if s["function"]["name"] in shown]
         specs = [*mcp_function_specs, *build_specs(local_visible, load_descriptions(version))]
         system = _system(version)
+        critic_messages = load_critic_messages() if use_critic else None
         model = llm or _live_llm()
         prices = load_agent_config(env)
         guard = Guard(
@@ -451,6 +453,7 @@ def build_agent(
             transports={name: "mcp" for name in remote},
             bind_arg_defaults=bind_search_defaults({"search_corpus"}),
             use_critic=use_critic,
+            critic_messages=critic_messages,
             budget=budget,
         )
 
@@ -500,6 +503,12 @@ class _EphemeralMemoryStore:
 
     def save(self, data: Mapping[str, object]) -> None:
         self._data = dict(data)
+
+    async def aload(self) -> dict:
+        return self.load()
+
+    async def asave(self, data: Mapping[str, object]) -> None:
+        self.save(data)
 
 
 def _known_local_specs() -> list[ToolSpec]:
