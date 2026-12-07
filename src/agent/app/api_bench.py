@@ -1,4 +1,4 @@
-"""Offline-able gateway bench. Public API: `QUESTIONS`, `default_tag`, `run_api_bench`.
+"""Offline-able gateway bench. Public API: `QUESTIONS`, `default_tag`, `run_api_bench`, `summarize`, `format_summary`.
 
 Two passes of the same questions: cache off, then cache on. The first call is the
 cold start and stays out of the main table. Writes `runs/<tag>/rows.json` and
@@ -7,6 +7,7 @@ cold start and stays out of the main table. Writes `runs/<tag>/rows.json` and
 
 import asyncio
 import json
+import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +15,12 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
+from src.agent.app.config import PRICE_IN, PRICE_OUT
+from src.agent.domain.trace import Trace
+
+PRICE_AS_OF = "2026-12-07"
 
 QUESTIONS = (
     "What is the asking price?",
@@ -101,6 +107,56 @@ def run_api_bench(*, questions: tuple[str, ...], llm, tag: str, runs_dir: Path, 
     lines.extend(
         f"| {row['pass']} | {row['question']} | {row['ms']} |" for row in rows if not row["cold"]
     )
+    kept = [
+        Trace(question=row["question"], answer=None, stop=row.get("stop") or "answer", seconds=row["ms"] / 1000)
+        for row in rows
+        if not row["cold"]
+    ]
+    lines.extend(["", format_summary(summarize(kept))])
     out = results_dir / tag
     out.mkdir(parents=True, exist_ok=True)
     (out / "REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _percentile(values: list[int], pct: float) -> int | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = math.ceil(pct / 100 * len(ordered)) - 1
+    return ordered[max(0, index)]
+
+
+def summarize(traces: list[Trace]) -> dict:
+    """p50/p99 e2e and TTFT, stage p50, and cost per 1000 from the token prices."""
+    e2e = [int(round(trace.seconds * 1000)) for trace in traces]
+    ttft = [trace.ttft_ms for trace in traces if trace.ttft_ms is not None]
+    model = [step.ms for trace in traces for step in trace.steps if step.kind == "model" and step.ms is not None]
+    search = [call.search_ms for trace in traces for call in trace.tool_calls if call.search_ms is not None]
+    rerank = [call.rerank_ms for trace in traces for call in trace.tool_calls if call.rerank_ms is not None]
+    spent = sum(usd_cost(trace.tokens_in, trace.tokens_out, PRICE_IN, PRICE_OUT) for trace in traces)
+    return {
+        "e2e_p50": _percentile(e2e, 50),
+        "e2e_p99": _percentile(e2e, 99),
+        "ttft_p50": _percentile(ttft, 50),
+        "ttft_p99": _percentile(ttft, 99),
+        "stages": {
+            "model": _percentile(model, 50),
+            "search": _percentile(search, 50),
+            "rerank": _percentile(rerank, 50),
+        },
+        "cost_per_1000": (spent / len(traces) * 1000) if traces else 0.0,
+        "embed_rerank_usd": 0,
+    }
+
+
+def format_summary(summary: dict) -> str:
+    """One report paragraph. Embed and rerank stay $0 until a run records that usage."""
+    stages = summary["stages"]
+    return (
+        f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
+        f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
+        f"Stages p50 ms: model {stages['model']}, search {stages['search']}, rerank {stages['rerank']}. "
+        f"Cost per 1000: ${summary['cost_per_1000']:.4f} "
+        f"at ${PRICE_IN}/${PRICE_OUT} per million tokens as of {PRICE_AS_OF}. "
+        "Embed and rerank cost: $0."
+    )

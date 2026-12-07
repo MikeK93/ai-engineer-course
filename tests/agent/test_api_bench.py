@@ -3,8 +3,10 @@
 import json
 
 import fakeredis
+import pytest
 
-from src.agent.app.api_bench import QUESTIONS, run_api_bench
+from src.agent.app.api_bench import QUESTIONS, format_summary, run_api_bench, summarize
+from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 from src.agent.domain.types import LlmReply
 
 
@@ -43,3 +45,49 @@ def test_offline_bench_writes_artifacts(tmp_path, monkeypatch):
     cold = next(row for row in rows if row["cold"])
     assert f"| off | {cold['question']} |" not in text
     assert f"| on | {cold['question']} |" in text
+
+
+def _trace(seconds: float, ttft: int, model_ms: int, search_ms: int, rerank_ms: int) -> Trace:
+    return Trace(
+        question="q",
+        answer="a",
+        stop="answer",
+        seconds=seconds,
+        ttft_ms=ttft,
+        tokens_in=1000,
+        tokens_out=0,
+        steps=[StepRecord(index=1, kind="model", name="llm", ms=model_ms)],
+        tool_calls=[
+            ToolCallRecord(
+                step=1,
+                name="search_corpus",
+                args={},
+                status="ok",
+                ms=search_ms + rerank_ms,
+                result="",
+                search_ms=search_ms,
+                rerank_ms=rerank_ms,
+            )
+        ],
+    )
+
+
+def test_fixture_traces_compute_percentiles_and_cost():
+    summary = summarize(
+        [
+            _trace(0.1, 40, 80, 12, 8),
+            _trace(0.3, 90, 100, 10, 6),
+            _trace(0.5, 120, 200, 14, 10),
+        ]
+    )
+    assert summary["e2e_p50"] == 300
+    assert summary["e2e_p99"] == 500
+    assert summary["ttft_p50"] == 90
+    assert summary["ttft_p99"] == 120
+    assert summary["stages"]["model"] == 100
+    assert summary["stages"]["search"] == 12
+    assert summary["stages"]["rerank"] == 8
+    assert summary["cost_per_1000"] == pytest.approx(0.15)
+    text = format_summary(summary)
+    assert "2026-12-07" in text
+    assert "Embed and rerank cost: $0" in text
