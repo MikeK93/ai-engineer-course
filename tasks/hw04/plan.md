@@ -193,7 +193,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: progress increments per property | commit: `P1.22: shortlist compare job` | review: not a second queue implementation
 - [x] P1.23 [R5] Side-effect pause → job `needs_confirm`; `POST /v1/jobs/{id}/confirm` calls `aresume`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_confirm.py`. depends: P1.21, P1.6
   check: confirm allows tool; deny records refusal | commit: `P1.23: job confirm resume` | review: distinct from MCP elicit on read tools
-- [ ] P1.24 [R6] `Dockerfile` + `compose.yaml` (`api`, `redis`, `mcp` with HTTP); API uses `MCP_URL` only. — repo root. depends: P1.16
+- [x] P1.24 [R6] `Dockerfile` + `compose.yaml` (`api`, `redis`, `mcp` with HTTP); API uses `MCP_URL` only. — repo root. depends: P1.16
   check: `docker compose config` validates; README snippet deferred to P5 docs | commit: `P1.24: docker compose api redis mcp` | review: index volume documented
 - [ ] P1.25 [R6] CI `.github/workflows/agent-api.yml`: offline `pytest tests/agent/test_api*.py` + architecture + fakeredis. — workflow file. depends: P1.17
   check: workflow command matches README CI snippet; no live model env | commit: `P1.25: gateway ci workflow` | review: existing `evals.yml` untouched

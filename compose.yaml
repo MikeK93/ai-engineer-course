@@ -1,0 +1,25 @@
+# api, redis, and mcp. The API uses MCP_URL only (no stdio spawn).
+# index_hw03 is the local poisoned corpus index. It is mounted into mcp and
+# opened once by that process. The API does not mount or open the index.
+services:
+  redis:
+    image: redis:7-alpine
+
+  mcp:
+    build: .
+    command: ["python", "main.py", "mcp-server", "--http", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      CORPUS_INDEX_DIR: /data/index_hw03
+    volumes:
+      - ./index_hw03:/data/index_hw03
+
+  api:
+    build: .
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      MCP_URL: http://mcp:8080/mcp
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+      - mcp
