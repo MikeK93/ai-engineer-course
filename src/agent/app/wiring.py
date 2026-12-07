@@ -176,6 +176,11 @@ class _Routed:
             return self._mcp.call(name, args, deadline)
         return self._local.call(name, args, deadline)
 
+    async def acall(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        if self._mcp is not None and name in {spec.name for spec in self._mcp_specs}:
+            return await self._mcp.acall(name, args, deadline)
+        return self._local.call(name, args, deadline)
+
 
 def _warm_mcp(client: McpTools) -> McpTools:
     try:

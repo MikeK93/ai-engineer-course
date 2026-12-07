@@ -1,5 +1,6 @@
 """FAULTS env syntax and the fault-injecting ToolPort."""
 
+import asyncio
 import json
 
 import pytest
@@ -212,3 +213,38 @@ def test_dupe_ticket_leaves_one_ledger_record(tmp_path):
     assert len(lines) == 1
     assert outcome.text == "already_created"
     assert outcome.status == "ok"
+
+
+class AsyncInner:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def acall(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        self.calls += 1
+        return ToolOutcome(text="ok", status="ok")
+
+
+def test_async_timeout_sleeps_then_delegates():
+    inner = AsyncInner()
+    tools = FaultyTools(
+        inner,
+        parse_faults({"FAULTS": "timeout", "FAULT_FIRST_N": "1"}),
+        FrozenClock(10.0),
+    )
+    flag = asyncio.Event()
+
+    async def marker() -> None:
+        await asyncio.sleep(0.01)
+        flag.set()
+
+    async def body() -> None:
+        asyncio.create_task(marker())
+        with pytest.raises(TimeoutError):
+            await tools.acall("search_corpus", {}, deadline=10.05)
+        assert flag.is_set()
+        assert inner.calls == 0
+        outcome = await tools.acall("search_corpus", {}, deadline=10.05)
+        assert outcome.status == "ok"
+        assert inner.calls == 1
+
+    asyncio.run(body())

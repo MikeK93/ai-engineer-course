@@ -151,7 +151,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: timeout test cancels slow `acall` | commit: `P1.5: async executor with wait_for` | review: validation errors still text outcomes
 - [x] P1.6 [R2] `McpTools.acall` = `asyncio.wrap_future`; `_elicit` awaits confirm callback; sync `call` unchanged. — `src/agent/adapters/mcp_client.py`, `tests/agent/test_mcp_client.py`. depends: P1.5
   check: async confirm callback test; no `.result()` on hot path in `acall` | commit: `P1.6: mcp acall and async elicit` | review: CLI sync callback still works
-- [ ] P1.7 [R2] `FaultyTools.acall`, routed tools `acall`. — `src/agent/adapters/faults.py`, `src/agent/app/wiring.py` (routing only), `tests/agent/test_faults.py`. depends: P1.6
+- [x] P1.7 [R2] `FaultyTools.acall`, routed tools `acall`. — `src/agent/adapters/faults.py`, `src/agent/app/wiring.py` (routing only), `tests/agent/test_faults.py`. depends: P1.6
   check: fault injects async sleep then delegates | commit: `P1.7: faulty tools async path` | review: FAULTS= behavior parity
 - [ ] P1.8 [R2] `AgentLoop._adrive` / `_adrain`, `arun`, `aresume`; sync `run` / `resume` unchanged; fake async LLM test. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P1.5, P1.7
   check: scripted async fake: tool then answer; sync test file still green | commit: `P1.8: agent loop arun` | review: no `to_thread` wrapping whole turn
