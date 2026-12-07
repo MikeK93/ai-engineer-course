@@ -141,7 +141,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 - [x] P1.1 [R2] Add `AsyncLlmPort` (`achat`, optional `astream` contract) and `AsyncToolPort` (`acall`) in domain; sync `LlmPort` / `ToolPort` unchanged. — `src/agent/domain/ports.py`, `tests/agent/test_ports.py`. depends: P0.G | parallel
   check: fakes implement async protocols; sync `isinstance` tests still pass | commit: `P1.1: async llm and tool ports` | review: second protocol, not merged into sync
-- [ ] P1.2 [R2] `LiteLlm.achat` via `litellm.acompletion`; unit test with injected async complete. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.1
+- [x] P1.2 [R2] `LiteLlm.achat` via `litellm.acompletion`; unit test with injected async complete. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.1
   check: fake returns `LlmReply`; no `completion` called when async fake set | commit: `P1.2: litellm achat adapter` | review: adapter still imports no core
 - [ ] P1.3 [R2] `LiteLlm.astream`: async iterator of content deltas + final `LlmReply`; test collects tokens. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_async.py`. depends: P1.2
   check: two deltas then final reply; tokens summed | commit: `P1.3: litellm astream deltas` | review: cancel propagates?

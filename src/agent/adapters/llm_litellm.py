@@ -21,7 +21,7 @@ def usd_cost(tokens_in: int, tokens_out: int, price_in: float, price_out: float)
 
 
 class LiteLlm:
-    """One model, one `chat` method. `complete` is litellm.completion unless a test replaces it."""
+    """One model. `complete` is litellm.completion; `acomplete` is litellm.acompletion."""
 
     def __init__(
         self,
@@ -29,15 +29,24 @@ class LiteLlm:
         *,
         api_key: str | None = None,
         complete: Callable[..., Any] | None = None,
+        acomplete: Callable[..., Any] | None = None,
         timeout: float = 60,
     ) -> None:
         self._model = model
         self._api_key = api_key
         self._complete = complete or litellm.completion
+        self._acomplete = acomplete or litellm.acompletion
         self._timeout = timeout
 
     def chat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
         """One completion. `specs` are OpenAI function specs. An empty list sends no tools."""
+        return _reply(self._complete(**self._kwargs(messages, specs)))
+
+    async def achat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
+        """One async completion. Uses `acomplete`, not `complete`."""
+        return _reply(await self._acomplete(**self._kwargs(messages, specs)))
+
+    def _kwargs(self, messages: list[Message], specs: list[dict[str, Any]]) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": [_message(item) for item in messages],
@@ -50,7 +59,7 @@ class LiteLlm:
         if specs:
             kwargs["tools"] = specs
             kwargs["tool_choice"] = "auto"
-        return _reply(self._complete(**kwargs))
+        return kwargs
 
 
 def _message(item: Message) -> dict[str, Any]:
