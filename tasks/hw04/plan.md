@@ -183,7 +183,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: FakeLLM answer; cache hit skips LLM call counter | commit: `P1.17: post ask json route` | review: only stateless empty-session path caches
 - [x] P1.18 [R1, R2] `POST /v1/ask/stream`: SSE only `token`/`done`/`error`. First content event is the stream start; `Trace.ttft_ms` is recorded later in P2.3. — `src/agent/app/api.py`, `tests/agent/test_api_stream.py`. depends: P1.17, P1.3
   check: event types enforced; finished `stop=answer` has non-empty answer in `done` | commit: `P1.18: sse ask stream` | review: no extra event kinds
-- [ ] P1.19 [R2] Client disconnect cancels in-flight `arun` and streaming completion (test with cancelled task). — `src/agent/app/api.py`, `tests/agent/test_api_disconnect.py`. depends: P1.18
+- [x] P1.19 [R2] Client disconnect cancels in-flight `arun` and streaming completion (test with cancelled task). — `src/agent/app/api.py`, `tests/agent/test_api_disconnect.py`. depends: P1.18
   check: cancelled request → MCP/LLM mock recorded cancel | commit: `P1.19: cancel on disconnect` | review: no zombie tasks in test
 - [ ] P1.20 [R5] Redis job record schema: `pending`/`running`/`needs_confirm`/`done`/`error`, progress counters, TTL. — `src/agent/adapters/job_store.py`, `tests/agent/test_job_store.py`. depends: P1.10
   check: create → update processed → done | commit: `P1.20: redis job records` | review: restart leaves `running` documented in ADR
