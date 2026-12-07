@@ -303,6 +303,21 @@ class AgentSession:
             raise RuntimeError("no run to resume")
         return self._sync(self._loop.resume(allowed))
 
+    async def arun(self, question: str, session: Session | None = None) -> Trace:
+        """Async `run`. `start` builds the executor; the loop awaits it."""
+        extra: str | None = None
+        if self._fixed_rag is not None:
+            docs = self._fixed_rag(question)
+            extra = f"Documents for the answer:\n{wrap_untrusted(docs)}"
+        self._loop = self._start()
+        return self._sync(await self._loop.arun(question, session=session, extra_context=extra))
+
+    async def aresume(self, allowed: bool) -> Trace:
+        """Async `resume`."""
+        if self._loop is None:
+            raise RuntimeError("no run to resume")
+        return self._sync(await self._loop.aresume(allowed))
+
     def _sync(self, trace: Trace) -> Trace:
         self.pending = None if self._loop is None else self._loop.pending
         return trace

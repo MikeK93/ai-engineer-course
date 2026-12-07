@@ -155,7 +155,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: fault injects async sleep then delegates | commit: `P1.7: faulty tools async path` | review: FAULTS= behavior parity
 - [x] P1.8 [R2] `AgentLoop._adrive` / `_adrain`, `arun`, `aresume`; sync `run` / `resume` unchanged; fake async LLM test. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P1.5, P1.7
   check: scripted async fake: tool then answer; sync test file still green | commit: `P1.8: agent loop arun` | review: no `to_thread` wrapping whole turn
-- [ ] P1.9 [R2] `AgentSession.arun` / `aresume`; wiring builds async executor when session used from HTTP. — `src/agent/app/wiring.py`, `tests/agent/test_wiring.py`. depends: P1.8
+- [x] P1.9 [R2] `AgentSession.arun` / `aresume`; wiring builds async executor when session used from HTTP. — `src/agent/app/wiring.py`, `tests/agent/test_wiring.py`. depends: P1.8
   check: session async path returns `Trace` with `stop` | commit: `P1.9: session arun surface` | review: eval runner still calls sync `run`
   **REVIEW STOP**
 
