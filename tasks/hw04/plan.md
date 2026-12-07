@@ -225,7 +225,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: fake loop trace has model `ms` ≥ 0 | commit: `P2.1: trace timing fields` | review: scorer backward compatible
 - [x] P2.2 [R7] `ToolCallRecord.search_ms` and `rerank_ms` for `search_corpus`; MCP `IndexBackend` and local `CorpusIndex` record split timings. — `src/agent/domain/trace.py`, `src/agent/adapters/corpus_search.py`, `src/corpus_mcp/index_backend.py`, `tests/agent/test_corpus_search.py`, `tests/corpus_mcp/test_index_backend.py`. depends: P2.1
   check: fake retriever populates both fields; rerank config used in production path | commit: `P2.2: search and rerank ms on trace` | review: CI fakes cross-encoder (no download)
-- [ ] P2.3 [R7] Wire `astream` path to set `ttft_ms`; sync CLI leaves it empty. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P2.1, P1.3
+- [x] P2.3 [R7] Wire `astream` path to set `ttft_ms`; sync CLI leaves it empty. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P2.1, P1.3
   check: async stream test sets `ttft_ms` | commit: `P2.3: ttft on streaming runs` | review: definition = first content delta
 - [ ] P2.4 [R12] Structured JSON log per request: `trace_id`, stages, tokens, cost, stop (adapter + app hook). — `src/agent/adapters/structured_log.py`, `src/agent/app/api.py`, `tests/agent/test_structured_log.py`. depends: P2.1
   check: log line parseable; includes `trace_id` | commit: `P2.4: structured request logs` | review: no PII in log (after P3 mask)

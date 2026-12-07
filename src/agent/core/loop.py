@@ -135,6 +135,28 @@ class AgentLoop:
         self._open(question, session, extra_context)
         return await self._adrive()
 
+    async def astream(
+        self,
+        question: str,
+        session: Session | None = None,
+        *,
+        extra_context: str | None = None,
+    ) -> Trace:
+        """Async `run` through `llm.astream`. `ttft_ms` is the first content delta."""
+        self._open(question, session, extra_context)
+        before = self._clock.now()
+        reply: LlmReply | None = None
+        async for item in self._llm.astream(self._messages, self._specs):
+            if isinstance(item, str):
+                if self._ttft_ms is None:
+                    self._ttft_ms = int((self._clock.now() - before) * 1000)
+                continue
+            reply = item
+        done = self._take_reply(reply, before)
+        if done is not None:
+            return done
+        return await self._adrive()
+
     def _open(
         self,
         question: str,
@@ -178,6 +200,7 @@ class AgentLoop:
         self._evidence = Evidence()
         self._critic_retries = 0
         self._unverified = False
+        self._ttft_ms = None
         self._bind_arg_defaults_for(session)
 
     def _bind_arg_defaults_for(self, session: Session | None) -> None:
@@ -409,6 +432,7 @@ class AgentLoop:
             usd=(self._tokens_in * self._price_in + self._tokens_out * self._price_out) / 1_000_000,
             seconds=self._clock.now() - self._started,
             unverified=self._unverified,
+            ttft_ms=self._ttft_ms,
         )
 
 

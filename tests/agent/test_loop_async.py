@@ -63,3 +63,33 @@ def test_async_tool_then_answer():
         ("tool", "search_corpus"),
         ("model", "llm"),
     ]
+
+
+def test_async_stream_sets_ttft_on_first_content_delta():
+    class Clock:
+        def __init__(self) -> None:
+            self.t = 10.0
+
+        def now(self) -> float:
+            self.t += 0.05
+            return self.t
+
+    class StreamLlm:
+        async def astream(self, messages, specs):
+            yield "The "
+            yield "price is 2."
+            yield LlmReply(content="The price is 2.", tool_calls=[], tokens_in=4, tokens_out=3)
+
+    clock = Clock()
+    loop = AgentLoop(
+        StreamLlm(),
+        Executor({}, AsyncSearch(), clock, deadline=60),
+        [],
+        system="SYSTEM",
+        clock=clock,
+        use_critic=False,
+    )
+    trace = asyncio.run(loop.astream("What is the price?"))
+    assert trace.stop == "answer"
+    assert trace.answer == "The price is 2."
+    assert trace.ttft_ms == 50
