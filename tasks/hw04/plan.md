@@ -181,7 +181,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: health route; dependency override injects FakeLLM | commit: `P1.16: fastapi app and lifespan` | review: no stdio MCP per request
 - [x] P1.17 [R1, R3] `POST /v1/ask`: auth, rate limit, budget, cache lookup/store, PII/injection hooks (stub pass-through until P3), awaits `arun`; JSON body. — `src/agent/app/api.py`, `tests/agent/test_api_ask.py`. depends: P1.11–P1.16, P1.15
   check: FakeLLM answer; cache hit skips LLM call counter | commit: `P1.17: post ask json route` | review: only stateless empty-session path caches
-- [ ] P1.18 [R1, R2] `POST /v1/ask/stream`: SSE only `token`/`done`/`error`. First content event is the stream start; `Trace.ttft_ms` is recorded later in P2.3. — `src/agent/app/api.py`, `tests/agent/test_api_stream.py`. depends: P1.17, P1.3
+- [x] P1.18 [R1, R2] `POST /v1/ask/stream`: SSE only `token`/`done`/`error`. First content event is the stream start; `Trace.ttft_ms` is recorded later in P2.3. — `src/agent/app/api.py`, `tests/agent/test_api_stream.py`. depends: P1.17, P1.3
   check: event types enforced; finished `stop=answer` has non-empty answer in `done` | commit: `P1.18: sse ask stream` | review: no extra event kinds
 - [ ] P1.19 [R2] Client disconnect cancels in-flight `arun` and streaming completion (test with cancelled task). — `src/agent/app/api.py`, `tests/agent/test_api_disconnect.py`. depends: P1.18
   check: cancelled request → MCP/LLM mock recorded cancel | commit: `P1.19: cancel on disconnect` | review: no zombie tasks in test

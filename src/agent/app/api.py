@@ -1,12 +1,13 @@
 """HTTP gateway. Public API: `create_app`, `get_llm`."""
 
+import json
 import os
 import time
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.agent.adapters.api_keys import AuthDenied, lookup
 from src.agent.adapters.key_budget import charge
@@ -41,6 +42,13 @@ def _guard_question(question: str) -> str:
 def _stateless(body: AskRequest) -> bool:
     session = body.session
     return session is None or (session.session_id is None and not session.history)
+
+
+def _sse(kind: str, payload: dict) -> str:
+    """One server-sent event. Only `token`, `done`, and `error` are allowed."""
+    if kind not in {"token", "done", "error"}:
+        raise ValueError(kind)
+    return f"event: {kind}\ndata: {json.dumps(payload)}\n\n"
 
 
 def _run_session(body: AskRequest) -> Session | None:
@@ -112,5 +120,21 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
             ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))
             await store(redis, key, trace.answer, ttl=ttl, error=False)
         return AskResponse(answer=trace.answer, stop=trace.stop)
+
+    @app.post("/v1/ask/stream")
+    async def ask_stream(body: AskRequest, request: Request, llm=Depends(get_llm)):
+        result = await ask(body, request, llm)
+        if isinstance(result, JSONResponse):
+            return result
+
+        async def chunks():
+            answer = result.answer or ""
+            if result.stop == "answer" and answer:
+                yield _sse("token", {"text": answer})
+                yield _sse("done", {"stop": "answer", "answer": answer})
+            else:
+                yield _sse("error", {"stop": result.stop, "answer": answer})
+
+        return StreamingResponse(chunks(), media_type="text/event-stream")
 
     return app
