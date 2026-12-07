@@ -195,7 +195,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: confirm allows tool; deny records refusal | commit: `P1.23: job confirm resume` | review: distinct from MCP elicit on read tools
 - [x] P1.24 [R6] `Dockerfile` + `compose.yaml` (`api`, `redis`, `mcp` with HTTP); API uses `MCP_URL` only. — repo root. depends: P1.16
   check: `docker compose config` validates; README snippet deferred to P5 docs | commit: `P1.24: docker compose api redis mcp` | review: index volume documented
-- [ ] P1.25 [R6] CI `.github/workflows/agent-api.yml`: offline `pytest tests/agent/test_api*.py` + architecture + fakeredis. — workflow file. depends: P1.17
+- [x] P1.25 [R6] CI `.github/workflows/agent-api.yml`: offline `pytest tests/agent/test_api*.py` + architecture + fakeredis. — workflow file. depends: P1.17
   check: workflow command matches README CI snippet; no live model env | commit: `P1.25: gateway ci workflow` | review: existing `evals.yml` untouched
 - [ ] P1.26 [R1] `python main.py api` (uvicorn entry) and `make api` optional target. — `main.py`, `src/agent/app/cli.py`, `Makefile`. depends: P1.16
   check: `python main.py api --help` shows host/port | commit: `P1.26: api cli entrypoint` | review: `make run` still agent REPL
