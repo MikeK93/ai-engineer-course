@@ -233,7 +233,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: offline test runs 2 questions with FakeLLM; artifacts created | commit: `P2.5: api-bench command` | review: does not call live model in CI
 - [x] P2.6 [R8] `api-bench` aggregates p50/p99 e2e and TTFT; stage breakdown from trace; cost per 1000 from usage constants with price date in report. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P2.5
   check: unit test on fixture traces computes percentiles | commit: `P2.6: bench percentiles and cost` | review: embed/rerank cost noted if zero in fake
-- [ ] P2.7 [R8, R3] Bench report section: before/after **Response Cache** −30% latency or cost on repeated 20-question set; README cache policy bullet list (what never to cache). — `src/agent/app/api_bench_report.py`, append under `# Production` in `REPORT.md` via bench only for REPORT; `README.md` cache subsection in P5. depends: P2.6
+- [x] P2.7 [R8, R3] Bench report section: before/after **Response Cache** −30% latency or cost on repeated 20-question set; README cache policy bullet list (what never to cache). — `src/agent/app/api_bench_report.py`, append under `# Production` in `REPORT.md` via bench only for REPORT; `README.md` cache subsection in P5. depends: P2.6
   check: test compares two fixture summaries ≥30% improvement | commit: `P2.7: cache before after table` | review: eval runs stay uncached
 - [ ] P2.8 [R8] Eval path does not read the **Response Cache**. The live `agent-eval` baseline stays on the P2.G human gate. — `tests/agent/test_eval_uncached.py`. depends: P2.7
   check: pytest proves the eval runner never calls the cache | commit: `P2.8: eval stays uncached` | review: no scorer loosening

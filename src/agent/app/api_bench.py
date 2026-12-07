@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
+from src.agent.app.api_bench_report import cache_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import Trace
 
@@ -113,6 +114,10 @@ def run_api_bench(*, questions: tuple[str, ...], llm, tag: str, runs_dir: Path, 
         if not row["cold"]
     ]
     lines.extend(["", format_summary(summarize(kept))])
+    off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
+    on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
+    if off and on:
+        lines.extend(["", cache_section(off, on)])
     out = results_dir / tag
     out.mkdir(parents=True, exist_ok=True)
     (out / "REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
