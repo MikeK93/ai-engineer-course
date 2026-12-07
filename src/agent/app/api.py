@@ -3,6 +3,7 @@
 import json
 import os
 import time
+import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
@@ -15,6 +16,7 @@ from src.agent.adapters.job_store import create, get, update
 from src.agent.adapters.key_budget import charge
 from src.agent.adapters.rate_limit import hit
 from src.agent.adapters.response_cache import cache_key, fetch, store
+from src.agent.adapters.structured_log import log_request
 from src.agent.app.config import load_agent_config
 from src.agent.app.lifespan import lifespan
 from src.agent.app.schemas import AskRequest, AskResponse
@@ -207,6 +209,7 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
             if cached is not None:
                 return AskResponse(answer=cached, stop="answer")
         trace = await agent.arun(question, _run_session(body))
+        log_request(trace, trace_id=uuid.uuid4().hex)
         await charge(redis, digest, trace.usd, cap_usd=cap, day=day)
         if _stateless(body) and trace.stop == "answer" and trace.answer:
             ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))

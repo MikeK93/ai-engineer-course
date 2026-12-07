@@ -227,7 +227,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: fake retriever populates both fields; rerank config used in production path | commit: `P2.2: search and rerank ms on trace` | review: CI fakes cross-encoder (no download)
 - [x] P2.3 [R7] Wire `astream` path to set `ttft_ms`; sync CLI leaves it empty. — `src/agent/core/loop.py`, `tests/agent/test_loop_async.py`. depends: P2.1, P1.3
   check: async stream test sets `ttft_ms` | commit: `P2.3: ttft on streaming runs` | review: definition = first content delta
-- [ ] P2.4 [R12] Structured JSON log per request: `trace_id`, stages, tokens, cost, stop (adapter + app hook). — `src/agent/adapters/structured_log.py`, `src/agent/app/api.py`, `tests/agent/test_structured_log.py`. depends: P2.1
+- [x] P2.4 [R12] Structured JSON log per request: `trace_id`, stages, tokens, cost, stop (adapter + app hook). — `src/agent/adapters/structured_log.py`, `src/agent/app/api.py`, `tests/agent/test_structured_log.py`. depends: P2.1
   check: log line parseable; includes `trace_id` | commit: `P2.4: structured request logs` | review: no PII in log (after P3 mask)
 - [ ] P2.5 [R7, R8] `api-bench` command: ≥20 fixed questions, cache off/on runs, cold start excluded from main table; writes `evals/runs/<tag>/` and `results/<tag>/REPORT.md`; default tag `api-bench-<UTC timestamp>`. Lives in `app` so it may call the gateway; `src/agent_eval` stays free of adapters. — `src/agent/app/api_bench.py`, `main.py`, `tests/agent/test_api_bench.py`. depends: P2.1, P1.14
   check: offline test runs 2 questions with FakeLLM; artifacts created | commit: `P2.5: api-bench command` | review: does not call live model in CI
