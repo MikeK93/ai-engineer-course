@@ -124,10 +124,10 @@ Each phase ends with `P?.G` (Human review gate) and **Exit criteria**. `REVIEW S
   check: `python -c "import fastapi, redis.asyncio, fakeredis"` exit 0 | commit: `P0.2: add gateway dependencies` | review: no duplicate pins
 - [x] P0.3 [R16] Extend `.env.example`: `REDIS_URL`, `MCP_URL`, `LLM_FALLBACK_MODEL`, `API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`, `API_KEY_BUDGET_USD`, `RESPONSE_CACHE_TTL_SECONDS`, placeholder API keys. — `.env.example`. depends: P0.1 | parallel
   check: `git grep -nE "AIzaSy|sk-[A-Za-z0-9]{20}" .env.example` empty; placeholders only | commit: `P0.3: document gateway env vars` | review: no real secrets
-- [ ] P0.4 [R1–R16] `(plan)` Tick this requirements table mentally against tasks below; note gaps in `REFLECTION_NOTES.md` if any. — `tasks/hw04/plan.md`. depends: P0.1 | parallel
+- [x] P0.4 [R1–R16] `(plan)` Tick this requirements table mentally against tasks below; note gaps in `REFLECTION_NOTES.md` if any. — `tasks/hw04/plan.md`. depends: P0.1 | parallel
   check: every scored row in `tasks/hw04.md` maps to at least one task ID | commit: none | review: omissions?
   **REVIEW STOP**
-- [ ] P0.G Human review gate: confirm branch, deps, env placeholders, and plan defaults (`/v1/...` paths, rate limits). depends: P0.1–P0.4
+- [x] P0.G Human review gate: confirm branch, deps, env placeholders, and plan defaults (`/v1/...` paths, rate limits). depends: P0.1–P0.4
 
 **Exit criteria:** deps import; `.env.example` updated; human accepts route prefix and numeric defaults.
 
@@ -168,7 +168,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 - [ ] P1.12 [R4] Rate limit: INCR+EXPIRE in one pipeline; 429 with `Retry-After`. — `src/agent/adapters/rate_limit.py`, `tests/agent/test_rate_limit.py`. depends: P1.10
   check: N+1 request blocked; header present | commit: `P1.12: redis rate limit window` | review: key includes api key hash
 - [ ] P1.13 [R4] Key budget: accumulate `trace.usd` (and tokens if configured) per key per day; block over cap. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget.py`. depends: P1.10
-  check: spend reaches cap → 429 or 402-style denial with clear JSON | commit: `P1.13: daily key budget` | review: eval path can disable via env
+  check: spend reaches cap → HTTP 402 with clear JSON; 429 stays the rate-limit signal | commit: `P1.13: daily key budget` | review: eval path can disable via env
 - [ ] P1.14 [R3] Response cache: sha256 key from normalized question + model + prompt version + autonomy + tool fingerprint; get/set; TTL. — `src/agent/adapters/response_cache.py`, `tests/agent/test_response_cache.py`. depends: P1.10
   check: same inputs hit; different prompt version misses; errors not written | commit: `P1.14: response cache key and ttl` | review: normalization function tested
   **REVIEW STOP**
