@@ -107,6 +107,31 @@ class ListingBatch(BaseModel):
     questions: list[str]
 
 
+class ShortlistProperty(BaseModel):
+    """One property in a shortlist compare."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    rent: float | None = None
+    area: float | None = None
+
+
+class ShortlistCompare(BaseModel):
+    """CRE shortlist. The listing-batch runner handles one property at a time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    properties: list[ShortlistProperty]
+
+
+def _property_question(item: ShortlistProperty) -> str:
+    return (
+        f"Compare {item.name} (rent {item.rent}, area {item.area}). "
+        "Report NOI, cap rate, cash-on-cash, equity multiple, and IRR."
+    )
+
+
 async def _run_questions(redis, env, llm, mcp, job_id: str, questions: list[str]) -> None:
     """Run each question. One failure is recorded; the job still finishes."""
     await update(redis, job_id, status="running")
@@ -201,6 +226,31 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
             request.app.state.mcp,
             job["id"],
             list(body.questions),
+        )
+        return {"job_id": job["id"]}
+
+    @app.post("/v1/jobs/shortlist-compare", status_code=202)
+    async def shortlist_compare(
+        body: ShortlistCompare,
+        request: Request,
+        background: BackgroundTasks,
+        llm=Depends(get_llm),
+    ):
+        admitted = await _admit(request)
+        if isinstance(admitted, JSONResponse):
+            return admitted
+        redis = request.app.state.redis
+        questions = [_property_question(item) for item in body.properties]
+        ttl = int(request.app.state.env.get("JOB_RECORD_TTL_SECONDS", "604800"))
+        job = await create(redis, kind="shortlist-compare", total=len(questions), ttl=ttl)
+        background.add_task(
+            _run_questions,
+            redis,
+            request.app.state.env,
+            llm,
+            request.app.state.mcp,
+            job["id"],
+            questions,
         )
         return {"job_id": job["id"]}
 

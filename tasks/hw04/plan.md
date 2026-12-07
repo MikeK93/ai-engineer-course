@@ -189,7 +189,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: create → update processed → done | commit: `P1.20: redis job records` | review: restart leaves `running` documented in ADR
 - [x] P1.21 [R5] `POST /v1/jobs/listing-batch` + BackgroundTasks runner; `GET /v1/jobs/{id}`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_listing.py`. depends: P1.20, P1.17
   check: 202 + poll until `done`; one item error does not abort job | commit: `P1.21: listing batch job` | review: uses same agent session factory
-- [ ] P1.22 [R5] `POST /v1/jobs/shortlist-compare` (CRE shortlist payload); same progress semantics. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_compare.py`. depends: P1.21
+- [x] P1.22 [R5] `POST /v1/jobs/shortlist-compare` (CRE shortlist payload); same progress semantics. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_compare.py`. depends: P1.21
   check: progress increments per property | commit: `P1.22: shortlist compare job` | review: not a second queue implementation
 - [ ] P1.23 [R5] Side-effect pause → job `needs_confirm`; `POST /v1/jobs/{id}/confirm` calls `aresume`. — `src/agent/app/api.py`, `tests/agent/test_api_jobs_confirm.py`. depends: P1.21, P1.6
   check: confirm allows tool; deny records refusal | commit: `P1.23: job confirm resume` | review: distinct from MCP elicit on read tools
