@@ -199,7 +199,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: workflow command matches README CI snippet; no live model env | commit: `P1.25: gateway ci workflow` | review: existing `evals.yml` untouched
 - [x] P1.26 [R1] `python main.py api` (uvicorn entry) and `make api` optional target. — `main.py`, `src/agent/app/cli.py`, `Makefile`. depends: P1.16
   check: `python main.py api --help` shows host/port | commit: `P1.26: api cli entrypoint` | review: `make run` still agent REPL
-- [ ] P1.27 [R5] ADR: async HTTP boundary (`achat`/`arun`, lifespan, MCP URL). — `docs/adr/0001-async-http-boundary.md`. depends: P1.8 | parallel
+- [x] P1.27 [R5] ADR: async HTTP boundary (`achat`/`arun`, lifespan, MCP URL). — `docs/adr/0001-async-http-boundary.md`. depends: P1.8 | parallel
   check: file exists, links to findings | commit: `P1.27: adr async http boundary` | review: matches implemented surface
 - [ ] P1.28 [R5] ADR: BackgroundTasks + Redis jobs, restart → `running` stuck. — `docs/adr/0002-background-jobs-redis.md`. depends: P1.20 | parallel
   check: file exists | commit: `P1.28: adr redis background jobs` | review: honest about no worker
