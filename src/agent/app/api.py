@@ -22,6 +22,7 @@ from src.agent.app.lifespan import lifespan
 from src.agent.app.schemas import AskRequest, AskResponse
 from src.agent.app.wiring import _latest_prompt, build_agent
 from src.agent.core.loop import Session
+from src.agent.core.pii_mask import mask_pii
 from src.agent.domain.types import Message
 
 
@@ -39,8 +40,8 @@ def _bearer(request: Request) -> str | None:
 
 
 def _guard_question(question: str) -> str:
-    """PII mask and injection check. Pass-through until P3."""
-    return question
+    """Mask PII before the loop. The injection check arrives in P3.3."""
+    return mask_pii(question)
 
 
 def _stateless(body: AskRequest) -> bool:

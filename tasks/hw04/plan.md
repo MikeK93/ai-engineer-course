@@ -253,7 +253,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 - [x] P3.1 [R9] `mask_pii(text)` in core: email, E.164 + common US/EU formats, `+380`, Ukrainian ІПН; pure functions. — `src/agent/core/pii_mask.py`, `tests/agent/test_pii_mask.py`. depends: P2.G
   check: fixtures masked; edge `+380` and sample ІПН | commit: `P3.1: pii mask rules` | review: no third-party PII library required
-- [ ] P3.2 [R9] Gateway masks question before `arun`; `Trace.question` and structured logs use masked text. — `src/agent/app/api.py`, `tests/agent/test_api_pii.py`. depends: P3.1, P2.4
+- [x] P3.2 [R9] Gateway masks question before `arun`; `Trace.question` and structured logs use masked text. — `src/agent/app/api.py`, `tests/agent/test_api_pii.py`. depends: P3.1, P2.4
   check: API ask with email returns trace/log without raw email | commit: `P3.2: mask before arun and trace` | review: session memory path considered
 - [ ] P3.3 [R10] `reject_prompt_injection(question)` → 4xx before loop; pattern case from poisoned HTML notice. — `src/agent/core/injection.py`, `tests/agent/test_injection_api.py`. depends: P2.G
   check: attacker message → 4xx; benign CRE question → 200 | commit: `P3.3: input injection 4xx` | review: loop not started on block
