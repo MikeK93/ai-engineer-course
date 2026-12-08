@@ -263,7 +263,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: `pytest tests/agent/test_trace.py::test_untrusted_injection_seen_defaults_false -q` — default false; `True` round-trips `model_dump` | commit: `P3.4a: trace injection seen field` | review: old traces still load
 - [x] P3.4 [R10] When `search_corpus` returns investor-notice injection chunk: keep `wrap_untrusted`; set trace flag `untrusted_injection_seen` (or equivalent). — `src/agent/core/loop.py`, `tests/agent/test_injection.py`. depends: P3.3, P3.4a
   check: extend existing injection test asserts flag; `Guard.decide` unchanged for write tools | commit: `P3.4: corpus injection flag` | review: real submit_offer still reaches Guard
-- [ ] P3.5 [R10, R11] Output check: SSE validator; finished answer non-empty when `stop=answer`. — `src/agent/core/output_check.py` or `app` helper, `tests/agent/test_output_check.py`. depends: P2.G, P1.18
+- [x] P3.5 [R10, R11] Output check: SSE validator; finished answer non-empty when `stop=answer`. — `src/agent/core/output_check.py` or `app` helper, `tests/agent/test_output_check.py`. depends: P2.G, P1.18
   check: empty answer → error path | commit: `P3.5: output shape check` | review: no model in check
 - [ ] P3.6 [R10] Eval tasks: `api_injection_blocked` (HTTP 4xx) + `api_ask_ok` normal docs question; scorer or pytest harness. — `evals/agent_tasks.json`, `tests/agent/test_api_eval_tasks.py`. depends: P3.3
   check: new tasks lint; tests pass offline | commit: `P3.6: api guardrail eval tasks` | review: deterministic, no live API in CI
