@@ -40,6 +40,7 @@ from src.agent.core.critic import CriticMessages, critic, load_critic_messages
 from src.agent.core.evidence import extract_evidence
 from src.agent.core.executor import ArgDefaults, Executor
 from src.agent.core.guard import Guard
+from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.limits import check_limits, repeat_blocked
 from src.agent.core.memory import Memory
 from src.agent.core.untrusted import wrap_untrusted
@@ -107,6 +108,7 @@ class AgentLoop:
         self._evidence = Evidence()
         self._critic_retries = 0
         self._unverified = False
+        self._untrusted_injection_seen = False
 
     def run(
         self,
@@ -200,6 +202,7 @@ class AgentLoop:
         self._evidence = Evidence()
         self._critic_retries = 0
         self._unverified = False
+        self._untrusted_injection_seen = False
         self._ttft_ms = None
         self._bind_arg_defaults_for(session)
 
@@ -397,6 +400,8 @@ class AgentLoop:
                     got_evidence = True
             if self._executor.untrusted(call.name) or got_evidence:
                 display = wrap_untrusted(text)
+            if call.name == "search_corpus" and reject_prompt_injection(text):
+                self._untrusted_injection_seen = True
         self._calls.append(
             ToolCallRecord(
                 step=self._model_step,
@@ -433,6 +438,7 @@ class AgentLoop:
             seconds=self._clock.now() - self._started,
             unverified=self._unverified,
             ttft_ms=self._ttft_ms,
+            untrusted_injection_seen=self._untrusted_injection_seen,
         )
 
 

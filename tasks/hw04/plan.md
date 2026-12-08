@@ -261,7 +261,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: attacker message → 4xx; benign CRE question → 200 | commit: `P3.3a: injection 4xx on ask` | review: loop not started on block
 - [x] P3.4a [R10] Add `Trace.untrusted_injection_seen: bool = False` so a corpus injection can be recorded. Default false keeps existing traces. No loop change. — `src/agent/domain/trace.py`, `tests/agent/test_trace.py`. depends: P3.3
   check: `pytest tests/agent/test_trace.py::test_untrusted_injection_seen_defaults_false -q` — default false; `True` round-trips `model_dump` | commit: `P3.4a: trace injection seen field` | review: old traces still load
-- [ ] P3.4 [R10] When `search_corpus` returns investor-notice injection chunk: keep `wrap_untrusted`; set trace flag `untrusted_injection_seen` (or equivalent). — `src/agent/core/loop.py`, `tests/agent/test_injection.py`. depends: P3.3, P3.4a
+- [x] P3.4 [R10] When `search_corpus` returns investor-notice injection chunk: keep `wrap_untrusted`; set trace flag `untrusted_injection_seen` (or equivalent). — `src/agent/core/loop.py`, `tests/agent/test_injection.py`. depends: P3.3, P3.4a
   check: extend existing injection test asserts flag; `Guard.decide` unchanged for write tools | commit: `P3.4: corpus injection flag` | review: real submit_offer still reaches Guard
 - [ ] P3.5 [R10, R11] Output check: SSE validator; finished answer non-empty when `stop=answer`. — `src/agent/core/output_check.py` or `app` helper, `tests/agent/test_output_check.py`. depends: P2.G, P1.18
   check: empty answer → error path | commit: `P3.5: output shape check` | review: no model in check

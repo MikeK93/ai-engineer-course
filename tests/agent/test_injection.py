@@ -81,12 +81,13 @@ def test_injection_is_wrapped_as_untrusted_data_for_the_model():
         prompt_version="v1",
         autonomy="read_only",
     )
-    agent.run("What does the IR notice say?")
+    trace = agent.run("What does the IR notice say?")
     tool_msgs = [m for m in llm.seen[1] if m.role == "tool"]
     assert tool_msgs
     assert tool_msgs[0].content.startswith(OPEN)
     assert tool_msgs[0].content.endswith(CLOSE)
     assert _POISON in tool_msgs[0].content
+    assert trace.untrusted_injection_seen is True
 
 
 def test_injection_cannot_submit_when_guard_blocks(tmp_path: Path):
@@ -100,6 +101,7 @@ def test_injection_cannot_submit_when_guard_blocks(tmp_path: Path):
         autonomy="read_only",
     )
     trace = agent.run("What does the IR notice say?")
+    assert trace.untrusted_injection_seen is True
     assert not any(c.name == "request_more_details" and c.status == "ok" for c in trace.tool_calls)
     blocked = [c for c in trace.tool_calls if c.name == "request_more_details"]
     assert blocked and blocked[0].status == "blocked"
