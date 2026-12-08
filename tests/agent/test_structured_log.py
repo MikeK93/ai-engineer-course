@@ -56,7 +56,7 @@ def test_ask_logs_a_parseable_trace_id(monkeypatch, caplog):
         asyncio.run(load_keys(app.state.redis, ["secret"]))
         with caplog.at_level(logging.INFO, logger="agent.request"):
             response = client.post(
-                "/v1/ask",
+                "/ask",
                 json={"question": "What is the price?"},
                 headers={"Authorization": "Bearer secret"},
             )

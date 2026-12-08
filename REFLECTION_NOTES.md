@@ -306,4 +306,5 @@ Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue; $env:AGENT_CALCUL
 - P8.8 | asked: final AGENTS.md with real commands + five tools | agent: Tools section + Commands (run/rag-all/poisoned/mcp/eval/lint/report); dropped Phase-0/P6.5 gap prose; Agent/MCP doc heading | rewritten: | verified: all five tool names + make/agent CLI commands present (uncommitted)
 - P8.9 | asked: fresh-clone dry run | agent: (human) | rewritten: | verified: human
 - P8.11 | asked: README CLI names + report links under Agent/MCP | agent: added agent-lint/agent-report, FAULTS= example, Links table (first/final/summary/tasks/CHANGELOG/AGENTS/REPORT) | rewritten: | verified: plan python assert over `# Agent / MCP` split
+- P2.G | asked: paste the live api-bench and agent-eval tags | agent: api-bench-20261207T185953Z, agent-eval 20261208T112955Z | rewritten: | verified: results/api-bench-20261207T185953Z/REPORT.md and evals/runs/20261208T112955Z
 

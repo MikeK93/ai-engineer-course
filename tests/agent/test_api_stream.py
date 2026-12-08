@@ -1,4 +1,4 @@
-"""POST /v1/ask/stream. Events are only token, done, and error."""
+"""POST /ask/stream. Events are only token, done, and error."""
 
 import asyncio
 import json
@@ -45,7 +45,7 @@ def test_stream_events_are_token_then_done(monkeypatch):
     with TestClient(app) as client:
         asyncio.run(load_keys(app.state.redis, ["secret"]))
         response = client.post(
-            "/v1/ask/stream",
+            "/ask/stream",
             json={"question": "What is the price?"},
             headers=headers,
         )
@@ -55,7 +55,11 @@ def test_stream_events_are_token_then_done(monkeypatch):
     assert kinds
     assert set(kinds) <= {"token", "done", "error"}
     assert kinds[0] == "token"
+    tokens = [payload["text"] for kind, payload in events if kind == "token"]
     done = [payload for kind, payload in events if kind == "done"]
     assert done
     assert done[-1]["stop"] == "answer"
     assert done[-1]["answer"]
+    assert len(tokens) > 1
+    assert "".join(tokens) == done[-1]["answer"]
+    assert all(piece != done[-1]["answer"] for piece in tokens)

@@ -9,7 +9,7 @@ from src.agent.app.schemas import AskRequest, AskResponse
 def _client() -> TestClient:
     app = FastAPI()
 
-    @app.post("/v1/ask", response_model=AskResponse)
+    @app.post("/ask", response_model=AskResponse)
     def ask(body: AskRequest) -> AskResponse:
         return AskResponse(answer=body.question, stop="answer")
 
@@ -19,19 +19,19 @@ def _client() -> TestClient:
 def test_malformed_body_is_422_and_question_is_required():
     client = _client()
     bad = client.post(
-        "/v1/ask",
+        "/ask",
         content=b"not-json",
         headers={"content-type": "application/json"},
     )
     assert bad.status_code == 422
-    missing = client.post("/v1/ask", json={})
+    missing = client.post("/ask", json={})
     assert missing.status_code == 422
     unknown = client.post(
-        "/v1/ask",
+        "/ask",
         json={"question": "price?", "session": {"unknown": True}},
     )
     assert unknown.status_code == 422
-    ok = client.post("/v1/ask", json={"question": "price?"})
+    ok = client.post("/ask", json={"question": "price?"})
     assert ok.status_code == 200
     assert ok.json()["answer"] == "price?"
     parsed = AskRequest.model_validate({"question": "price?"})

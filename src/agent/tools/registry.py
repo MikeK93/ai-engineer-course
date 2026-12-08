@@ -24,7 +24,8 @@ class Args(BaseModel):
 class ToolSpec(BaseModel):
     """One tool the model may call. The tool result is the success shape; checking it comes later.
 
-    `untrusted`: wrap the success text as data for the model (corpus hits, write-tool replies).
+    `untrusted`: success text is data, not instructions (default false).
+    The loop wraps that text and scans it for prompt injection.
     `provides_evidence`: success text is citation evidence; parse with `tool_result`.
     """
 

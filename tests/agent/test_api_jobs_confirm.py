@@ -47,16 +47,16 @@ def test_confirm_allows_tool_and_deny_records_refusal(monkeypatch, tmp_path):
 
     def finish(client: TestClient, allow: bool) -> dict:
         created = client.post(
-            "/v1/jobs/listing-batch",
+            "/jobs/listing-batch",
             json={"questions": ["Submit an offer."]},
             headers=headers,
         )
         assert created.status_code == 202
         job_id = created.json()["job_id"]
-        waiting = client.get(f"/v1/jobs/{job_id}", headers=headers).json()
+        waiting = client.get(f"/jobs/{job_id}", headers=headers).json()
         assert waiting["status"] == "needs_confirm"
         confirmed = client.post(
-            f"/v1/jobs/{job_id}/confirm",
+            f"/jobs/{job_id}/confirm",
             json={"allow": allow},
             headers=headers,
         )

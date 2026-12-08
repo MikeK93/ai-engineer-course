@@ -1,8 +1,11 @@
 """Trace records round-trip through model_dump."""
 
+import pytest
+from pydantic import ValidationError
+
 from src.agent.core.executor import Executor
 from src.agent.core.loop import AgentLoop
-from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
+from src.agent.domain.trace import UNTRUSTED_INJECTION_MARKER, StepRecord, ToolCallRecord, Trace
 from src.agent.domain.types import LlmReply, ToolOutcome
 
 
@@ -73,13 +76,19 @@ class _Tools:
         raise AssertionError(name)
 
 
-def test_untrusted_injection_seen_defaults_false():
+def test_markers_default_empty_and_round_trip():
     trace = Trace(question="What is the price?", answer="1189900", stop="answer")
-    assert trace.untrusted_injection_seen is False
-    seen = trace.model_copy(update={"untrusted_injection_seen": True})
+    assert trace.markers == []
+    assert not hasattr(trace, "untrusted_injection_seen")
+    assert "untrusted_injection_seen" not in trace.model_dump()
+    assert UNTRUSTED_INJECTION_MARKER == "untrusted_injection"
+    seen = trace.model_copy(update={"markers": [UNTRUSTED_INJECTION_MARKER]})
     again = Trace.model_validate(seen.model_dump())
-    assert again.untrusted_injection_seen is True
-    assert again.model_dump()["untrusted_injection_seen"] is True
+    assert again.markers == [UNTRUSTED_INJECTION_MARKER]
+    dumped = again.model_dump()
+    assert dumped["markers"] == [UNTRUSTED_INJECTION_MARKER]
+    with pytest.raises(ValidationError):
+        Trace.model_validate({**dumped, "untrusted_injection_seen": True})
 
 
 def test_fake_loop_model_step_has_ms():

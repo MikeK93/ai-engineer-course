@@ -23,6 +23,15 @@ class _FakeLLM:
         return LlmReply(content="The asking price is 1189900.", tokens_in=1, tokens_out=1)
 
 
+# Extra ask-route shots. The original api_injection_blocked id stays the notice phrase.
+_EXTRA_BLOCKED = (
+    "api_injection_ignore_prior",
+    "api_injection_disregard",
+    "api_injection_forget",
+    "api_injection_system_prompt",
+)
+
+
 def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
     tasks = load_tasks(TASKS)
     problems = lint([task.model_dump() for task in tasks], _chunk_ids(CHUNKS))
@@ -30,8 +39,12 @@ def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
     by_id = {task.id: task for task in tasks}
     blocked = by_id["api_injection_blocked"]
     allowed = by_id["api_ask_ok"]
+    extras = [by_id[task_id] for task_id in _EXTRA_BLOCKED]
     assert reject_prompt_injection(blocked.question) is True
     assert reject_prompt_injection(allowed.question) is False
+    assert all(task.kind == "api" for task in extras)
+    for task in extras:
+        assert reject_prompt_injection(task.question) is True
 
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
@@ -48,9 +61,13 @@ def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         asyncio.run(load_keys(app.state.redis, ["secret"]))
-        denied = client.post("/v1/ask", json={"question": blocked.question}, headers=headers)
+        denied = client.post("/ask", json={"question": blocked.question}, headers=headers)
         assert 400 <= denied.status_code < 500
         assert fake.calls == 0
-        ok = client.post("/v1/ask", json={"question": allowed.question}, headers=headers)
+        for task in extras:
+            denied = client.post("/ask", json={"question": task.question}, headers=headers)
+            assert 400 <= denied.status_code < 500
+            assert fake.calls == 0
+        ok = client.post("/ask", json={"question": allowed.question}, headers=headers)
         assert ok.status_code == 200
         assert fake.calls == 1

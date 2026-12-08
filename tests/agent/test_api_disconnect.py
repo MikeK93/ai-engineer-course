@@ -40,7 +40,7 @@ def test_cancelled_request_records_cancel(monkeypatch):
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 task = asyncio.create_task(
                     client.post(
-                        "/v1/ask/stream",
+                        "/ask/stream",
                         json={"question": "What is the price?"},
                         headers={"Authorization": "Bearer secret"},
                     )

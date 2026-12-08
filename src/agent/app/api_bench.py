@@ -82,7 +82,7 @@ def run_api_bench(*, questions: tuple[str, ...], llm, tag: str, runs_dir: Path, 
             for index, question in enumerate(questions):
                 before = counter.calls
                 started = time.perf_counter()
-                response = client.post("/v1/ask", json={"question": question}, headers=headers)
+                response = client.post("/ask", json={"question": question}, headers=headers)
                 rows.append(
                     {
                         "pass": label,

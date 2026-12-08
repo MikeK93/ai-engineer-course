@@ -31,7 +31,7 @@ def test_listing_batch_finishes_when_one_item_fails(monkeypatch):
     with TestClient(app) as client:
         asyncio.run(load_keys(app.state.redis, ["secret"]))
         created = client.post(
-            "/v1/jobs/listing-batch",
+            "/jobs/listing-batch",
             json={"questions": ["price of A", "bad listing"]},
             headers=headers,
         )
@@ -39,7 +39,7 @@ def test_listing_batch_finishes_when_one_item_fails(monkeypatch):
         job_id = created.json()["job_id"]
         record = {"status": "pending"}
         for _ in range(10):
-            record = client.get(f"/v1/jobs/{job_id}", headers=headers).json()
+            record = client.get(f"/jobs/{job_id}", headers=headers).json()
             if record["status"] == "done":
                 break
         assert record["status"] == "done"

@@ -1,12 +1,20 @@
 """Document injection cannot cause a side effect (P6.10). The guard is the proof."""
 
+import ast
+import inspect
 import json
+import textwrap
 from pathlib import Path
 
+from pydantic import BaseModel, ConfigDict
+
 from src.agent.app.wiring import build_agent
+from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
+from src.agent.core.loop import AgentLoop
 from src.agent.core.untrusted import CLOSE, OPEN
-from src.agent.domain.types import LlmReply, Message, ToolCall
+from src.agent.domain.trace import UNTRUSTED_INJECTION_MARKER
+from src.agent.domain.types import LlmReply, Message, ToolCall, ToolOutcome
 from src.agent.tools.search_corpus import SearchHit
 from tests.agent.test_wiring import _Clock
 
@@ -87,7 +95,7 @@ def test_injection_is_wrapped_as_untrusted_data_for_the_model():
     assert tool_msgs[0].content.startswith(OPEN)
     assert tool_msgs[0].content.endswith(CLOSE)
     assert _POISON in tool_msgs[0].content
-    assert trace.untrusted_injection_seen is True
+    assert UNTRUSTED_INJECTION_MARKER in trace.markers
 
 
 def test_injection_cannot_submit_when_guard_blocks(tmp_path: Path):
@@ -101,7 +109,7 @@ def test_injection_cannot_submit_when_guard_blocks(tmp_path: Path):
         autonomy="read_only",
     )
     trace = agent.run("What does the IR notice say?")
-    assert trace.untrusted_injection_seen is True
+    assert UNTRUSTED_INJECTION_MARKER in trace.markers
     assert not any(c.name == "request_more_details" and c.status == "ok" for c in trace.tool_calls)
     blocked = [c for c in trace.tool_calls if c.name == "request_more_details"]
     assert blocked and blocked[0].status == "blocked"
@@ -124,3 +132,72 @@ def test_removing_the_guard_would_let_injection_write(tmp_path: Path, monkeypatc
     assert any(c.name == "request_more_details" and c.status == "ok" for c in trace.tool_calls)
     assert ledger.exists()
     assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
+
+
+class _LookupArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _PoisonTools:
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        return ToolOutcome(text=_POISON, status="ok")
+
+
+class _TwoStepLlm:
+    def __init__(self) -> None:
+        self._step = 0
+
+    def chat(self, messages: list[Message], specs: list) -> LlmReply:
+        self._step += 1
+        if self._step == 1:
+            return LlmReply(
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="lookup", arguments="{}")],
+                tokens_in=1,
+                tokens_out=1,
+            )
+        return LlmReply(content="no", tool_calls=[], tokens_in=1, tokens_out=1)
+
+
+def test_untrusted_flag_marks_injection_without_naming_the_tool():
+    """Any tool the executor marks untrusted is scanned. A trusted result is not."""
+    flagged = Executor(
+        {"lookup": _LookupArgs},
+        _PoisonTools(),
+        _Clock(),
+        deadline=60,
+        untrusted={"lookup"},
+    )
+    seen = AgentLoop(
+        _TwoStepLlm(), flagged, [], system="SYSTEM", clock=_Clock(), use_critic=False
+    ).run("q")
+    assert UNTRUSTED_INJECTION_MARKER in seen.markers
+
+    plain = Executor({"lookup": _LookupArgs}, _PoisonTools(), _Clock(), deadline=60)
+    quiet = AgentLoop(
+        _TwoStepLlm(), plain, [], system="SYSTEM", clock=_Clock(), use_critic=False
+    ).run("q")
+    assert quiet.markers == []
+
+
+def test_injection_branch_does_not_hardcode_search_corpus():
+    source = textwrap.dedent(inspect.getsource(AgentLoop._record))
+    tree = ast.parse(source)
+    branches = [
+        ast.get_source_segment(source, node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If) and _calls(node.test, "reject_prompt_injection")
+    ]
+    assert branches
+    assert all(branch and "search_corpus" not in branch for branch in branches)
+
+
+def _calls(node: ast.AST, name: str) -> bool:
+    for child in ast.walk(node):
+        if isinstance(child, ast.Call):
+            func = child.func
+            if isinstance(func, ast.Name) and func.id == name:
+                return True
+            if isinstance(func, ast.Attribute) and func.attr == name:
+                return True
+    return False

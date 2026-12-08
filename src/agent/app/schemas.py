@@ -37,7 +37,7 @@ class AskRequest(BaseModel):
 
 
 class AskResponse(BaseModel):
-    """JSON answer for `POST /v1/ask`."""
+    """JSON answer for `POST /ask`."""
 
     model_config = ConfigDict(extra="forbid")
 

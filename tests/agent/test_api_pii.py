@@ -32,7 +32,7 @@ def test_ask_masks_email_before_the_model_and_the_log(monkeypatch, caplog):
         seen.append(trace)
         log_request(trace, trace_id=trace_id)
 
-    monkeypatch.setattr("src.agent.app.api.log_request", capture)
+    monkeypatch.setattr("src.agent.app.http.endpoints.ask.log_request", capture)
     app = create_app(
         environ={
             "REDIS_URL": "redis://example/0",
@@ -47,7 +47,7 @@ def test_ask_masks_email_before_the_model_and_the_log(monkeypatch, caplog):
         asyncio.run(load_keys(app.state.redis, ["secret"]))
         with caplog.at_level(logging.INFO, logger="agent.request"):
             response = client.post(
-                "/v1/ask",
+                "/ask",
                 json={"question": f"Email {_EMAIL} about the rent."},
                 headers={"Authorization": "Bearer secret"},
             )

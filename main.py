@@ -653,7 +653,7 @@ def main():
     p.add_argument("--port", type=int, default=8000, help="Bind port")
     p.set_defaults(fn=cmd_api)
 
-    p = sub.add_parser("api-bench", help="Bench POST /v1/ask with the response cache off, then on")
+    p = sub.add_parser("api-bench", help="Bench POST /ask with the response cache off, then on")
     p.add_argument("--tag", default=None, help="Run tag (default api-bench-<UTC timestamp>)")
     p.set_defaults(fn=cmd_api_bench)
 

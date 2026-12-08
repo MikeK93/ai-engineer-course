@@ -2,7 +2,7 @@
 
 Spec: `tasks/hw04.md` (30 pts scored + 2 repo hygiene). Deadline **10.12** (course presentation). Today is 07.12.2026.
 
-Flow: `client → Gateway (Bearer **API Key**, **Rate Limit**, **Response Cache**, jobs, SSE) → **Guardrail** (PII, injection) → **Agent Loop** (sync `run`/`resume` for CLI and eval; async `arun`/`aresume` for HTTP) → **Guard** on side effects → answer; parallel **Trace**, structured logs, **Key Budget** alert, **Fallback**
+Flow: `client → Gateway (Bearer **API Key**, **Rate Limit**, **Response Cache**, jobs, SSE) → **Guardrail** (PII, injection) → **Agent Loop** (sync` run`/`resume`for CLI and eval; async`arun`/`aresume` for HTTP) → **Guard** on side effects → answer; parallel **Trace**, structured logs, **Key Budget** alert, **Fallback**
 
 `(L)` = lecturer repo `C:\Users\mykoz\Documents\GitHub\ai-engineering-lector-repo\ai-engineeering-2\`. Student repo: `ai-engineer-course\`.
 
@@ -24,7 +24,10 @@ Flow: `client → Gateway (Bearer **API Key**, **Rate Limit**, **Response Cache*
 
 ### Task format
 
-`- [ ] P.x [R-ids] title — files. depends: ... | parallel`  
+`
+
+- [ ] P.x [R-ids] title — files. depends: ... | parallel`  
+
 then one indented line: `check:` …, `commit:` …, `review:` …
 
 ### Progress
@@ -37,6 +40,7 @@ then one indented line: `check:` …, `commit:` …, `review:` …
 | 3 | Guardrails and security | 6 | not started | no | no |
 | 4 | Observability | 4 | not started | no | no |
 | 5 | Architecture and failover | 3 | not started | no | no |
+| 6 | Demo UI brainstorm (after P5.G) | 1 | not started | no | no |
 | 9 | **Stretch** (after Phase 5 gate) | — | locked | no | no |
 
 Suggested pacing: P0 Mon 07.12; P1 Tue–Wed; P2 Thu; P3 Fri; P4 Sat; P5 Sun 09.12; buffer Mon 10.12.
@@ -99,12 +103,19 @@ Same layer rule as `AGENTS.md`: `app → adapters → core → domain`, `tools �
 
 | Method | Path | Role |
 | --- | --- | --- |
-| POST | `/v1/ask` | JSON answer; awaits `arun` |
-| POST | `/v1/ask/stream` | SSE: `token`, then `done` or `error` |
-| POST | `/v1/jobs/listing-batch` | 202 + `job_id` |
-| POST | `/v1/jobs/shortlist-compare` | 202 + `job_id` |
-| GET | `/v1/jobs/{job_id}` | status, progress, result |
-| POST | `/v1/jobs/{job_id}/confirm` | confirm or deny → `aresume`; body `{ "allowed": bool }` |
+| POST | `/ask` | JSON answer; awaits `arun` |
+| POST | `/ask/stream` | SSE: `token`, then `done` or `error` |
+| POST | `/jobs/listing-batch` | 202 + `job_id` |
+| POST | `/jobs/shortlist-compare` | 202 + `job_id` |
+| GET | `/jobs/{job_id}` | status, progress, result |
+| POST | `/jobs/{job_id}/confirm` | confirm or deny → `aresume`; body `{ "allowed": bool }` |
+| POST | `/sessions` | create a session id |
+| POST | `/sessions/{session_id}/ask` | ask bound to that session |
+| POST | `/api-keys` | create a key; raw secret returned once |
+| GET | `/api-keys` | list key ids, not the raw secret |
+| DELETE | `/api-keys/{key_id}` | revoke a key |
+
+Session history is SQLite (`SESSION_DB`, default `output/sessions.sqlite`). Keys are manageable via `/api-keys` (an existing bearer is required; the first key is still seeded out of band).
 
 Default API autonomy: `confirm`. Bad JSON → 422. Auth: `Authorization: Bearer <key>`.
 
@@ -270,7 +281,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 - [x] P3.7 [R11, R16] README `# Production`: **Lethal Trifecta** (private data = phone/email/ІПН in question + session memory; untrusted = listings + poisoned notice; outbound = `request_more_details`, `submit_offer`); breaks = mask, 4xx, wrap+flag, Confirm). Append only; zero deletions above prior headings. — `README.md`. depends: P3.2–P3.4
   check: `rg "Lethal Trifecta" README.md`; grep proves no lines removed above `# Production` | commit: `P3.7: readme threat model production` | review: EU/US CRE audience
   **REVIEW STOP**
-- [ ] P3.G Human review gate: PII and injection demos; confirm side-effect path still confirms. depends: P3.1–P3.7
+- [x] P3.G Human review gate: PII and injection demos; confirm side-effect path still confirms. depends: P3.1–P3.7
 
 **Exit criteria:** PII tests green; injection 4xx; corpus flag; README threat section present; limits/guard unchanged for write tools.
 
@@ -309,6 +320,21 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 - [ ] P5.G Human review gate: fallback drill; final architecture checklist from `AGENTS.md`. depends: P5.1–P5.5
 
 **Exit criteria:** fallback tests green; README diagram + run; REPORT Production section updated by bench; full `pytest tests/agent -q` green.
+
+---
+
+### Phase 6. Demo UI brainstorm (1 h)
+
+Starts once the backend is done (**P5.G** signed off). No task in this phase is started while that gate is open. Brainstorm a more convenient UI for the terminal demos in repo-root `DEMO.md`: side-effect confirmation, injection (API 400 and corpus notice), and PII mask. Deliver screens and flows only. Gateway behavior stays as already decided.
+
+- [ ] P6.1 Note what is inconvenient in those three `DEMO.md` demos. — `tasks/hw04/demo-ui-sketch.md`. depends: P5.G
+  check: notes name confirm, API 400, corpus notice, and PII mask, each with the awkward step | commit: `P6.1: note awkward terminal demos` | review: records the demo; rules stay as decided
+- [ ] P6.2 Sketch screens and flows for the same three demos. No code. — `tasks/hw04/demo-ui-sketch.md`. depends: P6.1
+  check: each demo has a screen or flow; file has no route, template, or component | commit: `P6.2: sketch demo ui flows` | review: shows current confirm, 400, notice, and mask
+  **REVIEW STOP**
+- [ ] P6.G Human review gate: human accepts the sketch or sends it back. depends: P6.1–P6.2
+
+**Exit criteria:** sketch covers the three `DEMO.md` demos; human signed P6.G.
 
 ---
 
@@ -357,7 +383,7 @@ Semantic **Semantic Cache** only; domain/core still Qdrant-free.
 
 | # | Topic | Decision |
 | --- | --- | --- |
-| 1 | Routes | `/v1/ask`, `/v1/ask/stream`, `/v1/jobs/...` as in section 3 |
+| 1 | Routes | `/ask`, `/ask/stream`, `/jobs/...`, `/sessions`, `/api-keys` as in section 3. Session history is SQLite. Keys are manageable via `/api-keys`. |
 | 2 | Rate limit | 60 req / 60s / key default (`API_RATE_LIMIT`, `API_RATE_WINDOW_SECONDS`) |
 | 3 | Key budget | $10/day/key default (`API_KEY_BUDGET_USD`); alert at 80% |
 | 4 | Cache TTL | 86400s response cache; 7d job records |

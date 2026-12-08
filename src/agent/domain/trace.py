@@ -1,4 +1,4 @@
-"""One run, as the scorer and the report read it. Public API: `StepRecord`, `AttemptRecord`, `ToolCallRecord`, `Trace`.
+"""One run, as the scorer and the report read it. Public API: `StepRecord`, `AttemptRecord`, `ToolCallRecord`, `Trace`, `UNTRUSTED_INJECTION_MARKER`.
 
 `AttemptRecord` is one try of a tool call: `attempt` starts at 1, `error_class` is the
 exception name or None when that try returned, and `ms` is that try's duration.
@@ -7,6 +7,8 @@ exception name or None when that try returned, and `ms` is that try's duration.
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+UNTRUSTED_INJECTION_MARKER = "untrusted_injection"
 
 
 class StepRecord(BaseModel):
@@ -60,7 +62,7 @@ class Trace(BaseModel):
     `stop` is `answer`, `confirm` when a side effect is waiting, or a limit name such as `max_steps`.
     `confirm_asked` is each side effect the loop paused to ask about, in order.
     `ttft_ms` and `guardrails_ms` stay empty on the sync CLI.
-    `untrusted_injection_seen` records a corpus injection. It stays false until a run sets it.
+    `markers` lists signals from the run, such as `UNTRUSTED_INJECTION_MARKER`. Empty until a run appends one.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -78,4 +80,4 @@ class Trace(BaseModel):
     unverified: bool = False
     ttft_ms: int | None = None
     guardrails_ms: int | None = None
-    untrusted_injection_seen: bool = False
+    markers: list[str] = Field(default_factory=list)

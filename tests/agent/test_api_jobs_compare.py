@@ -38,10 +38,10 @@ def test_shortlist_progress_increments_per_property(monkeypatch):
 
     with TestClient(app) as client:
         asyncio.run(load_keys(app.state.redis, ["secret"]))
-        created = client.post("/v1/jobs/shortlist-compare", json=body, headers=headers)
+        created = client.post("/jobs/shortlist-compare", json=body, headers=headers)
         assert created.status_code == 202
         job_id = created.json()["job_id"]
-        record = client.get(f"/v1/jobs/{job_id}", headers=headers).json()
+        record = client.get(f"/jobs/{job_id}", headers=headers).json()
         assert record["status"] == "done"
         assert record["processed"] == 2
         assert record["kind"] == "shortlist-compare"

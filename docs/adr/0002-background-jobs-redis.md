@@ -16,4 +16,4 @@ Findings: [background jobs](../../tasks/hw04/findings/background-jobs.md).
 
 ## Consequences
 
-A process restart leaves a `running` or `needs_confirm` job in that status. The record is not resumed, because the in-memory session is gone and no worker polls Redis. `GET /v1/jobs/{id}` shows the stuck status until the TTL expires.
+A process restart leaves a `running` or `needs_confirm` job in that status. The record is not resumed, because the in-memory session is gone and no worker polls Redis. `GET /jobs/{id}` shows the stuck status until the TTL expires.

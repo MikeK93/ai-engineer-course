@@ -1,4 +1,4 @@
-"""POST /v1/ask. A repeated stateless question does not call the model again."""
+"""POST /ask. A repeated stateless question does not call the model again."""
 
 import asyncio
 
@@ -40,17 +40,17 @@ def test_ask_answers_and_cache_skips_the_model(monkeypatch):
 
     with TestClient(app) as client:
         asyncio.run(load_keys(app.state.redis, ["secret"]))
-        first = client.post("/v1/ask", json=body, headers=headers)
+        first = client.post("/ask", json=body, headers=headers)
         assert first.status_code == 200
         assert first.json()["answer"] == "The price is 2."
         assert first.json()["stop"] == "answer"
         assert fake.calls == 1
-        second = client.post("/v1/ask", json=body, headers=headers)
+        second = client.post("/ask", json=body, headers=headers)
         assert second.status_code == 200
         assert second.json()["answer"] == "The price is 2."
         assert fake.calls == 1
         remembered = client.post(
-            "/v1/ask",
+            "/ask",
             json={
                 "question": "What is the price?",
                 "session": {"history": [{"role": "user", "content": "earlier"}]},
@@ -59,3 +59,4 @@ def test_ask_answers_and_cache_skips_the_model(monkeypatch):
         )
         assert remembered.status_code == 200
         assert fake.calls == 2
+        assert client.post("/v1/ask", json=body, headers=headers).status_code == 404
