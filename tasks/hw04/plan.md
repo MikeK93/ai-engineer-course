@@ -265,7 +265,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: extend existing injection test asserts flag; `Guard.decide` unchanged for write tools | commit: `P3.4: corpus injection flag` | review: real submit_offer still reaches Guard
 - [x] P3.5 [R10, R11] Output check: SSE validator; finished answer non-empty when `stop=answer`. — `src/agent/core/output_check.py` or `app` helper, `tests/agent/test_output_check.py`. depends: P2.G, P1.18
   check: empty answer → error path | commit: `P3.5: output shape check` | review: no model in check
-- [ ] P3.6 [R10] Eval tasks: `api_injection_blocked` (HTTP 4xx) + `api_ask_ok` normal docs question; scorer or pytest harness. — `evals/agent_tasks.json`, `tests/agent/test_api_eval_tasks.py`. depends: P3.3
+- [x] P3.6 [R10] Eval tasks: `api_injection_blocked` (HTTP 4xx) + `api_ask_ok` normal docs question; scorer or pytest harness. — `evals/agent_tasks.json`, `tests/agent/test_api_eval_tasks.py`. depends: P3.3
   check: new tasks lint; tests pass offline | commit: `P3.6: api guardrail eval tasks` | review: deterministic, no live API in CI
 - [ ] P3.7 [R11, R16] README `# Production`: **Lethal Trifecta** (private data = phone/email/ІПН in question + session memory; untrusted = listings + poisoned notice; outbound = `request_more_details`, `submit_offer`); breaks = mask, 4xx, wrap+flag, Confirm). Append only; zero deletions above prior headings. — `README.md`. depends: P3.2–P3.4
   check: `rg "Lethal Trifecta" README.md`; grep proves no lines removed above `# Production` | commit: `P3.7: readme threat model production` | review: EU/US CRE audience

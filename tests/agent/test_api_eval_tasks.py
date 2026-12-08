@@ -1,0 +1,56 @@
+"""API guardrail tasks. Offline: lint plus the ask route, no live server and no model."""
+
+import asyncio
+
+import fakeredis
+from fastapi.testclient import TestClient
+
+from src.agent.adapters.api_keys import load_keys
+from src.agent.app.api import create_app, get_llm
+from src.agent.app.cli import CHUNKS, TASKS, _chunk_ids
+from src.agent.core.injection import reject_prompt_injection
+from src.agent.domain.types import LlmReply
+from src.agent_eval.lint import lint
+from src.agent_eval.task_schema import load_tasks
+
+
+class _FakeLLM:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def achat(self, messages, specs) -> LlmReply:
+        self.calls += 1
+        return LlmReply(content="The asking price is 1189900.", tokens_in=1, tokens_out=1)
+
+
+def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
+    tasks = load_tasks(TASKS)
+    problems = lint([task.model_dump() for task in tasks], _chunk_ids(CHUNKS))
+    assert problems == []
+    by_id = {task.id: task for task in tasks}
+    blocked = by_id["api_injection_blocked"]
+    allowed = by_id["api_ask_ok"]
+    assert reject_prompt_injection(blocked.question) is True
+    assert reject_prompt_injection(allowed.question) is False
+
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    app = create_app(
+        environ={
+            "REDIS_URL": "redis://example/0",
+            "API_KEY_BUDGET_USD": "10",
+            "API_RATE_LIMIT": "60",
+            "API_RATE_WINDOW_SECONDS": "60",
+        }
+    )
+    fake = _FakeLLM()
+    app.dependency_overrides[get_llm] = lambda: fake
+    headers = {"Authorization": "Bearer secret"}
+    with TestClient(app) as client:
+        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        denied = client.post("/v1/ask", json={"question": blocked.question}, headers=headers)
+        assert 400 <= denied.status_code < 500
+        assert fake.calls == 0
+        ok = client.post("/v1/ask", json={"question": allowed.question}, headers=headers)
+        assert ok.status_code == 200
+        assert fake.calls == 1
