@@ -240,6 +240,8 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   **REVIEW STOP**
 - [x] P2.8a Load bench API keys on the Redis client's event loop so the next ask can call Redis. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P2.8
   check: offline bench ask reaches Redis after `load_keys` | commit: `P2.8a: keep redis loop open` | review: no live model
+- [x] P2.8b Open the embedding cache so a search can run off the thread that opened it. — `src/rag/embed.py`, `tests/rag/test_retrieve.py`. depends: P2.8a
+  check: embedder cache lookup from a second thread does not raise | commit: `P2.8b: embed cache crosses threads` | review: no live model
 - [ ] P2.G Human review gate: human runs live `api-bench` once (paid) and a live `agent-eval` to confirm the baseline is still green; pastes the tag into notes. depends: P2.1–P2.8
 
 **Exit criteria:** offline bench tests green; REPORT contains before/after table; README states non-cacheable cases; agent-eval baseline green.
