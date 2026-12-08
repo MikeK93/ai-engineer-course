@@ -21,6 +21,7 @@ from src.agent.app.config import load_agent_config
 from src.agent.app.lifespan import lifespan
 from src.agent.app.schemas import AskRequest, AskResponse
 from src.agent.app.wiring import _latest_prompt, build_agent
+from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.loop import Session
 from src.agent.core.pii_mask import mask_pii
 from src.agent.domain.types import Message
@@ -40,7 +41,7 @@ def _bearer(request: Request) -> str | None:
 
 
 def _guard_question(question: str) -> str:
-    """Mask PII before the loop. The injection check arrives in P3.3."""
+    """Mask PII before the loop. Ask rejects a poisoned notice before `arun`."""
     return mask_pii(question)
 
 
@@ -191,6 +192,8 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
         admitted = await _admit(request)
         if isinstance(admitted, JSONResponse):
             return admitted
+        if reject_prompt_injection(question):
+            return JSONResponse({"error": "prompt injection"}, status_code=400)
         digest = admitted
         env = request.app.state.env
         redis = request.app.state.redis

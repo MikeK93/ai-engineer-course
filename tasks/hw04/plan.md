@@ -257,7 +257,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
   check: API ask with email returns trace/log without raw email | commit: `P3.2: mask before arun and trace` | review: session memory path considered
 - [x] P3.3 [R10] `reject_prompt_injection(question)` → 4xx before loop; pattern case from poisoned HTML notice. — `src/agent/core/injection.py`, `tests/agent/test_injection_api.py`. depends: P2.G
   check: attacker pattern rejected and a benign CRE question is not; HTTP 4xx is P3.3a's check | commit: `P3.3: input injection 4xx` | review: loop not started on block
-- [ ] P3.3a Call `reject_prompt_injection` before the loop and return 4xx on reject. A benign CRE question still returns 200. The loop does not start on a block. — `src/agent/app/api.py`, `tests/agent/test_injection_api.py`. depends: P3.3
+- [x] P3.3a Call `reject_prompt_injection` before the loop and return 4xx on reject. A benign CRE question still returns 200. The loop does not start on a block. — `src/agent/app/api.py`, `tests/agent/test_injection_api.py`. depends: P3.3
   check: attacker message → 4xx; benign CRE question → 200 | commit: `P3.3a: injection 4xx on ask` | review: loop not started on block
 - [ ] P3.4 [R10] When `search_corpus` returns investor-notice injection chunk: keep `wrap_untrusted`; set trace flag `untrusted_injection_seen` (or equivalent). — `src/agent/core/loop.py`, `tests/agent/test_injection.py`. depends: P3.3
   check: extend existing injection test asserts flag; `Guard.decide` unchanged for write tools | commit: `P3.4: corpus injection flag` | review: real submit_offer still reaches Guard
