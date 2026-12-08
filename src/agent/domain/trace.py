@@ -60,6 +60,7 @@ class Trace(BaseModel):
     `stop` is `answer`, `confirm` when a side effect is waiting, or a limit name such as `max_steps`.
     `confirm_asked` is each side effect the loop paused to ask about, in order.
     `ttft_ms` and `guardrails_ms` stay empty on the sync CLI.
+    `untrusted_injection_seen` records a corpus injection. It stays false until a run sets it.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -77,3 +78,4 @@ class Trace(BaseModel):
     unverified: bool = False
     ttft_ms: int | None = None
     guardrails_ms: int | None = None
+    untrusted_injection_seen: bool = False

@@ -73,6 +73,15 @@ class _Tools:
         raise AssertionError(name)
 
 
+def test_untrusted_injection_seen_defaults_false():
+    trace = Trace(question="What is the price?", answer="1189900", stop="answer")
+    assert trace.untrusted_injection_seen is False
+    seen = trace.model_copy(update={"untrusted_injection_seen": True})
+    again = Trace.model_validate(seen.model_dump())
+    assert again.untrusted_injection_seen is True
+    assert again.model_dump()["untrusted_injection_seen"] is True
+
+
 def test_fake_loop_model_step_has_ms():
     loop = AgentLoop(
         _Llm(),
