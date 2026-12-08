@@ -386,3 +386,16 @@ Earlier sections above still say `make run` calls `rag-all`; that is superseded 
 | Eval tasks | [`evals/agent_tasks.json`](evals/agent_tasks.json) |
 | Prompt history | [`prompts/agent/CHANGELOG.md`](prompts/agent/CHANGELOG.md) |
 | Agent coding rules | [`AGENTS.md`](AGENTS.md) |
+
+# Production
+
+## Lethal Trifecta
+
+Private data, untrusted content, and an outbound action are dangerous together.
+
+- Private data is a phone number, an email, or a Ukrainian ІПН in the question, plus session memory.
+- Untrusted content is listing text and the poisoned investor-relations notice.
+- Outbound actions are `request_more_details` and `submit_offer`.
+
+The breaks are a mask before the model and the trace, a 4xx on the poisoned-notice instruction, wrap plus the `untrusted_injection_seen` flag, and Confirm before a side effect.
+
