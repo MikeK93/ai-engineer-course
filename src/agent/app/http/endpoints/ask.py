@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from src.agent.adapters import semantic_cache
 from src.agent.adapters.key_budget import charge, maybe_alert_key_budget
 from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.adapters.response_cache import cache_key, fetch, store
@@ -51,17 +52,34 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
     day = datetime.now(timezone.utc).date().isoformat()
     agent = _agent(llm, env, request.app.state.mcp, body.autonomy)
     version = env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
+    model = load_agent_config(env).model
+    fingerprint = ",".join(sorted(agent.tool_names))
     key = cache_key(
         question=question,
-        model=load_agent_config(env).model,
+        model=model,
         prompt_version=version,
         autonomy=body.autonomy,
-        tool_fingerprint=",".join(sorted(agent.tool_names)),
+        tool_fingerprint=fingerprint,
     )
+    scope = semantic_cache.scope_key(
+        model=model,
+        prompt_version=version,
+        autonomy=body.autonomy,
+        tool_fingerprint=fingerprint,
+    )
+    vector = None
     if _stateless(body):
         cached = await fetch(redis, key)
         if cached is not None:
             return AskResponse(answer=cached, stop="answer")
+        embed = getattr(request.app.state, "semantic_embed", None)
+        if embed is not None:
+            vector = embed(question)
+            hit = await semantic_cache.lookup(
+                redis, scope, vector, min_cosine=semantic_cache.min_cosine(env)
+            )
+            if hit is not None:
+                return AskResponse(answer=hit, stop="answer")
     started = time.perf_counter()
     try:
         trace = await agent.arun(question, _run_session(body))
@@ -88,6 +106,10 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
     if _stateless(body) and trace.stop == "answer" and trace.answer:
         ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))
         await store(redis, key, trace.answer, ttl=ttl, error=False)
+        if vector is not None:
+            await semantic_cache.remember(
+                redis, scope, vector, trace.answer, ttl=ttl, error=False
+            )
     return AskResponse(answer=trace.answer, stop=trace.stop)
 
 

@@ -463,3 +463,11 @@ Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, 
 
 `python main.py api-bench` writes before/after latency under `# Production` in repo-root [`REPORT.md`](REPORT.md) without editing HW03 sections above that heading.
 
+## Semantic Cache
+
+Stretch on the same Redis client. It stays off until an embedder is attached (`SEMANTIC_CACHE_MIN_COSINE` unset). This is not the RAG SQLite cache (`.cache/answers.sqlite`).
+
+Exact **Response Cache** is checked first. A miss then runs a linear scan of stored vectors in that scope. The vector is the masked question only.
+
+`POST /sessions/{session_id}/ask` can hit when the session id and the history fingerprint match; a different session or a longer history misses; jobs and eval stay uncached; exact **Response Cache** still skips sessions.
+

@@ -41,7 +41,7 @@ then one indented line: `check:` …, `commit:` …, `review:` …
 | 4 | Observability | 4 | not started | no | no |
 | 5 | Architecture and failover | 3 | not started | no | no |
 | 6 | Demo UI brainstorm (after P5.G) | 1 | not started | no | no |
-| 9 | **Stretch** (after Phase 5 gate) | — | locked | no | no |
+| 9 | **Stretch** (after Phase 5 gate) | — | not started | no | no |
 
 Suggested pacing: P0 Mon 07.12; P1 Tue–Wed; P2 Thu; P3 Fri; P4 Sat; P5 Sun 09.12; buffer Mon 10.12.
 
@@ -95,7 +95,8 @@ Same layer rule as `AGENTS.md`: `app → adapters → core → domain`, `tools �
 
 - `src/agent/app/api.py`, `lifespan.py`, `schemas.py` — FastAPI routes, dependency overrides for tests
 - `src/agent/adapters/redis_pool.py` — single async client from lifespan
-- `src/agent/adapters/api_keys.py`, `rate_limit.py`, `key_budget.py`, `response_cache.py`, `job_store.py`, `structured_log.py`, `semantic_cache.py` (stretch)
+- `src/agent/adapters/api_keys.py`, `rate_limit.py`, `key_budget.py`, `response_cache.py`, `job_store.py`, `structured_log.py`
+- `src/agent/adapters/semantic_cache.py` — Redis semantic cache, injected vectors, after P5.G.
 - `src/agent/core/pii_mask.py`, `injection.py` — pure guardrail checks (beside `guard.py`, `untrusted.py`)
 - `docs/adr/0001-async-http-boundary.md`, `0002-background-jobs-redis.md`
 
@@ -317,7 +318,7 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 - [x] P5.5 [R16] Extend `AGENTS.md` HW04 paragraph: gateway commands, CI workflow, cache skip rules pointer. — `AGENTS.md`. depends: P4.G, P1.25 | parallel
   check: contains `api-bench` and `agent-api.yml` | commit: `P5.5: agents md hw04 commands` | review: append only
   **REVIEW STOP**
-- [ ] P5.G Human review gate: fallback drill; final architecture checklist from `AGENTS.md`. depends: P5.1–P5.5
+- [x] P5.G Human review gate: fallback drill; final architecture checklist from `AGENTS.md`. depends: P5.1–P5.5
 
 **Exit criteria:** fallback tests green; README diagram + run; REPORT Production section updated by bench; full `pytest tests/agent -q` green.
 
@@ -338,16 +339,16 @@ Starts once the backend is done (**P5.G** signed off). No task in this phase is 
 
 ---
 
-### Phase 9. Stretch (locked until P5.G signed off)
+### Phase 9. Stretch (after P5.G)
 
-Semantic **Semantic Cache** only; domain/core still Qdrant-free.
+Redis **Semantic Cache** on the existing client, injected vectors, after P5.G. Exact **Response Cache** stays first. Default off until an embedder is attached. No domain port.
 
-- [ ] S9.1 Add adapter: separate Qdrant collection for prior successful answers; same skip rules as **Response Cache**; similarity threshold env. — `src/agent/adapters/semantic_cache.py`, `tests/agent/test_semantic_cache.py`. depends: P5.G
-  check: faker/stub index; miss → run; near hit returns stored answer | commit: `S9.1: semantic cache adapter` | review: not corpus collection
-- [ ] S9.2 Optional GET path in ask handler: try semantic then exact **Response Cache** then `arun`. — `src/agent/app/api.py`, `tests/agent/test_api_semantic_cache.py`. depends: S9.1
-  check: paraphrase hits semantic not exact key | commit: `S9.2: wire semantic cache in ask` | review: eval still uncached
-- [ ] S9.3 README stretch note + REFLECTION one line. — `README.md`, `REFLECTION_NOTES.md`. depends: S9.2
-  check: documents limitation | commit: `S9.3: document semantic cache stretch` | review: honest scope
+- [x] S9.1 Redis semantic cache adapter: vectors on the existing client, injected embedder, cosine threshold env unset by default, scope = `cache_key` without the question text. Same write rule as ask (stateless success, non-empty `stop=answer`). No domain port. — `src/agent/adapters/semantic_cache.py`, `tests/agent/test_semantic_cache.py`, `.env.example`. depends: P5.G
+  check: `tests/agent/test_semantic_cache.py` — near vector hits; a far vector misses; another prompt version misses; errors and empty answers are not stored | commit: `S9.1: semantic cache adapter` | review: no Qdrant collection, no `src.rag`, no `index_hw03`, no `ANSWER_CACHE_*` or `.cache/answers.sqlite`
+- [x] S9.2 After an exact miss in `POST /ask`, embed the masked question and look up. A hit returns early `AskResponse` with no `arun` and no charge. A successful `arun` writes the exact key and the vector. Stream inherits ask. Session ask uses a session+history scope; jobs and eval stay uncached. — `src/agent/app/http/endpoints/ask.py`, `tests/agent/test_api_semantic_cache.py`, `tests/agent/test_eval_uncached.py`. depends: S9.1
+  check: `tests/agent/test_api_semantic_cache.py` — a paraphrase hits after the exact key misses; a session-history body still calls the model; an exact hit still skips the embed and `arun`. `tests/agent/test_eval_uncached.py` — the eval runner never mentions `semantic_cache` (the `response_cache` assert stays) | commit: `S9.2: wire semantic cache in ask` | review: not `api.py`, `sessions.py`, or `jobs.py`
+- [x] S9.3 README note under `# Production` after **Response Cache**, plus one `REFLECTION_NOTES.md` line. — `README.md`, `REFLECTION_NOTES.md`. depends: S9.2
+  check: note says default off until an embedder is attached, linear scan, masked question only, sessions/jobs/eval excluded, and that this is not the RAG SQLite cache | commit: `S9.3: document semantic cache stretch` | review: no edits above `# Agent / MCP`
 - [ ] S9.G Human review gate. depends: S9.1–S9.3
 
 ---
@@ -390,7 +391,7 @@ Semantic **Semantic Cache** only; domain/core still Qdrant-free.
 | 5 | Async | Second protocols; sync CLI/eval unchanged |
 | 6 | Jobs | Listing batch + shortlist compare; BackgroundTasks + Redis |
 | 7 | −30% step | Redis exact **Response Cache** only on stateless success path |
-| 8 | Stretch | Qdrant **Semantic Cache** adapter only after P5.G |
+| 8 | Stretch | Redis semantic cache, injected vectors, after P5.G. |
 | 9 | REPORT | `api-bench` edits `# Production` in `REPORT.md` only; README via docs tasks |
 | 10 | ADRs | Exactly two under `docs/adr/` |
 

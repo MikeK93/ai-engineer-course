@@ -8,11 +8,14 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from src.agent.adapters import semantic_cache
 from src.agent.adapters.key_budget import charge
 from src.agent.adapters.structured_log import AdmitContext, log_request
+from src.agent.app.config import load_agent_config
 from src.agent.app.http.utils.deps import _admit, _agent, _guard_question, get_llm
 from src.agent.app.http.utils.sse import _playback
 from src.agent.app.schemas import AskRequest
+from src.agent.app.wiring import _latest_prompt
 from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.loop import Session
 from src.agent.domain.types import Message
@@ -106,6 +109,30 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
     day = datetime.now(timezone.utc).date().isoformat()
     agent = _agent(llm, env, request.app.state.mcp, body.autonomy)
+    version = env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
+    scope = semantic_cache.scope_key(
+        model=load_agent_config(env).model,
+        prompt_version=version,
+        autonomy=body.autonomy,
+        tool_fingerprint=",".join(sorted(agent.tool_names)),
+        session_id=session_id,
+        history_fingerprint="\n".join(f"{role}\n{content}" for role, content in prior),
+    )
+    embed = getattr(request.app.state, "semantic_embed", None)
+    vector = None
+    if embed is not None:
+        vector = embed(question)
+        hit = await semantic_cache.lookup(
+            redis, scope, vector, min_cosine=semantic_cache.min_cosine(env)
+        )
+        if hit is not None:
+            store.append_exchange(session_id, question, hit)
+
+            async def hit_chunks():
+                for line in _playback("answer", hit):
+                    yield line
+
+            return StreamingResponse(hit_chunks(), media_type="text/event-stream")
     started = time.perf_counter()
     trace = await agent.arun(question, Session(history=_history_messages(prior)))
     e2e_ms = (time.perf_counter() - started) * 1000
@@ -123,6 +150,11 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
     saved = _stored_answer(trace, agent.pending)
     if saved is not None:
         store.append_exchange(session_id, question, saved)
+    if vector is not None and trace.stop == "answer" and trace.answer:
+        ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))
+        await semantic_cache.remember(
+            redis, scope, vector, trace.answer, ttl=ttl, error=False
+        )
 
     async def chunks():
         for line in _playback(trace.stop, trace.answer):

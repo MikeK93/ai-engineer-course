@@ -19,6 +19,7 @@ class _Task:
 def test_eval_runner_never_calls_the_response_cache(monkeypatch):
     source = inspect.getsource(runner)
     assert "response_cache" not in source
+    assert "semantic_cache" not in source
     assert "cache_key" not in source
 
     def boom(*_args, **_kwargs):
