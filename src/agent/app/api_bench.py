@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.api_bench_report import cache_section
+from src.agent.app.api_bench_report import cache_section, merge_production_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import Trace
 
@@ -61,7 +61,15 @@ class _Calls:
         return await self._inner.achat(messages, specs)
 
 
-def run_api_bench(*, questions: tuple[str, ...], llm, tag: str, runs_dir: Path, results_dir: Path) -> None:
+def run_api_bench(
+    *,
+    questions: tuple[str, ...],
+    llm,
+    tag: str,
+    runs_dir: Path,
+    results_dir: Path,
+    repo_report: Path | None = None,
+) -> None:
     """Ask each question with the cache cold, then again with it warm."""
     app = create_app(
         environ={
@@ -116,11 +124,16 @@ def run_api_bench(*, questions: tuple[str, ...], llm, tag: str, runs_dir: Path, 
     lines.extend(["", format_summary(summarize(kept))])
     off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
     on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
+    section = ""
     if off and on:
-        lines.extend(["", cache_section(off, on)])
+        section = cache_section(off, on)
+        lines.extend(["", section])
     out = results_dir / tag
     out.mkdir(parents=True, exist_ok=True)
     (out / "REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if section and repo_report is not None:
+        prior = repo_report.read_text(encoding="utf-8") if repo_report.is_file() else ""
+        repo_report.write_text(merge_production_section(prior, section), encoding="utf-8")
 
 
 def _percentile(values: list[int], pct: float) -> int | None:

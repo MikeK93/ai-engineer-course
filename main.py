@@ -245,6 +245,7 @@ def cmd_api_bench(args):
         tag=args.tag or default_tag(),
         runs_dir=Path("evals/runs"),
         results_dir=Path("results"),
+        repo_report=Path("REPORT.md"),
     )
 
 

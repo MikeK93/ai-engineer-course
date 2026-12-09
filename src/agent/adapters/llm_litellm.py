@@ -4,6 +4,7 @@ Does not import core. Tool-call arguments stay the raw string the provider sent.
 `usd_cost` is USD for one call: token counts times the USD-per-million prices.
 """
 
+import asyncio
 import inspect
 import json
 from collections.abc import AsyncIterator, Callable
@@ -14,6 +15,10 @@ import litellm
 from src.agent.domain.types import LlmReply, Message, ToolCall
 
 litellm.suppress_debug_info = True
+
+
+class LlmUnavailable(Exception):
+    """Primary and fallback models could not complete the request."""
 
 
 def usd_cost(tokens_in: int, tokens_out: int, price_in: float, price_out: float) -> float:
@@ -29,12 +34,14 @@ class LiteLlm:
         model: str,
         *,
         api_key: str | None = None,
+        fallback_model: str | None = None,
         complete: Callable[..., Any] | None = None,
         acomplete: Callable[..., Any] | None = None,
         stream: Callable[..., Any] | None = None,
         timeout: float = 60,
     ) -> None:
         self._model = model
+        self._fallback_model = (fallback_model or "").strip() or None
         self._api_key = api_key
         self._complete = complete or litellm.completion
         self._acomplete = acomplete or litellm.acompletion
@@ -43,11 +50,11 @@ class LiteLlm:
 
     def chat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
         """One completion. `specs` are OpenAI function specs. An empty list sends no tools."""
-        return _reply(self._complete(**self._kwargs(messages, specs)))
+        return _reply(_sync_complete(self, messages, specs))
 
     async def achat(self, messages: list[Message], specs: list[dict[str, Any]]) -> LlmReply:
         """One async completion. Uses `acomplete`, not `complete`."""
-        return _reply(await self._acomplete(**self._kwargs(messages, specs)))
+        return _reply(await _async_complete(self, messages, specs))
 
     async def astream(
         self, messages: list[Message], specs: list[dict[str, Any]]
@@ -89,6 +96,61 @@ class LiteLlm:
             kwargs["tools"] = specs
             kwargs["tool_choice"] = "auto"
         return kwargs
+
+
+def _retryable_llm_error(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    code = getattr(exc, "status_code", None)
+    if code is None:
+        code = getattr(exc, "code", None)
+    try:
+        return code is not None and int(code) >= 500
+    except (TypeError, ValueError):
+        return False
+
+
+def _models(llm: LiteLlm) -> list[str]:
+    models = [llm._model]
+    if llm._fallback_model:
+        models.append(llm._fallback_model)
+    return models
+
+
+def _finish_llm_errors(last_exc: BaseException | None) -> None:
+    if last_exc is not None and _retryable_llm_error(last_exc):
+        raise LlmUnavailable from last_exc
+    if last_exc is not None:
+        raise last_exc
+    raise LlmUnavailable
+
+
+def _sync_complete(llm: LiteLlm, messages: list[Message], specs: list[dict[str, Any]]) -> Any:
+    last_exc: BaseException | None = None
+    for index, model in enumerate(_models(llm)):
+        kwargs = llm._kwargs(messages, specs)
+        kwargs["model"] = model
+        try:
+            return llm._complete(**kwargs)
+        except BaseException as exc:
+            last_exc = exc
+            if not _retryable_llm_error(exc) or index == len(_models(llm)) - 1:
+                break
+    _finish_llm_errors(last_exc)
+
+
+async def _async_complete(llm: LiteLlm, messages: list[Message], specs: list[dict[str, Any]]) -> Any:
+    last_exc: BaseException | None = None
+    for index, model in enumerate(_models(llm)):
+        kwargs = llm._kwargs(messages, specs)
+        kwargs["model"] = model
+        try:
+            return await llm._acomplete(**kwargs)
+        except BaseException as exc:
+            last_exc = exc
+            if not _retryable_llm_error(exc) or index == len(_models(llm)) - 1:
+                break
+    _finish_llm_errors(last_exc)
 
 
 def _message(item: Message) -> dict[str, Any]:

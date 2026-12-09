@@ -21,7 +21,8 @@ async def lifespan(app) -> AsyncIterator[None]:
     url = (env.get("MCP_URL") or "").strip()
     app.state.mcp = open_mcp_http(url) if url else None
     cfg = load_agent_config(env)
-    app.state.llm = LiteLlm(model=cfg.model, api_key=cfg.api_key)
+    fallback = (env.get("LLM_FALLBACK_MODEL") or "").strip() or None
+    app.state.llm = LiteLlm(model=cfg.model, api_key=cfg.api_key, fallback_model=fallback)
     try:
         yield
     finally:

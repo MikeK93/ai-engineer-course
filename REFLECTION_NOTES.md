@@ -308,4 +308,9 @@ Remove-Item Env:AGENT_MAX_STEPS -ErrorAction SilentlyContinue; $env:AGENT_CALCUL
 - P8.11 | asked: README CLI names + report links under Agent/MCP | agent: added agent-lint/agent-report, FAULTS= example, Links table (first/final/summary/tasks/CHANGELOG/AGENTS/REPORT) | rewritten: | verified: plan python assert over `# Agent / MCP` split
 - P2.G | asked: paste the live api-bench and agent-eval tags | agent: api-bench-20261207T185953Z, agent-eval 20261208T112955Z | rewritten: | verified: results/api-bench-20261207T185953Z/REPORT.md and evals/runs/20261208T112955Z
 - P4.G (hw04) | asked: human review observability — golden signals, /metrics, budget alert | agent: human approved Phase 4; committed golden signals logging, metrics snapshot, key_budget_warning at 80%, README runbook | rewritten: | verified: pytest tests/agent/test_golden_signals.py tests/agent/test_api_metrics.py tests/agent/test_key_budget_alert.py -q
+- P5.1 (hw04) | asked: LLM fallback on timeout/5xx | agent: `LlmUnavailable`; one try on `LLM_FALLBACK_MODEL` in `LiteLlm` | rewritten: | verified: pytest tests/agent/test_llm_fallback.py -q
+- P5.2 (hw04) | asked: map outage to 503 JSON and SSE error | agent: catch in `ask.py`; cache hit before `arun` unchanged | rewritten: | verified: pytest tests/agent/test_api_fallback.py -q
+- P5.3 (hw04) | asked: README Production architecture diagram and cache skip list | agent: mermaid + layer table + `docker compose up` + cache bullets | rewritten: | verified: manual grep mermaid in README
+- P5.4 (hw04) | asked: api-bench updates only `# Production` in REPORT.md | agent: `merge_production_section`; `cmd_api_bench` passes `REPORT.md` | rewritten: | verified: pytest tests/agent/test_api_bench_report.py -q
+- P5.5 (hw04) | asked: AGENTS.md HW04 gateway paragraph | agent: api, api-bench, agent-api.yml, cache pointer | rewritten: | verified: grep `api-bench` and `agent-api.yml` AGENTS.md
 

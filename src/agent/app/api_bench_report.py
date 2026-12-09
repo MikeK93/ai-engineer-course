@@ -24,3 +24,13 @@ def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
         f"| after | {sum(after_ms) / len(after_ms):.1f} |\n\n"
         f"Improvement: {gain:.0%}.\n"
     )
+
+
+def merge_production_section(existing: str, production: str) -> str:
+    """Replace from `# Production` down. Lines above the heading stay unchanged."""
+    marker = "# Production"
+    idx = existing.find(marker)
+    if idx < 0:
+        return existing.rstrip() + "\n\n" + production
+    prefix = existing[:idx].rstrip()
+    return prefix + "\n\n" + production

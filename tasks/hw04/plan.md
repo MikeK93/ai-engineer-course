@@ -306,15 +306,15 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 ### Phase 5. Architecture and failover (3 h)
 
-- [ ] P5.1 [R15] `LiteLlm` fallback: on timeout or 5xx try `LLM_FALLBACK_MODEL` once; else raise typed `LlmUnavailable`. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_fallback.py`. depends: P4.G
+- [x] P5.1 [R15] `LiteLlm` fallback: on timeout or 5xx try `LLM_FALLBACK_MODEL` once; else raise typed `LlmUnavailable`. — `src/agent/adapters/llm_litellm.py`, `tests/agent/test_llm_fallback.py`. depends: P4.G
   check: primary fails → fallback called once; double fail → unavailable | commit: `P5.1: llm fallback adapter` | review: sync `chat` may share helper
-- [ ] P5.2 [R15] Map unavailable to HTTP 503 JSON and SSE `error` event; never bare 500. — `src/agent/app/api.py`, `tests/agent/test_api_fallback.py`. depends: P5.1
+- [x] P5.2 [R15] Map unavailable to HTTP 503 JSON and SSE `error` event; never bare 500. — `src/agent/app/api.py`, `tests/agent/test_api_fallback.py`. depends: P5.1
   check: forced primary failure → 503 body or SSE error | commit: `P5.2: gateway 503 on llm outage` | review: cached answer still served if hit
-- [ ] P5.3 [R14, R16] README `# Production`: Mermaid (retrieval / reasoning / memory / gateway / failover), one-command compose, and the **Response Cache** skip list. — `README.md`. depends: P4.G, P1.24
+- [x] P5.3 [R14, R16] README `# Production`: Mermaid (retrieval / reasoning / memory / gateway / failover), one-command compose, and the **Response Cache** skip list. — `README.md`. depends: P4.G, P1.24
   check: mermaid block renders; `docker compose up` documented | commit: `P5.3: readme architecture diagram` | review: matches real dirs not `src/gateway`
-- [ ] P5.4 [R16, R8] `api-bench` refreshes only `# Production` section in repo-root `REPORT.md` (not README); does not edit lines above `# Production`. — `src/agent/app/api_bench_report.py`, `tests/agent/test_api_bench_report.py`. depends: P4.G, P2.7
+- [x] P5.4 [R16, R8] `api-bench` refreshes only `# Production` section in repo-root `REPORT.md` (not README); does not edit lines above `# Production`. — `src/agent/app/api_bench_report.py`, `tests/agent/test_api_bench_report.py`. depends: P4.G, P2.7
   check: test fixtures prove markers respected | commit: `P5.4: api-bench report production section` | review: separate from `agent-report`
-- [ ] P5.5 [R16] Extend `AGENTS.md` HW04 paragraph: gateway commands, CI workflow, cache skip rules pointer. — `AGENTS.md`. depends: P4.G, P1.25 | parallel
+- [x] P5.5 [R16] Extend `AGENTS.md` HW04 paragraph: gateway commands, CI workflow, cache skip rules pointer. — `AGENTS.md`. depends: P4.G, P1.25 | parallel
   check: contains `api-bench` and `agent-api.yml` | commit: `P5.5: agents md hw04 commands` | review: append only
   **REVIEW STOP**
 - [ ] P5.G Human review gate: fallback drill; final architecture checklist from `AGENTS.md`. depends: P5.1–P5.5

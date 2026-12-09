@@ -1,6 +1,6 @@
 """Response-cache before/after on fixture timings. No live model."""
 
-from src.agent.app.api_bench_report import cache_section, improvement
+from src.agent.app.api_bench_report import cache_section, improvement, merge_production_section
 
 
 def test_fixture_summaries_improve_by_at_least_30_percent():
@@ -10,3 +10,13 @@ def test_fixture_summaries_improve_by_at_least_30_percent():
     text = cache_section(before, after)
     assert text.startswith("# Production")
     assert "40%" in text
+
+
+def test_merge_production_section_keeps_prefix():
+    existing = "# HW03\n\nkeep this paragraph.\n\n# Production\n\n## Old\n\nstale\n"
+    fresh = "# Production\n\n## Response Cache\n\nnew bench\n"
+    merged = merge_production_section(existing, fresh)
+    assert merged.startswith("# HW03\n\nkeep this paragraph.")
+    assert "stale" not in merged
+    assert "new bench" in merged
+    assert merged.count("# Production") == 1

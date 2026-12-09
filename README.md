@@ -411,3 +411,55 @@ Tail gateway logs and grep for `key_budget_warning` (or `"alert":"key_budget_war
 
 **What to do:** raise `API_KEY_BUDGET_USD` for that deployment, revoke the key with `DELETE /api-keys/{key_id}` and issue a new one, or pause traffic until the UTC calendar day rolls over and the Redis `budget:*` counter resets.
 
+## Architecture
+
+Gateway (`src/agent/app/`) sits at the edge. Domain and core stay free of FastAPI, Redis, and `litellm`. Adapters hold Redis, auth, cache, logging, and the LiteLLM client. MCP corpus search is a separate deployable (`src/corpus_mcp/`).
+
+```mermaid
+flowchart LR
+  Client --> Gateway
+  Gateway --> Guardrails
+  Guardrails --> Loop
+  Loop --> Guard
+  Loop --> Tools
+  Tools --> MCP
+  Tools --> Memory
+  Loop --> LLM
+  LLM --> Fallback
+  Gateway --> Redis
+  Gateway --> Trace
+```
+
+| Layer | Path | Role |
+| --- | --- | --- |
+| Gateway | `src/agent/app/api.py`, `http/endpoints/` | Bearer auth, rate limit, budget, response cache, jobs, SSE |
+| Guardrails | `src/agent/core/pii_mask.py`, `injection.py` | Mask PII; block injection before the loop |
+| Agent loop | `src/agent/core/loop.py`, `guard.py` | `arun` / `aresume`; confirm side effects |
+| Retrieval | `src/corpus_mcp/`, `src/agent/adapters/mcp_client.py` | `search_corpus` over HTTP MCP |
+| Memory | `src/agent/adapters/json_memory_store.py` | Session SQLite + remember facts |
+| Failover | `src/agent/adapters/llm_litellm.py` | Primary model, then `LLM_FALLBACK_MODEL` once |
+
+## Run stack
+
+Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, and MCP HTTP:
+
+```bash
+docker compose up --build
+```
+
+The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Local dev without Docker: `make api` plus Redis on `REDIS_URL`.
+
+## Response Cache
+
+Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, non-empty answer). Key includes normalized question, model, prompt version, autonomy, and tool fingerprint.
+
+**Do not cache:**
+
+- Requests with session history or a bound `session_id`
+- Non-`answer` stops (confirm, max steps, errors)
+- Empty answers or answers stored after tool errors
+- `agent-eval` and other eval runners (they never read the cache)
+- Any response while the daily key budget or rate limit already denied the call
+
+`python main.py api-bench` writes before/after latency under `# Production` in repo-root [`REPORT.md`](REPORT.md) without editing HW03 sections above that heading.
+

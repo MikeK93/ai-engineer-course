@@ -8,11 +8,12 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.agent.adapters.key_budget import charge, maybe_alert_key_budget
+from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.adapters.response_cache import cache_key, fetch, store
 from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.config import load_agent_config
 from src.agent.app.http.utils.deps import _admit, _agent, _guard_question, get_llm
-from src.agent.app.http.utils.sse import _playback
+from src.agent.app.http.utils.sse import _playback, _sse
 from src.agent.app.schemas import AskRequest, AskResponse
 from src.agent.app.wiring import _latest_prompt
 from src.agent.core.injection import reject_prompt_injection
@@ -62,7 +63,10 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         if cached is not None:
             return AskResponse(answer=cached, stop="answer")
     started = time.perf_counter()
-    trace = await agent.arun(question, _run_session(body))
+    try:
+        trace = await agent.arun(question, _run_session(body))
+    except LlmUnavailable:
+        return JSONResponse({"error": "llm unavailable"}, status_code=503)
     e2e_ms = (time.perf_counter() - started) * 1000
     budget = await charge(redis, digest, trace.usd, cap_usd=cap, day=day)
     trace_id = uuid.uuid4().hex
@@ -91,6 +95,11 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
 async def ask_stream(body: AskRequest, request: Request, llm=Depends(get_llm)):
     result = await ask(body, request, llm)
     if isinstance(result, JSONResponse):
+        if result.status_code == 503:
+            async def error_chunks():
+                yield _sse("error", {"stop": "unavailable", "answer": None})
+
+            return StreamingResponse(error_chunks(), media_type="text/event-stream", status_code=503)
         return result
 
     async def chunks():
