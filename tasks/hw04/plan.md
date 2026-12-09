@@ -289,16 +289,16 @@ Learn first: `tasks/hw04/findings/async-surface.md`, `background-jobs.md`; skim 
 
 ### Phase 4. Observability (4 h)
 
-- [ ] P4.1 [R12] Log **Golden Signals** per request: latency (e2e, ttft), traffic (1), errors (429, guard blocks, provider errors), saturation (rate limit headroom, budget used). — `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P3.G
+- [x] P4.1 [R12] Log **Golden Signals** per request: latency (e2e, ttft), traffic (1), errors (429, guard blocks, provider errors), saturation (rate limit headroom, budget used). — `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P3.G
   check: fields present on success and 429 | commit: `P4.1: golden signals log fields` | review: defer OTel/Langfuse
-- [ ] P4.2 [R12] Optional `GET /v1/metrics` JSON snapshot (in-process counters) for local demos; not required in CI. — `src/agent/app/api.py`, `tests/agent/test_api_metrics.py`. depends: P4.1
+- [x] P4.2 [R12] Optional `GET /v1/metrics` JSON snapshot (in-process counters) for local demos; not required in CI. — `src/agent/app/api.py`, `tests/agent/test_api_metrics.py`. depends: P4.1
   check: endpoint returns four signal groups | commit: `P4.2: metrics snapshot route` | review: YAGNI — keep handler small
-- [ ] P4.3 [R13] Alert: when key budget ≥80%, emit dedicated structured log line `alert=key_budget_warning`; test asserts line. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget_alert.py`. depends: P4.1, P1.13
+- [x] P4.3 [R13] Alert: when key budget ≥80%, emit dedicated structured log line `alert=key_budget_warning`; test asserts line. — `src/agent/adapters/key_budget.py`, `tests/agent/test_key_budget_alert.py`. depends: P4.1, P1.13
   check: threshold triggers exactly one alert line per request over threshold | commit: `P4.3: key budget 80 percent alert` | review: README action in P5
-- [ ] P4.4 [R13, R16] README alert subsection: condition, who acts, raise cap or disable key. — `README.md` under `# Production`. depends: P4.3
+- [x] P4.4 [R13, R16] README alert subsection: condition, who acts, raise cap or disable key. — `README.md` under `# Production`. depends: P4.3
   check: manual read | commit: `P4.4: readme alert runbook` | review: matches log shape
   **REVIEW STOP**
-- [ ] P4.G Human review gate: tail logs during one bench run; alert visible. depends: P4.1–P4.4
+- [x] P4.G Human review gate: tail logs during one bench run; alert visible. depends: P4.1–P4.4
 
 **Exit criteria:** structured logs + alert test green; README alert documented.
 

@@ -14,7 +14,7 @@ async def add_api_key(request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    key_id, raw = await create_key(request.app.state.redis, admitted)
+    key_id, raw = await create_key(request.app.state.redis, admitted.digest)
     return {"id": key_id, "key": raw}
 
 
@@ -23,7 +23,7 @@ async def read_api_keys(request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    ids = await list_key_ids(request.app.state.redis, admitted)
+    ids = await list_key_ids(request.app.state.redis, admitted.digest)
     return {"keys": [{"id": key_id} for key_id in ids]}
 
 
@@ -32,6 +32,6 @@ async def remove_api_key(key_id: str, request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    if not await revoke_key(request.app.state.redis, key_id, admitted):
+    if not await revoke_key(request.app.state.redis, key_id, admitted.digest):
         return JSONResponse({"error": "unknown api key"}, status_code=404)
     return {"id": key_id}

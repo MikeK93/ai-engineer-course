@@ -1,11 +1,15 @@
-"""Daily spend for one api-key hash. Public API: `charge`.
+"""Daily spend for one api-key hash. Public API: `charge`, `maybe_alert_key_budget`.
 
 `API_KEY_BUDGET_DISABLED=1` skips the cap so eval can run without a budget.
 A denial is HTTP 402. HTTP 429 is only the rate-limit signal.
 """
 
+import json
+import logging
 import os
 from dataclasses import dataclass
+
+_alert_log = logging.getLogger("agent.alert")
 
 _DISABLED = "API_KEY_BUDGET_DISABLED"
 
@@ -14,6 +18,7 @@ _DISABLED = "API_KEY_BUDGET_DISABLED"
 class BudgetDecision:
     status: int
     body: dict
+    spent_usd: float | None = None
 
 
 async def charge(
@@ -28,7 +33,7 @@ async def charge(
 ) -> BudgetDecision:
     """Add this call's cost. 402 once today's spend reaches the cap."""
     if os.environ.get(_DISABLED) == "1":
-        return BudgetDecision(200, {})
+        return BudgetDecision(200, {}, spent_usd=0.0)
     spent = float(await client.incrbyfloat(f"budget:{key_hash}:{day}", usd))
     spent_tokens = None
     if token_cap is not None:
@@ -38,7 +43,7 @@ async def charge(
     usd_over = spent >= cap_usd
     tokens_over = spent_tokens is not None and spent_tokens >= token_cap
     if not usd_over and not tokens_over:
-        return BudgetDecision(200, {})
+        return BudgetDecision(200, {}, spent_usd=spent)
     body: dict = {
         "error": "daily key budget exceeded",
         "spent_usd": spent,
@@ -47,4 +52,22 @@ async def charge(
     if token_cap is not None:
         body["spent_tokens"] = spent_tokens
         body["token_cap"] = token_cap
-    return BudgetDecision(402, body)
+    return BudgetDecision(402, body, spent_usd=spent)
+
+
+def maybe_alert_key_budget(
+    *, spent_usd: float, cap_usd: float, trace_id: str
+) -> None:
+    """One structured line when spend is at or above 80% of the daily cap."""
+    if cap_usd <= 0 or spent_usd < 0.8 * cap_usd:
+        return
+    _alert_log.info(
+        json.dumps(
+            {
+                "alert": "key_budget_warning",
+                "trace_id": trace_id,
+                "spent_usd": spent_usd,
+                "cap_usd": cap_usd,
+            }
+        )
+    )

@@ -1,14 +1,15 @@
 """POST /ask and POST /ask/stream."""
 
+import time
 import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from src.agent.adapters.key_budget import charge
+from src.agent.adapters.key_budget import charge, maybe_alert_key_budget
 from src.agent.adapters.response_cache import cache_key, fetch, store
-from src.agent.adapters.structured_log import log_request
+from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.config import load_agent_config
 from src.agent.app.http.utils.deps import _admit, _agent, _guard_question, get_llm
 from src.agent.app.http.utils.sse import _playback
@@ -41,7 +42,8 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         return admitted
     if reject_prompt_injection(question):
         return JSONResponse({"error": "prompt injection"}, status_code=400)
-    digest = admitted
+    digest = admitted.digest
+    admit_ctx = admitted.context
     env = request.app.state.env
     redis = request.app.state.redis
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
@@ -59,9 +61,26 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         cached = await fetch(redis, key)
         if cached is not None:
             return AskResponse(answer=cached, stop="answer")
+    started = time.perf_counter()
     trace = await agent.arun(question, _run_session(body))
-    log_request(trace, trace_id=uuid.uuid4().hex)
-    await charge(redis, digest, trace.usd, cap_usd=cap, day=day)
+    e2e_ms = (time.perf_counter() - started) * 1000
+    budget = await charge(redis, digest, trace.usd, cap_usd=cap, day=day)
+    trace_id = uuid.uuid4().hex
+    maybe_alert_key_budget(
+        spent_usd=budget.spent_usd or admit_ctx.budget_spent_usd,
+        cap_usd=cap,
+        trace_id=trace_id,
+    )
+    log_request(
+        trace,
+        trace_id=trace_id,
+        e2e_ms=e2e_ms,
+        admit=AdmitContext(
+            rate_limit_remaining=admit_ctx.rate_limit_remaining,
+            budget_spent_usd=budget.spent_usd or admit_ctx.budget_spent_usd,
+            budget_cap_usd=cap,
+        ),
+    )
     if _stateless(body) and trace.stop == "answer" and trace.answer:
         ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))
         await store(redis, key, trace.answer, ttl=ttl, error=False)

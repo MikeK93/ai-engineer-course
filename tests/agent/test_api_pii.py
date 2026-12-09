@@ -28,9 +28,9 @@ def test_ask_masks_email_before_the_model_and_the_log(monkeypatch, caplog):
     monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
     seen = []
 
-    def capture(trace, trace_id):
+    def capture(trace, *, trace_id, **kwargs):
         seen.append(trace)
-        log_request(trace, trace_id=trace_id)
+        log_request(trace, trace_id=trace_id, **kwargs)
 
     monkeypatch.setattr("src.agent.app.http.endpoints.ask.log_request", capture)
     app = create_app(

@@ -1,6 +1,7 @@
 """Session routes. Owner scope is the bearer hash from `_admit`."""
 
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.agent.adapters.key_budget import charge
-from src.agent.adapters.structured_log import log_request
+from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.http.utils.deps import _admit, _agent, _guard_question, get_llm
 from src.agent.app.http.utils.sse import _playback
 from src.agent.app.schemas import AskRequest
@@ -66,7 +67,7 @@ async def open_session(request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    return {"session_id": request.app.state.session_store.create(admitted)}
+    return {"session_id": request.app.state.session_store.create(admitted.digest)}
 
 
 @router.get("/sessions")
@@ -74,7 +75,7 @@ async def list_sessions(request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    ids = request.app.state.session_store.list_ids(admitted)
+    ids = request.app.state.session_store.list_ids(admitted.digest)
     return {"sessions": [{"session_id": session_id} for session_id in ids]}
 
 
@@ -83,7 +84,7 @@ async def remove_session(session_id: str, request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    if not request.app.state.session_store.delete(session_id, admitted):
+    if not request.app.state.session_store.delete(session_id, admitted.digest):
         return JSONResponse({"error": "unknown session"}, status_code=404)
     return {"session_id": session_id}
 
@@ -94,7 +95,7 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
     if isinstance(admitted, JSONResponse):
         return admitted
     store = request.app.state.session_store
-    prior = store.load(session_id, owner=admitted)
+    prior = store.load(session_id, owner=admitted.digest)
     if prior is None:
         return JSONResponse({"error": "unknown session"}, status_code=404)
     question = _guard_question(body.question)
@@ -105,9 +106,20 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
     day = datetime.now(timezone.utc).date().isoformat()
     agent = _agent(llm, env, request.app.state.mcp, body.autonomy)
+    started = time.perf_counter()
     trace = await agent.arun(question, Session(history=_history_messages(prior)))
-    log_request(trace, trace_id=uuid.uuid4().hex)
-    await charge(redis, admitted, trace.usd, cap_usd=cap, day=day)
+    e2e_ms = (time.perf_counter() - started) * 1000
+    budget = await charge(redis, admitted.digest, trace.usd, cap_usd=cap, day=day)
+    log_request(
+        trace,
+        trace_id=uuid.uuid4().hex,
+        e2e_ms=e2e_ms,
+        admit=AdmitContext(
+            rate_limit_remaining=admitted.context.rate_limit_remaining,
+            budget_spent_usd=budget.spent_usd or admitted.context.budget_spent_usd,
+            budget_cap_usd=cap,
+        ),
+    )
     saved = _stored_answer(trace, agent.pending)
     if saved is not None:
         store.append_exchange(session_id, question, saved)

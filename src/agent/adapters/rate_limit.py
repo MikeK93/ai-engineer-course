@@ -12,6 +12,8 @@ from dataclasses import dataclass
 class RateDecision:
     status: int
     headers: dict[str, str]
+    count: int = 0
+    limit: int = 0
 
 
 async def hit(
@@ -29,8 +31,11 @@ async def hit(
     pipe.incr(redis_key)
     pipe.expire(redis_key, window_seconds)
     count, _expired = await pipe.execute()
-    if int(count) <= limit:
-        return RateDecision(200, {})
+    hits = int(count)
+    if hits <= limit:
+        return RateDecision(200, {}, count=hits, limit=limit)
     remaining = window_seconds - (now % window_seconds)
     retry_after = max(1, math.ceil(remaining))
-    return RateDecision(429, {"Retry-After": str(retry_after)})
+    return RateDecision(
+        429, {"Retry-After": str(retry_after)}, count=hits, limit=limit
+    )

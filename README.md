@@ -399,3 +399,15 @@ Private data, untrusted content, and an outbound action are dangerous together.
 
 The breaks are a mask before the model and the trace, a 4xx on the poisoned-notice instruction, wrap plus the `untrusted_injection_seen` flag, and Confirm before a side effect.
 
+## Key budget alert
+
+When daily spend for an API key reaches **80%** of `API_KEY_BUDGET_USD`, each affected request emits one JSON line on logger `agent.alert`:
+
+`{"alert":"key_budget_warning","trace_id":"...","spent_usd":...,"cap_usd":...}`
+
+Tail gateway logs and grep for `key_budget_warning` (or `"alert":"key_budget_warning"` in JSON).
+
+**Who acts:** whoever runs the gateway (course demo operator or integrator watching logs).
+
+**What to do:** raise `API_KEY_BUDGET_USD` for that deployment, revoke the key with `DELETE /api-keys/{key_id}` and issue a new one, or pause traffic until the UTC calendar day rolls over and the Redis `budget:*` counter resets.
+

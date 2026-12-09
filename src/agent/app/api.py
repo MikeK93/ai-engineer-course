@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from fastapi import FastAPI
 
 from src.agent.adapters.session_store import SessionStore
+from src.agent.adapters.structured_log import metrics_snapshot
 from src.agent.app.http.endpoints.api_keys import router as api_keys_router
 from src.agent.app.http.endpoints.ask import router as ask_router
 from src.agent.app.http.endpoints.jobs import router as jobs_router
@@ -26,6 +27,10 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/metrics")
+    def metrics() -> dict:
+        return metrics_snapshot()
 
     app.include_router(ask_router)
     app.include_router(jobs_router)
