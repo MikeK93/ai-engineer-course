@@ -4,10 +4,14 @@ import json
 from types import SimpleNamespace
 
 from src.rag.answer import ABSTAIN, AnswerResult
-from src.rag_eval.gate import gate
+from src.rag_eval.gate import FLOORS, gate
 from src.rag_eval.judge import Claims, Judgement, Verdict, judge_correct, judge_grounded
 from src.rag_eval.run import cost_per_1000, format_facts_delta, run
 from src.rag_eval.score import aggregate, missing_groups, score_case, stability
+
+
+# Last full rag-eval on the shipped prompt v5 (output/report-v5-20261117T220624Z.md).
+MEASURED = {"recall@5": 0.956, "pass": 0.897, "abstain": 1.0, "grounded": 0.96}
 
 
 def _case(kind="exact", must=None):
@@ -119,17 +123,54 @@ def test_judge_reads_the_reference_and_an_abstain_makes_no_grounded_call():
 
 
 def test_gate_floors_tolerance_and_regressions():
-    healthy = {"recall@5": 0.9, "pass": 0.8, "abstain": 1.0, "grounded": 0.9, "false_abstain": 0.1, "facts": 0.8}
+    healthy = {**MEASURED, "false_abstain": 0.1, "facts": 0.8}
     assert gate(healthy) == []
     assert any(line.startswith("floor: abstain") for line in gate({**healthy, "abstain": 0.5}))
     baseline = {"metrics": healthy, "passed": ["e1", "e2"]}
-    held = gate({**healthy, "pass": 0.76}, baseline=baseline, passed={"e1", "e2"})
+    held = gate({**healthy, "pass": 0.86}, baseline=baseline, passed={"e1", "e2"})
     assert held == []
-    dropped = gate({**healthy, "pass": 0.7}, baseline=baseline, passed={"e1"})
+    dropped = gate({**healthy, "pass": 0.84}, baseline=baseline, passed={"e1"})
     assert any(line.startswith("baseline: pass") for line in dropped)
     assert "regression: e2" in dropped
     rose = gate({**healthy, "false_abstain": 0.2}, baseline=baseline, passed={"e1", "e2"})
     assert any("false_abstain" in line for line in rose)
+
+
+def test_gate_floors_sit_just_under_the_measured_run_and_a_drop_of_a_tenth_fails_each():
+    assert gate(MEASURED) == []
+    for key, value in MEASURED.items():
+        dropped = gate({**MEASURED, key: value - 0.1})
+        assert len(dropped) == 1 and dropped[0].startswith(f"floor: {key} "), (key, dropped)
+        assert FLOORS[key] <= value and value - FLOORS[key] <= 0.05, key
+
+
+def test_run_exits_1_with_a_floor_line_when_pass_falls_to_three_quarters(tmp_path):
+    chunk = {"chunk_id": "d#0", "doc_id": "doc", "embed_prefix": "Listing", "text": "Asking price $1,189,900"}
+    chunks = tmp_path / "chunks.jsonl"
+    chunks.write_text(json.dumps(chunk) + "\n", encoding="utf-8")
+    exact = {"kind": "exact", "source": "doc", "evidence": ["$1,189,900"], "must": [["$1,189,900"]],
+             "reference": "$1,189,900"}
+    cases = [{"id": "e1", "question": "Price?", **exact}, {"id": "e2", "question": "Asking?", **exact},
+             {"id": "n1", "kind": "no-answer", "question": "Moon?", "source": None, "reference": ABSTAIN},
+             {"id": "n2", "kind": "no-answer", "question": "Tax?", "source": None, "reference": ABSTAIN}]
+    testset = tmp_path / "testset.json"
+    testset.write_text(json.dumps(cases), encoding="utf-8")
+
+    def answer(case):
+        if case["kind"] == "no-answer":
+            return AnswerResult(query=case["question"], found=False, answer=ABSTAIN)
+        text = "The price is $9." if case["id"] == "e2" else "The price is $1,189,900."
+        return AnswerResult(query=case["question"], found=True, answer=text, cited_ids=["d#0"])
+
+    lines: list[str] = []
+    code = run(testset=testset, chunks_path=chunks, paths=SimpleNamespace(index=tmp_path, chunks=chunks),
+               search=lambda query, config, *, filters, k: [SimpleNamespace(chunk={"chunk_id": "d#0"})],
+               answer=answer, correct=lambda *_: Judgement(True, "ok", (), 0, 0, 0.0),
+               grounded=lambda _a, found, _s: Judgement(True if found else None, "", (), 0, 0, 0.0),
+               report_path=tmp_path / "report.md", eval_path=tmp_path / "eval.json",
+               baseline_path=tmp_path / "no-baseline.json", log=lines.append)
+    assert code == 1
+    assert any("floor: pass 0.75 < 0.85" in line for line in lines)
 
 
 def test_run_writes_the_report_and_the_cost(tmp_path):
