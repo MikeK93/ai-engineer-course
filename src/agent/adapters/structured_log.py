@@ -1,12 +1,17 @@
 """One JSON line per gateway request. Public API: `log_request`, `log_rate_limited`.
 
-The line carries the trace id, stages, token counts, cost, stop, and Golden Signals.
-It does not carry the question or the answer.
+Stderr (`agent.request`) carries the trace id, stages, token counts, cost, stop, and
+Golden Signals. It does not carry the question or the answer. That summary, plus
+`trace` from `Trace.model_dump`, is appended to `requests.jsonl`. Key-budget alerts
+append to `alerts.jsonl`. Directory is `evals/runs/gateway`, or `GATEWAY_LOG_DIR`.
 """
 
 import json
 import logging
+import math
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
@@ -14,6 +19,9 @@ from src.agent.domain.trace import Trace
 
 _log = logging.getLogger("agent.request")
 _lock = Lock()
+_REPO = Path(__file__).resolve().parents[3]
+_DEFAULT_DIR = _REPO / "evals" / "runs" / "gateway"
+_REQUESTS = "requests.jsonl"
 _counters: dict[str, float] = {
     "requests": 0,
     "errors_rate_limit": 0,
@@ -34,15 +42,86 @@ class AdmitContext:
     budget_cap_usd: float
 
 
+def _gateway_dir() -> Path:
+    raw = os.environ.get("GATEWAY_LOG_DIR", "").strip()
+    if raw:
+        return Path(raw)
+    return _DEFAULT_DIR
+
+
+def _append_jsonl(filename: str, payload: dict[str, Any]) -> None:
+    directory = _gateway_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(payload, ensure_ascii=False) + "\n"
+    with _lock:
+        with (directory / filename).open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+            handle.flush()
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _percentile(samples: list[float], pct: float) -> float | None:
+    """Nearest-rank percentile. An empty sample list stays None."""
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    rank = math.ceil((pct / 100) * len(ordered))
+    index = min(len(ordered), max(rank, 1)) - 1
+    return float(ordered[index])
+
+
+def _stored_latencies() -> tuple[list[float], list[float]]:
+    # shortcut: full scan of requests.jsonl on each GET /metrics, switch to a histogram when the file is large
+    path = _gateway_dir() / _REQUESTS
+    e2e: list[float] = []
+    ttft: list[float] = []
+    if not path.is_file():
+        return e2e, ttft
+    with path.open(encoding="utf-8") as handle:
+        for raw in handle:
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                row = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            signals = row.get("golden_signals")
+            if not isinstance(signals, dict):
+                continue
+            latency = signals.get("latency")
+            if not isinstance(latency, dict):
+                continue
+            e2e_ms = _number(latency.get("e2e_ms"))
+            ttft_ms = _number(latency.get("ttft_ms"))
+            if e2e_ms is not None:
+                e2e.append(e2e_ms)
+            if ttft_ms is not None:
+                ttft.append(ttft_ms)
+    return e2e, ttft
+
+
 def metrics_snapshot() -> dict[str, Any]:
-    """In-process counters for local demos (`GET /metrics`)."""
+    """Averages from in-process counters. p50 and p99 from `requests.jsonl`."""
     with _lock:
         snap = dict(_counters)
     requests = int(snap["requests"])
     ttft_count = int(snap["latency_ttft_count"])
+    e2e_samples, ttft_samples = _stored_latencies()
     latency: dict[str, Any] = {
         "e2e_ms_avg": (snap["latency_e2e_ms_sum"] / requests) if requests else None,
+        "e2e_ms_p50": _percentile(e2e_samples, 50),
+        "e2e_ms_p99": _percentile(e2e_samples, 99),
         "ttft_ms_avg": (snap["latency_ttft_ms_sum"] / ttft_count) if ttft_count else None,
+        "ttft_ms_p50": _percentile(ttft_samples, 50),
+        "ttft_ms_p99": _percentile(ttft_samples, 99),
     }
     traffic = {"requests": requests}
     errors = {
@@ -110,8 +189,10 @@ def _record_counters(
             _counters["latency_ttft_count"] += 1
 
 
-def _emit(payload: dict[str, Any]) -> None:
+def _emit(payload: dict[str, Any], *, trace: Trace | None = None) -> None:
     _log.info(json.dumps(payload))
+    stored = payload if trace is None else {**payload, "trace": trace.model_dump(mode="json")}
+    _append_jsonl(_REQUESTS, stored)
 
 
 def log_rate_limited(
@@ -177,5 +258,6 @@ def log_request(
             "cost": trace.usd,
             "stop": trace.stop,
             "golden_signals": signals,
-        }
+        },
+        trace=trace,
     )

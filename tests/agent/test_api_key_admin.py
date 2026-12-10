@@ -16,18 +16,24 @@ class FakeLLM:
         return LlmReply(content="ok", tokens_in=1, tokens_out=1)
 
 
-def test_create_list_and_revoke_hide_the_raw_key(monkeypatch):
+def test_create_list_and_revoke_hide_the_raw_key(tmp_path, monkeypatch):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr(
         "src.agent.app.lifespan.connect",
         lambda url, factory=None: redis,
     )
-    app = create_app(environ={"REDIS_URL": "redis://example/0", "API_KEY_BUDGET_USD": "10"})
+    app = create_app(
+        environ={
+            "REDIS_URL": "redis://example/0",
+            "API_KEY_BUDGET_USD": "10",
+            "API_KEY_DB": str(tmp_path / "keys.sqlite"),
+            "API_ADMIN_TOKEN": "admin-token",
+        }
+    )
     app.dependency_overrides[get_llm] = lambda: FakeLLM()
-    headers = {"Authorization": "Bearer secret"}
+    headers = {"Authorization": "Bearer admin-token"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
         denied = client.post("/api-keys")
         assert denied.status_code == 401
         created = client.post("/api-keys", headers=headers)
@@ -41,9 +47,9 @@ def test_create_list_and_revoke_hide_the_raw_key(monkeypatch):
         assert listed.status_code == 200
         assert raw not in listed.text
         assert key_id in listed.text
-        assert "secret" not in listed.text
+        assert "admin-token" not in listed.text
         used = client.get("/api-keys", headers={"Authorization": f"Bearer {raw}"})
-        assert used.status_code == 200
+        assert used.status_code == 403
         removed = client.delete(f"/api-keys/{key_id}", headers=headers)
         assert removed.status_code == 200
         gone = client.get("/api-keys", headers={"Authorization": f"Bearer {raw}"})
@@ -54,45 +60,37 @@ def test_create_list_and_revoke_hide_the_raw_key(monkeypatch):
         assert missing.status_code == 404
 
 
-def test_caller_lists_and_revokes_only_keys_it_created(monkeypatch):
+def test_user_key_cannot_list_or_revoke(tmp_path, monkeypatch):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr(
         "src.agent.app.lifespan.connect",
         lambda url, factory=None: redis,
     )
-    app = create_app(environ={"REDIS_URL": "redis://example/0", "API_KEY_BUDGET_USD": "10"})
+    app = create_app(
+        environ={
+            "REDIS_URL": "redis://example/0",
+            "API_KEY_BUDGET_USD": "10",
+            "API_KEY_DB": str(tmp_path / "keys.sqlite"),
+            "API_ADMIN_TOKEN": "admin-token",
+        }
+    )
     app.dependency_overrides[get_llm] = lambda: FakeLLM()
-    caller_a = {"Authorization": "Bearer alpha"}
-    caller_b = {"Authorization": "Bearer beta"}
+    admin = {"Authorization": "Bearer admin-token"}
+    user = {"Authorization": "Bearer beta"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["alpha", "beta"]))
-        created = client.post("/api-keys", headers=caller_a)
+        asyncio.run(load_keys(app.state.redis, ["beta"]))
+        created = client.post("/api-keys", headers=admin)
         assert created.status_code == 200
         raw = created.json()["key"]
         key_id = created.json()["id"]
-        assert key_id == hashlib.sha256(raw.encode()).hexdigest()
-        listed_b = client.get("/api-keys", headers=caller_b)
-        assert listed_b.status_code == 200
-        assert key_id not in listed_b.text
-        assert raw not in listed_b.text
-        denied = client.delete(f"/api-keys/{key_id}", headers=caller_b)
-        assert denied.status_code == 404
-        listed_a = client.get("/api-keys", headers=caller_a)
-        assert listed_a.status_code == 200
-        assert key_id in listed_a.text
-        assert raw not in listed_a.text
-        seeded_a = hashlib.sha256(b"alpha").hexdigest()
-        seeded_b = hashlib.sha256(b"beta").hexdigest()
-        assert seeded_a not in listed_a.text
-        assert seeded_b not in listed_a.text
-        assert seeded_a not in listed_b.text
-        removed = client.delete(f"/api-keys/{key_id}", headers=caller_a)
-        assert removed.status_code == 200
-        after = client.get("/api-keys", headers=caller_a)
-        assert key_id not in after.text
-        assert raw not in after.text
-        missing = client.delete(f"/api-keys/{key_id}", headers=caller_a)
-        assert missing.status_code == 404
-        still_b = client.get("/api-keys", headers=caller_b)
-        assert still_b.status_code == 200
+        assert client.post("/api-keys", headers=user).status_code == 403
+        assert client.get("/api-keys", headers=user).status_code == 403
+        assert client.delete(f"/api-keys/{key_id}", headers=user).status_code == 403
+        listed = client.get("/api-keys", headers=admin)
+        assert listed.status_code == 200
+        assert key_id in listed.text
+        assert raw not in listed.text
+        assert "admin-token" not in listed.text
+        assert hashlib.sha256(b"admin-token").hexdigest() not in listed.text
+        assert hashlib.sha256(b"beta").hexdigest() not in listed.text

@@ -1,4 +1,4 @@
-"""Bearer tokens stored as sha256 hashes. Public API: `key_hash`, `load_keys`, `load_hashes`, `lookup`, `create_key`, `list_key_ids`, `forget`, `revoke_key`.
+"""Bearer tokens stored as sha256 hashes. Public API: `key_hash`, `load_keys`, `load_hashes`, `lookup`, `create_key`, `list_key_ids`, `has_key`, `forget`, `revoke_key`.
 
 Redis set `api_keys` is the fast copy. SQLite is the durable copy.
 Hash `api_key_owners` maps a created key id to the sha256 of the bearer that created it.
@@ -76,6 +76,13 @@ async def create_key(client, owner: str) -> tuple[str, str]:
     await client.sadd(_SET, digest)
     await client.hset(_OWNERS, digest, owner)
     return digest, raw
+
+
+async def has_key(client, key_id: str, store=None) -> bool:
+    """True when this id is a stored hash. Does not reveal a raw bearer."""
+    if await client.sismember(_SET, key_id):
+        return True
+    return store is not None and store.contains(key_id)
 
 
 async def list_key_ids(client, owner: str) -> list[str]:

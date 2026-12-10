@@ -89,7 +89,7 @@ def test_admin_token_and_created_key_survive_a_new_redis(tmp_path, monkeypatch):
         assert key_id in listed.text
         assert raw not in listed.text
         used = client.get("/api-keys", headers={"Authorization": f"Bearer {raw}"})
-        assert used.status_code == 200
+        assert used.status_code == 403
         removed = client.delete(f"/api-keys/{key_id}", headers=headers)
         assert removed.status_code == 200
 

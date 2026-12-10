@@ -1,7 +1,7 @@
-"""Fixed-window rate limit. Public API: `hit`.
+"""Fixed-window rate limit. Public API: `hit`, `peek`.
 
 INCR and EXPIRE share one pipeline so the counter always has a TTL.
-The Redis key contains the api-key hash.
+The Redis key contains the api-key hash. `peek` reads that counter and does not INCR.
 """
 
 import math
@@ -16,6 +16,36 @@ class RateDecision:
     limit: int = 0
 
 
+@dataclass(frozen=True)
+class RateWindow:
+    limit: int
+    remaining: int
+    window_seconds: int
+
+
+def _bucket_key(key_hash: str, window_seconds: int, now: float) -> str:
+    bucket = int(now // window_seconds)
+    return f"rate:{key_hash}:{bucket}"
+
+
+async def peek(
+    client,
+    key_hash: str,
+    *,
+    limit: int,
+    window_seconds: int,
+    now: float,
+) -> RateWindow:
+    """Current window without INCR. A missing counter leaves the full limit."""
+    raw = await client.get(_bucket_key(key_hash, window_seconds, now))
+    count = int(raw) if raw else 0
+    return RateWindow(
+        limit=limit,
+        remaining=max(0, limit - count),
+        window_seconds=window_seconds,
+    )
+
+
 async def hit(
     client,
     key_hash: str,
@@ -25,8 +55,7 @@ async def hit(
     now: float,
 ) -> RateDecision:
     """Allow up to `limit` hits in the current window. The next one is 429."""
-    bucket = int(now // window_seconds)
-    redis_key = f"rate:{key_hash}:{bucket}"
+    redis_key = _bucket_key(key_hash, window_seconds, now)
     pipe = client.pipeline()
     pipe.incr(redis_key)
     pipe.expire(redis_key, window_seconds)

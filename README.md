@@ -389,6 +389,8 @@ Earlier sections above still say `make run` calls `rag-all`; that is superseded 
 
 # Production
 
+Request logs and key-budget alerts are appended as JSONL under `evals/runs/gateway/` (`requests.jsonl`, `alerts.jsonl`), or under `GATEWAY_LOG_DIR` when that is set.
+
 ## Lethal Trifecta
 
 Private data, untrusted content, and an outbound action are dangerous together.
@@ -470,4 +472,6 @@ Stretch on the same Redis client. It stays off until an embedder is attached (`S
 Exact **Response Cache** is checked first. A miss then runs a linear scan of stored vectors in that scope. The vector is the masked question only.
 
 `POST /sessions/{session_id}/ask` can hit when the session id and the history fingerprint match; a different session or a longer history misses; jobs and eval stay uncached; exact **Response Cache** still skips sessions.
+
+Route checks for a human are the table in [`EXCERCISES.md`](EXCERCISES.md).
 

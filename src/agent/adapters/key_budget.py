@@ -1,4 +1,4 @@
-"""Daily spend for one api-key hash. Public API: `charge`, `maybe_alert_key_budget`.
+"""Daily spend for one api-key hash. Public API: `charge`, `read_spent`, `maybe_alert_key_budget`.
 
 `API_KEY_BUDGET_DISABLED=1` skips the cap so eval can run without a budget.
 A denial is HTTP 402. HTTP 429 is only the rate-limit signal.
@@ -8,6 +8,8 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+
+from src.agent.adapters.structured_log import _append_jsonl
 
 _alert_log = logging.getLogger("agent.alert")
 
@@ -19,6 +21,12 @@ class BudgetDecision:
     status: int
     body: dict
     spent_usd: float | None = None
+
+
+async def read_spent(client, key_hash: str, *, day: str) -> float:
+    """Spend so far on `day`. A missing counter is 0. Does not add cost."""
+    raw = await client.get(f"budget:{key_hash}:{day}")
+    return float(raw) if raw else 0.0
 
 
 async def charge(
@@ -58,16 +66,14 @@ async def charge(
 def maybe_alert_key_budget(
     *, spent_usd: float, cap_usd: float, trace_id: str
 ) -> None:
-    """One structured line when spend is at or above 80% of the daily cap."""
+    """One structured line on `agent.alert` and in `alerts.jsonl` at 80% of the daily cap."""
     if cap_usd <= 0 or spent_usd < 0.8 * cap_usd:
         return
-    _alert_log.info(
-        json.dumps(
-            {
-                "alert": "key_budget_warning",
-                "trace_id": trace_id,
-                "spent_usd": spent_usd,
-                "cap_usd": cap_usd,
-            }
-        )
-    )
+    payload = {
+        "alert": "key_budget_warning",
+        "trace_id": trace_id,
+        "spent_usd": spent_usd,
+        "cap_usd": cap_usd,
+    }
+    _alert_log.info(json.dumps(payload))
+    _append_jsonl("alerts.jsonl", payload)
