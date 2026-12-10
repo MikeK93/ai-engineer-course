@@ -52,7 +52,7 @@ agent:
 
 # Agent eval suite. Optional: ONLY=a01 REPEAT=1 TAG=smoke
 agent-eval:
-	$(PYTHON) main.py agent-eval $(if $(ONLY),--only $(ONLY)) $(if $(REPEAT),--repeat $(REPEAT)) $(if $(TAG),--tag $(TAG))
+	$(PYTHON) main.py agent-eval --min-pass 0.50 $(if $(ONLY),--only $(ONLY)) $(if $(REPEAT),--repeat $(REPEAT)) $(if $(TAG),--tag $(TAG))
 
 # real docs + data/poisoned fixtures -> data/poisoned/{md,chunks.jsonl} + index_hw03/
 # Does not rewrite data/chunks.jsonl or index/.

@@ -465,6 +465,10 @@ Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, 
 
 `python main.py api-bench` writes before/after latency under `# Production` in repo-root [`REPORT.md`](REPORT.md) without editing HW03 sections above that heading.
 
+## Agent-eval floor
+
+`make agent-eval` passes `--min-pass 0.50` (the accepted pass rate from P2.G) to `python main.py agent-eval`. The gate in `src/agent_eval/run.py` exits 1 when the overall pass rate is below 0.50. The run calls a live model, so it is paid and human-run: CI does not run it.
+
 ## Semantic Cache
 
 Stretch on the same Redis client. It stays off until an embedder is attached (`SEMANTIC_CACHE_MIN_COSINE` unset). This is not the RAG SQLite cache (`.cache/answers.sqlite`).
