@@ -430,7 +430,7 @@
     }
   },
   "kept_whole_sentence_above_cap": [
-    "pdfs__connave-2025-r03-offering-memorandum#458"
+    "pdfs__connave-2025-r03-offering-memorandum#2225d21f45b57e6ae48ba7dee6493686971a89aec6427ca083d9ab7bb1147258"
   ],
   "max_tokens": 493,
   "n_boilerplate": 56,
@@ -438,6 +438,6 @@
   "n_ocr": 208,
   "n_page_sections": 11,
   "over_cap": [],
-  "pipeline_version": "rag-v3",
+  "pipeline_version": "rag-v4",
   "tokenizer": "BAAI/bge-small-en-v1.5"
 }

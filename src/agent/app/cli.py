@@ -11,6 +11,7 @@ The wiring lives in `wiring.py`.
 """
 
 import json
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -264,8 +265,13 @@ def serve_api(host: str = "127.0.0.1", port: int = 8000) -> None:
 
 def agent_lint(tasks_path: Path = TASKS, chunks_path: Path = CHUNKS) -> int:
     """Print `N problem(s)`. Returns 0 when the task set is clean."""
+    try:
+        chunk_ids = _chunk_ids(chunks_path)
+    except FileNotFoundError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     tasks = [task.model_dump() for task in load_tasks(tasks_path)]
-    problems = lint(tasks, _chunk_ids(chunks_path))
+    problems = lint(tasks, chunk_ids)
     for problem in problems:
         print(problem)
     print(f"{len(problems)} problem(s)")
@@ -273,6 +279,11 @@ def agent_lint(tasks_path: Path = TASKS, chunks_path: Path = CHUNKS) -> int:
 
 
 def _chunk_ids(path: Path) -> set[str]:
+    if not path.is_file():
+        message = f"{path} is absent."
+        if path == CHUNKS:
+            message += " Build it with: make poisoned"
+        raise FileNotFoundError(message)
     ids: set[str] = set()
     with path.open(encoding="utf-8") as handle:
         for line in handle:

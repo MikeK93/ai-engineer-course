@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from src.agent.app.cli import ROOT, agent_ask, confirm_cli
+from src.agent.app.cli import ROOT, _chunk_ids, agent_ask, agent_lint, confirm_cli
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 from src.agent.domain.types import LlmReply, ToolCall
 
@@ -355,3 +355,20 @@ def test_main_agent_ask_prints_confirm_for_a_valid_ticket(answer, monkeypatch, t
     assert "[blocked] request_more_details" in out
     assert "NOT DONE: request_more_details was not done. Do not retry." in out
     assert not ledger.exists()
+
+
+def test_agent_lint_says_the_poisoned_corpus_is_absent(tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "chunks.jsonl"
+    monkeypatch.setattr("src.agent.app.cli.CHUNKS", missing)
+    code = agent_lint(chunks_path=missing)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert f"{missing} is absent." in err
+    assert "make poisoned" in err
+
+
+def test_absent_chunks_file_that_is_not_the_poisoned_corpus_has_no_build_hint(tmp_path):
+    missing = tmp_path / "other.jsonl"
+    with pytest.raises(FileNotFoundError, match="is absent") as raised:
+        _chunk_ids(missing)
+    assert "make poisoned" not in str(raised.value)

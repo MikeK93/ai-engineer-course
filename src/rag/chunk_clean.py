@@ -1,4 +1,4 @@
-"""Clean-up of one document's chunks after they are cut. Public API: `clean_chunks(chunks, count, cap=...)`.
+"""Clean-up of one document's chunks after they are cut. Public API: `clean_chunks`, `chunk_id_for`.
 
 Order matters, and each step works on what the previous one left:
 1. tag comparables: sale / rent comparables are kept but marked `skip_candidate` with a `skip_reason`
@@ -6,11 +6,12 @@ Order matters, and each step works on what the previous one left:
 3. drop exact duplicates inside the document (the first one stays)
 4. squash tiny chunks into a neighbour (the previous one, else the next), keeping the squashed chunk's
    heading as a line of text so the label is not lost
-5. number the survivors again, so `chunk_id` has no gaps
+5. set `chunk_id` to `doc_id` plus the sha256 of the final text, so a dropped or inserted chunk does not shift the others
 
 Returns the new chunks and a report of what each step did.
 """
 
+import hashlib
 import re
 from collections.abc import Callable
 from dataclasses import replace
@@ -29,6 +30,11 @@ _RENT = re.compile(r"\b(?:rent|rental|lease|leases)\b", re.I)
 # "6", "Page 6", "6 of 15", "Offering Memorandum | 5", "5 | Confidential": nothing but a page number
 _PAGINATION = re.compile(
     r"^(?:[^|\d]{0,60}\|\s*)?(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?(?:\s*\|\s*[^|\d]{0,60})?$", re.I)
+
+
+def chunk_id_for(doc_id: str, text: str) -> str:
+    """`doc_id` plus the sha256 of `text`. Identical surviving text shares one id."""
+    return f"{doc_id}#{hashlib.sha256(text.encode()).hexdigest()}"
 
 
 def clean_chunks(chunks: list["Chunk"], count: Counter, *, cap: int = CHUNK_MAX_TOKENS,
@@ -57,7 +63,7 @@ def clean_chunks(chunks: list["Chunk"], count: Counter, *, cap: int = CHUNK_MAX_
         unique.append(c)
 
     squashed, report["squashed"] = _squash(unique, count, cap, tiny)
-    numbered = [replace(c, chunk_id=f"{c.doc_id}#{i}") for i, c in enumerate(squashed)]
+    numbered = [replace(c, chunk_id=chunk_id_for(c.doc_id, c.text)) for c in squashed]
     return numbered, report
 
 
