@@ -469,6 +469,10 @@ Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, 
 
 `make agent-eval` passes `--min-pass 0.50` (the accepted pass rate from P2.G) to `python main.py agent-eval`. The gate in `src/agent_eval/run.py` exits 1 when the overall pass rate is below 0.50. The run calls a live model, so it is paid and human-run: CI does not run it.
 
+## Corpus exposure
+
+`data/chunks.jsonl` stays tracked so a clean clone can build the index (`make rag-all` or `make poisoned`) without re-running ingest; the cost is that the full document text is in the repo, so a public repo publishes that corpus. Per-document result bodies under `results/` are untracked (only `results/**/REPORT.md` is kept).
+
 ## Semantic Cache
 
 Stretch on the same Redis client. It stays off until an embedder is attached (`SEMANTIC_CACHE_MIN_COSINE` unset). This is not the RAG SQLite cache (`.cache/answers.sqlite`).

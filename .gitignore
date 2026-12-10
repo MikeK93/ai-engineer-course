@@ -18,3 +18,7 @@ output/
 tasks/
 ./venv/
 evals/runs/
+# Per-document result bodies carry full chunk text; only results/**/REPORT.md is tracked
+results/**
+!results/**/
+!results/**/REPORT.md
