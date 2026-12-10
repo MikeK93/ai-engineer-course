@@ -1,0 +1,33 @@
+name: Clean clone
+
+# Ad-hoc P7.5 dry run. Run by hand from the Actions tab after commit and push.
+# Fresh clone: gitignored files (data/poisoned/, local indexes) are absent.
+# No index build, no corpus download, no model calls, no secrets.
+# A missing file must fail the job; that failure is the finding.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clean-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      # Same invocation as agent-api.yml. bash expands the glob.
+      - name: API and architecture
+        run: python -m pytest tests/agent/test_api*.py tests/agent/test_architecture.py -q
+
+      - name: RAG and RAG eval
+        run: python -m pytest tests/rag tests/rag_eval -q
