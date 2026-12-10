@@ -15,11 +15,19 @@ services:
 
   api:
     build: .
+    env_file:
+      - .env
     environment:
       REDIS_URL: redis://redis:6379/0
       MCP_URL: http://mcp:8080/mcp
+      API_KEY_DB: /data/api_keys.sqlite
+    volumes:
+      - api_keys:/data
     ports:
       - "8000:8000"
     depends_on:
       - redis
       - mcp
+
+volumes:
+  api_keys:

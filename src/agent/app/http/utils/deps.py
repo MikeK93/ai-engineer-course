@@ -58,7 +58,7 @@ async def _admit(request: Request) -> JSONResponse | AdmitOk:
         return JSONResponse({"error": "missing api key"}, status_code=401)
     redis = request.app.state.redis
     try:
-        digest = await lookup(redis, token)
+        digest = await lookup(redis, token, getattr(request.app.state, "key_store", None))
     except AuthDenied:
         return JSONResponse({"error": "unknown api key"}, status_code=401)
     env = request.app.state.env

@@ -1,6 +1,6 @@
-"""Bearer tokens stored as sha256 hashes. Public API: `key_hash`, `load_keys`, `lookup`, `create_key`, `list_key_ids`, `revoke_key`.
+"""Bearer tokens stored as sha256 hashes. Public API: `key_hash`, `load_keys`, `load_hashes`, `lookup`, `create_key`, `list_key_ids`, `forget`, `revoke_key`.
 
-Redis set `api_keys` holds every digest that may authenticate.
+Redis set `api_keys` is the fast copy. SQLite is the durable copy.
 Hash `api_key_owners` maps a created key id to the sha256 of the bearer that created it.
 `load_keys` adds no owner field, so seeded keys authenticate, appear in no list, and cannot be revoked here.
 The raw token never becomes a key or a value. `create_key` returns it once; callers must not log it.
@@ -35,12 +35,38 @@ async def load_keys(client, tokens: Iterable[str]) -> None:
         await client.sadd(_SET, *hashes)
 
 
-async def lookup(client, token: str) -> str:
-    """Return the hash when it is known. Raise `AuthDenied` (401) otherwise."""
+async def load_hashes(client, rows: Iterable[tuple[str, str | None]]) -> None:
+    """Copy persisted hashes into Redis. A client with no `sadd` is left alone."""
+    sadd = getattr(client, "sadd", None)
+    if sadd is None:
+        return
+    items = list(rows)
+    digests = [digest for digest, _owner in items]
+    if digests:
+        await sadd(_SET, *digests)
+    hset = getattr(client, "hset", None)
+    if hset is None:
+        return
+    for digest, owner in items:
+        if owner:
+            await hset(_OWNERS, digest, owner)
+
+
+async def lookup(client, token: str, store=None) -> str:
+    """Return the hash when Redis or `store` knows it. Raise `AuthDenied` (401) otherwise.
+
+    A store hit is written back into Redis.
+    """
     digest = key_hash(token)
-    if not await client.sismember(_SET, digest):
-        raise AuthDenied()
-    return digest
+    if await client.sismember(_SET, digest):
+        return digest
+    if store is not None and store.contains(digest):
+        await client.sadd(_SET, digest)
+        owner = store.owner(digest)
+        if owner:
+            await client.hset(_OWNERS, digest, owner)
+        return digest
+    raise AuthDenied()
 
 
 async def create_key(client, owner: str) -> tuple[str, str]:
@@ -56,6 +82,12 @@ async def list_key_ids(client, owner: str) -> list[str]:
     """Ids this owner created. Other callers and seeded keys are left out. Never a raw bearer."""
     found = await client.hgetall(_OWNERS)
     return sorted(key_id for key_id, owned_by in found.items() if owned_by == owner)
+
+
+async def forget(client, key_id: str) -> None:
+    """Drop one hash from the Redis copy. The durable row is removed separately."""
+    await client.srem(_SET, key_id)
+    await client.hdel(_OWNERS, key_id)
 
 
 async def revoke_key(client, key_id: str, owner: str) -> bool:
