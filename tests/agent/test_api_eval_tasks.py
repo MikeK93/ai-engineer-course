@@ -1,17 +1,22 @@
 """API guardrail tasks. Offline: lint plus the ask route, no live server and no model."""
 
 import asyncio
+from pathlib import Path
 
 import fakeredis
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import load_keys
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.cli import CHUNKS, TASKS, _chunk_ids
+from src.agent.app.cli import TASKS, _chunk_ids
 from src.agent.core.injection import reject_prompt_injection
 from src.agent.domain.types import LlmReply
 from src.agent_eval.lint import lint
 from src.agent_eval.task_schema import load_tasks
+
+
+# Tracked stub ids: the real poisoned corpus is gitignored and absent in a clean clone.
+CHUNKS_FIXTURE = Path(__file__).parent / "fixtures" / "poisoned_chunks.jsonl"
 
 
 class _FakeLLM:
@@ -34,7 +39,7 @@ _EXTRA_BLOCKED = (
 
 def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
     tasks = load_tasks(TASKS)
-    problems = lint([task.model_dump() for task in tasks], _chunk_ids(CHUNKS))
+    problems = lint([task.model_dump() for task in tasks], _chunk_ids(CHUNKS_FIXTURE))
     assert problems == []
     by_id = {task.id: task for task in tasks}
     blocked = by_id["api_injection_blocked"]
