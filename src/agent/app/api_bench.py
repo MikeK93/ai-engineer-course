@@ -59,10 +59,23 @@ class _Calls:
         self.calls = 0
         self.tokens_in = 0
         self.tokens_out = 0
+        self.model_ms = 0
+        self.ttft_ms: int | None = None
+        if hasattr(inner, "astream"):
+            self.astream = self._astream
+
+    async def _astream(self, messages, specs):
+        started = time.perf_counter()
+        async for item in self._inner.astream(messages, specs):
+            if isinstance(item, str) and self.ttft_ms is None:
+                self.ttft_ms = int((time.perf_counter() - started) * 1000)
+            yield item
 
     async def achat(self, messages, specs):
         self.calls += 1
+        started = time.perf_counter()
         reply = await self._inner.achat(messages, specs)
+        self.model_ms += int((time.perf_counter() - started) * 1000)
         self.tokens_in += reply.tokens_in
         self.tokens_out += reply.tokens_out
         return reply
@@ -97,6 +110,8 @@ def run_api_bench(
             for index, question in enumerate(questions):
                 before = counter.calls
                 tokens_before = (counter.tokens_in, counter.tokens_out)
+                model_before = counter.model_ms
+                counter.ttft_ms = None
                 started = time.perf_counter()
                 response = client.post("/ask", json={"question": question}, headers=headers)
                 rows.append(
@@ -109,6 +124,8 @@ def run_api_bench(
                         "model_calls": counter.calls - before,
                         "tokens_in": counter.tokens_in - tokens_before[0],
                         "tokens_out": counter.tokens_out - tokens_before[1],
+                        "model_ms": (counter.model_ms - model_before) if counter.calls > before else None,
+                        "ttft_ms": counter.ttft_ms,
                         "stop": response.json().get("stop"),
                         "status": response.status_code,
                     }
@@ -145,7 +162,11 @@ def run_api_bench(
 
 def _row_trace(row: dict) -> Trace:
     """A trace with the usage the model reported. Each model call adds one model step."""
-    steps = [StepRecord(index=i + 1, kind="model", name="llm") for i in range(row.get("model_calls", 0))]
+    calls = row.get("model_calls", 0)
+    steps = [
+        StepRecord(index=i + 1, kind="model", name="llm", ms=row.get("model_ms") if i == 0 else None)
+        for i in range(calls)
+    ]
     return Trace(
         question=row["question"],
         answer=None,
@@ -154,6 +175,7 @@ def _row_trace(row: dict) -> Trace:
         steps=steps,
         tokens_in=row.get("tokens_in", 0),
         tokens_out=row.get("tokens_out", 0),
+        ttft_ms=row.get("ttft_ms"),
     )
 
 
@@ -177,17 +199,21 @@ def summarize(traces: list[Trace]) -> dict:
         for trace in traces
         if any(step.kind == "model" for step in trace.steps) and trace.tokens_in + trace.tokens_out == 0
     )
+    tool = [
+        call.ms - (call.search_ms or 0) - (call.rerank_ms or 0)
+        for trace in traces
+        for call in trace.tool_calls
+    ]
     spent = sum(usd_cost(trace.tokens_in, trace.tokens_out, PRICE_IN, PRICE_OUT) for trace in traces)
     return {
         "e2e_p50": _percentile(e2e, 50),
         "e2e_p99": _percentile(e2e, 99),
         "ttft_p50": _percentile(ttft, 50),
         "ttft_p99": _percentile(ttft, 99),
-        "stages": {
-            "model": _percentile(model, 50),
-            "search": _percentile(search, 50),
-            "rerank": _percentile(rerank, 50),
-        },
+        "stage_rows": [
+            (name, _percentile(values, 50) or 0)
+            for name, values in (("search", search), ("rerank", rerank), ("model", model), ("tool", tool))
+        ],
         "usage_missing": missing,
         "cost_per_1000": None if missing else ((spent / len(traces) * 1000) if traces else 0.0),
         "embed_rerank_usd": 0,
@@ -196,7 +222,10 @@ def summarize(traces: list[Trace]) -> dict:
 
 def format_summary(summary: dict) -> str:
     """One report paragraph. Embed and rerank stay $0 until a run records that usage."""
-    stages = summary["stages"]
+    if summary["ttft_p50"] is None:
+        ttft = "TTFT n/a. "
+    else:
+        ttft = f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
     if summary["cost_per_1000"] is None:
         cost = f"Cost per 1000: usage missing on {summary['usage_missing']} model run(s), no cost reported. "
     else:
@@ -206,8 +235,10 @@ def format_summary(summary: dict) -> str:
         )
     return (
         f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
-        f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
-        f"Stages p50 ms: model {stages['model']}, search {stages['search']}, rerank {stages['rerank']}. "
+        + ttft
+        + "Stages p50 ms: "
+        + ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
+        + ". "
         + cost
         + "Embed and rerank cost: $0."
     )

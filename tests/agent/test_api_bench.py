@@ -132,9 +132,10 @@ def test_fixture_traces_compute_percentiles_and_cost():
     assert summary["e2e_p99"] == 500
     assert summary["ttft_p50"] == 90
     assert summary["ttft_p99"] == 120
-    assert summary["stages"]["model"] == 100
-    assert summary["stages"]["search"] == 12
-    assert summary["stages"]["rerank"] == 8
+    stages = dict(summary["stage_rows"])
+    assert stages["model"] == 100
+    assert stages["search"] == 12
+    assert stages["rerank"] == 8
     assert summary["cost_per_1000"] == pytest.approx(0.15)
     text = format_summary(summary)
     assert "2026-12-07" in text
@@ -170,3 +171,41 @@ def test_bench_report_cost_is_non_zero(tmp_path, monkeypatch):
     text = (tmp_path / "results" / "api-bench-cost" / "REPORT.md").read_text(encoding="utf-8")
     assert "usage missing" not in text
     assert "Cost per 1000: $0.0000" not in text
+
+
+def test_stage_rows_sum_within_e2e_and_ttft_present():
+    summary = summarize([_trace(0.1, 40, 50, 12, 8), _trace(0.3, 90, 100, 10, 6), _trace(0.5, 120, 200, 14, 10)])
+    rows = summary["stage_rows"]
+    assert [name for name, _ in rows] == ["search", "rerank", "model", "tool"]
+    assert all(ms is not None for _, ms in rows)
+    assert sum(ms for _, ms in rows) <= summary["e2e_p50"]
+    assert summary["ttft_p50"] == 90
+    text = format_summary(summary)
+    assert "TTFT p50 90 ms" in text
+    assert "tool 0" in text
+
+
+def test_missing_ttft_is_n_a_not_none():
+    trace = _trace(0.1, 40, 50, 12, 8).model_copy(update={"ttft_ms": None})
+    assert "TTFT n/a" in format_summary(summarize([trace]))
+
+
+class _StreamLLM(_FakeLLM):
+    async def astream(self, messages, specs):
+        yield "The"
+        yield await self.achat(messages, specs)
+
+
+def test_bench_row_records_model_ms_and_ttft(tmp_path, monkeypatch):
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    run_api_bench(
+        questions=("What is the price?",),
+        llm=_StreamLLM(),
+        tag="api-bench-stage",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+    )
+    rows = json.loads((tmp_path / "runs" / "api-bench-stage" / "rows.json").read_text(encoding="utf-8"))
+    miss = next(row for row in rows if row["model_calls"])
+    assert miss["model_ms"] is not None
