@@ -1,11 +1,14 @@
 name: Clean clone
 
-# Ad-hoc P7.5 dry run. Run by hand from the Actions tab after commit and push.
+# P7.5 dry run. Starts on a push to hw04. workflow_dispatch works once this file is on master.
 # Fresh clone: gitignored files (data/poisoned/, local indexes) are absent.
 # No index build, no corpus download, no model calls, no secrets.
 # A missing file must fail the job; that failure is the finding.
 
 on:
+  push:
+    branches:
+      - hw04
   workflow_dispatch:
 
 permissions:
