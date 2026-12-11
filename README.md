@@ -391,6 +391,17 @@ Earlier sections above still say `make run` calls `rag-all`; that is superseded 
 
 Request logs are appended as JSONL to `log_<UTC timestamp>.json` (name fixed at the first write) and key-budget alerts to `alerts.jsonl`, under `evals/runs/gateway/` or `GATEWAY_LOG_DIR` when that is set.
 
+## Where to look
+
+Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `trace --last` reads the newest `requests.jsonl` or `log_*.json` there.
+
+| Question | Where |
+| --- | --- |
+| What did this request do? | `requests.jsonl` (or `log_<UTC timestamp>.json`): stages, tokens, cost, stop |
+| Did a key-budget warning fire? | `alerts.jsonl` |
+| Show the newest request on one screen | `python main.py trace --last` |
+| Are latency, traffic, and errors moving? | `GET /metrics` |
+
 ## Lethal Trifecta
 
 Private data, untrusted content, and an outbound action are dangerous together.
