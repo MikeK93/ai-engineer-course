@@ -209,3 +209,36 @@ def test_bench_row_records_model_ms_and_ttft(tmp_path, monkeypatch):
     rows = json.loads((tmp_path / "runs" / "api-bench-stage" / "rows.json").read_text(encoding="utf-8"))
     miss = next(row for row in rows if row["model_calls"])
     assert miss["model_ms"] is not None
+
+
+def test_repeat_gives_cold_row_and_hit_miss_columns(tmp_path, monkeypatch):
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    run_api_bench(
+        questions=("What is the price?", "What is the rent?"),
+        llm=_FakeLLM(),
+        tag="api-bench-repeat",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+        repeat=3,
+    )
+    rows = json.loads((tmp_path / "runs" / "api-bench-repeat" / "rows.json").read_text(encoding="utf-8"))
+    assert len(rows) == 3 * 2 * 2
+    assert sum(1 for row in rows if row["cold"]) == 1
+    assert {row["run"] for row in rows} == {1, 2, 3}
+    text = (tmp_path / "results" / "api-bench-repeat" / "REPORT.md").read_text(encoding="utf-8")
+    assert "| cold |" in text
+    assert "hit p50" in text and "hit p99" in text and "miss p50" in text and "miss p99" in text
+
+
+def test_latency_table_keeps_cold_out_of_percentiles():
+    from src.agent.app.api_bench_report import latency_table
+
+    rows = [
+        {"pass": "off", "ms": 9000, "cold": True, "cached": False, "question": "q"},
+        {"pass": "off", "ms": 100, "cold": False, "cached": False, "question": "q"},
+        {"pass": "on", "ms": 5, "cold": False, "cached": True, "question": "q"},
+    ]
+    text = latency_table(rows)
+    assert "| cold | q | 9000 |" in text
+    assert "| 100 | 100 |" in text and "| 5 | 5 |" in text

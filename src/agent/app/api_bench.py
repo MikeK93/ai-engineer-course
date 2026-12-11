@@ -6,7 +6,6 @@ cold start and stays out of the main table. Writes `runs/<tag>/rows.json` and
 """
 
 import json
-import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +15,7 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.api_bench_report import cache_section, merge_production_section
+from src.agent.app.api_bench_report import cache_section, latency_table, merge_production_section, percentile
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import StepRecord, Trace
 
@@ -89,8 +88,9 @@ def run_api_bench(
     runs_dir: Path,
     results_dir: Path,
     repo_report: Path | None = None,
+    repeat: int = 1,
 ) -> None:
-    """Ask each question with the cache cold, then again with it warm."""
+    """Ask each question `repeat` times with the cache cold (flushed before each run), then warm."""
     app = create_app(
         environ={
             "REDIS_URL": "redis://127.0.0.1:6379/0",
@@ -106,7 +106,11 @@ def run_api_bench(
         assert client.portal is not None
         client.portal.call(load_keys, app.state.redis, ["bench"])
         headers = {"Authorization": "Bearer bench"}
-        for label in ("off", "on"):
+        passes = [(label, run) for label in ("off", "on") for run in range(1, repeat + 1)]
+        for label, run in passes:
+            if label == "off" and run > 1:
+                client.portal.call(app.state.redis.flushall)
+                client.portal.call(load_keys, app.state.redis, ["bench"])
             for index, question in enumerate(questions):
                 before = counter.calls
                 tokens_before = (counter.tokens_in, counter.tokens_out)
@@ -117,9 +121,10 @@ def run_api_bench(
                 rows.append(
                     {
                         "pass": label,
+                        "run": run,
                         "question": question,
                         "ms": int((time.perf_counter() - started) * 1000),
-                        "cold": label == "off" and index == 0,
+                        "cold": label == "off" and run == 1 and index == 0,
                         "cached": counter.calls == before,
                         "model_calls": counter.calls - before,
                         "tokens_in": counter.tokens_in - tokens_before[0],
@@ -145,7 +150,7 @@ def run_api_bench(
         f"| {row['pass']} | {row['question']} | {row['ms']} |" for row in rows if not row["cold"]
     )
     kept = [_row_trace(row) for row in rows if not row["cold"]]
-    lines.extend(["", format_summary(summarize(kept))])
+    lines.extend(["", latency_table(rows), "", format_summary(summarize(kept))])
     off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
     on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
     section = ""
@@ -179,14 +184,6 @@ def _row_trace(row: dict) -> Trace:
     )
 
 
-def _percentile(values: list[int], pct: float) -> int | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = math.ceil(pct / 100 * len(ordered)) - 1
-    return ordered[max(0, index)]
-
-
 def summarize(traces: list[Trace]) -> dict:
     """p50/p99 e2e and TTFT, stage p50, and cost per 1000 from the token prices."""
     e2e = [int(round(trace.seconds * 1000)) for trace in traces]
@@ -206,12 +203,12 @@ def summarize(traces: list[Trace]) -> dict:
     ]
     spent = sum(usd_cost(trace.tokens_in, trace.tokens_out, PRICE_IN, PRICE_OUT) for trace in traces)
     return {
-        "e2e_p50": _percentile(e2e, 50),
-        "e2e_p99": _percentile(e2e, 99),
-        "ttft_p50": _percentile(ttft, 50),
-        "ttft_p99": _percentile(ttft, 99),
+        "e2e_p50": percentile(e2e, 50),
+        "e2e_p99": percentile(e2e, 99),
+        "ttft_p50": percentile(ttft, 50),
+        "ttft_p99": percentile(ttft, 99),
         "stage_rows": [
-            (name, _percentile(values, 50) or 0)
+            (name, percentile(values, 50) or 0)
             for name, values in (("search", search), ("rerank", rerank), ("model", model), ("tool", tool))
         ],
         "usage_missing": missing,
