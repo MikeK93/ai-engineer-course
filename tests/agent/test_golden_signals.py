@@ -144,3 +144,19 @@ def test_primary_429_then_fallback_failure_counts_and_logs(monkeypatch, tmp_path
     rows = [json.loads(line) for line in _request_lines(tmp_path) if line.strip()]
     failed = [row for row in rows if row.get("stop") == "provider_error"]
     assert len(failed) == 1
+
+
+def test_blocked_and_abstaining_requests_move_guard_and_dont_know():
+    before = metrics_snapshot()
+    log_request(Trace(question="q", answer=None, stop="blocked"), trace_id="blocked")
+    log_request(
+        Trace(question="q", answer="I don't know.", stop="answer"),
+        trace_id="abstain",
+    )
+    log_request(Trace(question="q", answer=None, stop="abstain"), trace_id="stop-abstain")
+    after = metrics_snapshot()
+    assert after["errors"]["guard_block"] == before["errors"]["guard_block"] + 1
+    assert after["traffic"]["dont_know"] == before["traffic"]["dont_know"] + 2
+    requests = after["traffic"]["requests"]
+    assert requests == before["traffic"]["requests"] + 3
+    assert after["traffic"]["dont_know_share"] == after["traffic"]["dont_know"] / requests
