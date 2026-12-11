@@ -373,11 +373,11 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
   check: `rg -n "restart" README.md` finds the paragraph under `# Production`; zero deletions above it | commit: `P7.7: readme restart behaviour for jobs` | review: matches ADR, honest about the stuck state
 - [x] P7.8 [R5] Proof test: a job record written by one app instance is read by a second instance built on the same Redis and is still `running` (no in-process memory involved). — `tests/agent/test_job_store.py` or a new `tests/agent/test_jobs_restart.py`. depends: P7.7
   check: the test fails if job state is kept in process memory instead of Redis | commit: `P7.8: job survives app restart test` | review: fakeredis only, no sleep-based timing
-- [ ] P7.9 (HUMAN) Restart experiment: `python main.py api`, `POST /jobs/listing-batch`, kill the process mid-run, start it again, `GET /jobs/{id}` — observe `running` forever and try the documented recovery. — none. depends: P7.8
+- [x] P7.9 (HUMAN) Restart experiment: `python main.py api`, `POST /jobs/listing-batch`, kill the process mid-run, start it again, `GET /jobs/{id}` — observe `running` forever and try the documented recovery. — none. depends: P7.8
   do: keep the four curl commands and their output | record: `results/hw04-audit/restart.md`, referenced from the README paragraph | agent: do not tick
   explain: what exactly is lost when the API restarts, who notices, and what a worker queue would change.
   **REVIEW STOP**
-- [ ] P7.G2 Human review gate: restart paragraph matches the observed behaviour. depends: P7.7–P7.9
+- [x] P7.G2 Human review gate: restart paragraph matches the observed behaviour. depends: P7.7–P7.9
 
 #### 7C. Guardrail claims match the code
 
