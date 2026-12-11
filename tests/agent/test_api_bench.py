@@ -138,7 +138,20 @@ def test_fixture_traces_compute_percentiles_and_cost():
     assert summary["cost_per_1000"] == pytest.approx(0.15)
     text = format_summary(summary)
     assert "2026-12-07" in text
-    assert "Embed and rerank cost: $0" in text
+    assert "query embeddings $0.0000" in text
+    assert "rerank $0.0000" in text
+    assert "judge $0.0000" in text
+
+
+def test_summary_price_date_comes_from_config(monkeypatch):
+    monkeypatch.setattr("src.agent.app.config.PRICE_AS_OF", "2030-01-02")
+    text = format_summary(summarize([_trace(0.1, 40, 80, 12, 8)]))
+    assert "2030-01-02" in text
+    assert "2026-12-07" not in text
+    assert "model $" in text
+    assert "query embeddings $0.0000" in text
+    assert "rerank $0.0000" in text
+    assert "judge $0.0000" in text
 
 
 def test_cost_comes_from_reported_usage():

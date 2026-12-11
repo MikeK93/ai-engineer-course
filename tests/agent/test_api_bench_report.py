@@ -12,6 +12,19 @@ def test_fixture_summaries_improve_by_at_least_30_percent():
     assert "40%" in text
 
 
+def test_cost_section_lists_each_component_and_config_date(monkeypatch):
+    monkeypatch.setattr("src.agent.app.config.PRICE_AS_OF", "2030-01-02")
+    from src.agent.app.api_bench_report import cost_section
+
+    text = cost_section(model=1.5, embeddings=0.0, rerank=0.0, judge=0.25)
+    assert "as of 2030-01-02" in text
+    assert "model $1.5000" in text
+    assert "query embeddings $0.0000" in text
+    assert "rerank $0.0000" in text
+    assert "judge $0.2500" in text
+    assert "Cost per 1000: $1.7500" in text
+
+
 def test_hit_miss_section_keeps_cold_out_of_percentiles():
     text = hit_miss_section(999, 10, 20, 1, 2)
     assert "| cold | 999 |" in text

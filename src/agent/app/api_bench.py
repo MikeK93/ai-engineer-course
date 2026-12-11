@@ -16,11 +16,9 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.api_bench_report import cache_section, hit_miss_section, merge_production_section
+from src.agent.app.api_bench_report import cache_section, cost_section, hit_miss_section, merge_production_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
-
-PRICE_AS_OF = "2026-12-07"
 
 QUESTIONS = (
     "What is the asking price?",
@@ -314,23 +312,23 @@ def summarize(traces: list[Trace]) -> dict:
 
 
 def format_summary(summary: dict) -> str:
-    """One report paragraph. Embed and rerank stay $0 until a run records that usage."""
+    """One report paragraph. Each cost component is labelled, including zeros."""
     if summary["ttft_p50"] is None:
         ttft = "TTFT n/a. "
     else:
         ttft = f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
-    if summary["cost_per_1000"] is None:
-        cost = f"Cost per 1000: usage missing on {summary['usage_missing']} model run(s), no cost reported. "
-    else:
-        cost = (
-            f"Cost per 1000: ${summary['cost_per_1000']:.4f} "
-            f"at ${PRICE_IN}/${PRICE_OUT} per million tokens as of {PRICE_AS_OF}. "
-        )
+    # shortcut: embed, rerank, and judge spend are not on the trace, pass measured USD when a run records it
+    cost = cost_section(
+        model=summary["cost_per_1000"],
+        embeddings=0.0,
+        rerank=0.0,
+        judge=0.0,
+        missing=summary["usage_missing"],
+    )
     stages = ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
     return (
         f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
         + ttft
         + f"Stages p50 ms: {stages}. "
         + cost
-        + "Embed and rerank cost: $0."
     )

@@ -1,4 +1,4 @@
-"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `hit_miss_section`.
+"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `hit_miss_section`, `cost_section`.
 
 The bench appends this under `# Production`. Eval runs do not read it.
 """
@@ -47,6 +47,30 @@ def hit_miss_section(
         "| --- | --- | --- | --- | --- |\n"
         f"| ms | {cell(miss_p50)} | {cell(miss_p99)} | {cell(hit_p50)} | {cell(hit_p99)} |\n"
     )
+
+
+def cost_section(
+    *,
+    model: float | None,
+    embeddings: float,
+    rerank: float,
+    judge: float,
+    missing: int = 0,
+) -> str:
+    """Cost per 1000 by component. The price date is `config.PRICE_AS_OF` at call time.
+
+    A missing model usage is not reported as $0. Zero embeddings, rerank, and judge stay visible.
+    """
+    import src.agent.app.config as config
+
+    parts = f"query embeddings ${embeddings:.4f}, rerank ${rerank:.4f}, judge ${judge:.4f}"
+    if model is None:
+        return (
+            f"Cost per 1000: usage missing on {missing} model run(s), no cost reported. "
+            f"{parts}. as of {config.PRICE_AS_OF}."
+        )
+    total = model + embeddings + rerank + judge
+    return f"Cost per 1000: ${total:.4f} as of {config.PRICE_AS_OF}. model ${model:.4f}, {parts}."
 
 
 def merge_production_section(existing: str, production: str) -> str:
