@@ -1,5 +1,5 @@
 """Agent commands. Public API: `agent_lint`, `agent_ask`, `agent_repl`,
-`handle_feedback_command`, `confirm_cli`, `serve_api`.
+`handle_feedback_command`, `confirm_cli`, `serve_api`, `trace_last`.
 
 `agent_lint` reads the task file and the chunk ids, then prints lint problems.
 The linter itself does not open either file. `agent_ask` prints one question's
@@ -11,6 +11,7 @@ The wiring lives in `wiring.py`.
 """
 
 import json
+import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -252,6 +253,57 @@ def _readable_hits(hits: list[dict]) -> list[str]:
         text = str(hit.get("text", ""))
         lines.extend(text.splitlines() or [""])
     return lines
+
+
+def trace_last() -> int:
+    """Pretty-print the newest gateway request. Reads the log; writes nothing."""
+    raw = os.environ.get("GATEWAY_LOG_DIR", "").strip()
+    directory = Path(raw) if raw else ROOT / "evals" / "runs" / "gateway"
+    candidates: list[Path] = []
+    named = directory / "requests.jsonl"
+    if named.is_file():
+        candidates.append(named)
+    if directory.is_dir():
+        candidates.extend(path for path in directory.glob("log_*.json") if path.is_file())
+    if not candidates:
+        print("no request log", file=sys.stderr)
+        return 1
+    path = max(candidates, key=lambda item: item.stat().st_mtime)
+    row = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            row = parsed
+    if row is None:
+        print("no request log", file=sys.stderr)
+        return 1
+    tokens = row.get("tokens") if isinstance(row.get("tokens"), dict) else {}
+    markers: list[str] = []
+    trace = row.get("trace")
+    if isinstance(trace, dict) and isinstance(trace.get("markers"), list):
+        markers = [str(item) for item in trace["markers"]]
+    lines = [
+        f"stop    {row.get('stop', '')}",
+        f"tokens  in={tokens.get('in', 0)} out={tokens.get('out', 0)}",
+        f"cost    {row.get('cost', 0)}",
+        f"flags   {', '.join(markers) if markers else '-'}",
+        "stage            ms",
+    ]
+    stages = row.get("stages") if isinstance(row.get("stages"), list) else []
+    for stage in stages:
+        if not isinstance(stage, dict):
+            continue
+        ms = stage.get("ms")
+        ms_text = "-" if ms is None else str(ms)
+        lines.append(f"{stage.get('kind', '')} {stage.get('name', '')}  {ms_text}")
+    print("\n".join(lines))
+    return 0
 
 
 def serve_api(host: str = "127.0.0.1", port: int = 8000) -> None:

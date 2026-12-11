@@ -372,3 +372,53 @@ def test_absent_chunks_file_that_is_not_the_poisoned_corpus_has_no_build_hint(tm
     with pytest.raises(FileNotFoundError, match="is absent") as raised:
         _chunk_ids(missing)
     assert "make poisoned" not in str(raised.value)
+
+
+def test_trace_last_prints_the_newest_stage_table(monkeypatch, tmp_path, capsys):
+    older = {
+        "trace_id": "old",
+        "stages": [{"kind": "model", "name": "llm", "ms": 1}],
+        "tokens": {"in": 1, "out": 1},
+        "cost": 0.0,
+        "stop": "old-stop",
+        "trace": {"markers": []},
+    }
+    newest = {
+        "trace_id": "new",
+        "stages": [
+            {"kind": "guardrails", "name": "guardrails", "ms": 4},
+            {"kind": "model", "name": "llm", "ms": 12},
+        ],
+        "tokens": {"in": 2, "out": 3},
+        "cost": 0.01,
+        "stop": "answer",
+        "trace": {"markers": ["untrusted_injection"]},
+    }
+    log = tmp_path / "requests.jsonl"
+    log.write_text(
+        json.dumps(older) + "\n" + json.dumps(newest) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GATEWAY_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["main.py", "trace", "--last"])
+    from main import main
+
+    main()
+    out = capsys.readouterr().out
+    assert "old-stop" not in out
+    assert "answer" in out
+    assert "guardrails" in out
+    assert "12" in out
+    assert "in=2" in out
+    assert "0.01" in out
+    assert "untrusted_injection" in out
+
+
+def test_trace_help_shows_last(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["main.py", "trace", "--help"])
+    from main import main
+
+    with pytest.raises(SystemExit) as caught:
+        main()
+    assert caught.value.code == 0
+    assert "--last" in capsys.readouterr().out

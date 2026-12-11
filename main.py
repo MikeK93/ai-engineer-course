@@ -225,6 +225,17 @@ def cmd_mcp_server(args):
     serve()
 
 
+def cmd_trace(args):
+    from src.agent.app.cli import trace_last
+
+    if not args.last:
+        print("pass --last to print the newest request", file=sys.stderr)
+        raise SystemExit(2)
+    code = trace_last()
+    if code:
+        raise SystemExit(code)
+
+
 def cmd_api(args):
     from src.agent.app.cli import serve_api
 
@@ -654,6 +665,10 @@ def main():
     p.add_argument("--host", default=None, help="HTTP bind host (default 127.0.0.1 / CORPUS_MCP_HOST)")
     p.add_argument("--port", type=int, default=None, help="HTTP bind port (default 8000 / CORPUS_MCP_PORT)")
     p.set_defaults(fn=cmd_mcp_server)
+
+    p = sub.add_parser("trace", help="Pretty-print a gateway request log entry")
+    p.add_argument("--last", action="store_true", help="Print the newest requests.jsonl entry")
+    p.set_defaults(fn=cmd_trace)
 
     p = sub.add_parser("api", help="Run the HTTP gateway")
     p.add_argument("--host", default="127.0.0.1", help="Bind host")
