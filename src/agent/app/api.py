@@ -6,10 +6,10 @@ from collections.abc import Mapping
 from fastapi import FastAPI
 
 from src.agent.adapters.session_store import SessionStore
-from src.agent.adapters.structured_log import metrics_snapshot
 from src.agent.app.http.endpoints.api_keys import router as api_keys_router
 from src.agent.app.http.endpoints.ask import router as ask_router
 from src.agent.app.http.endpoints.jobs import router as jobs_router
+from src.agent.app.http.endpoints.metrics import router as metrics_router
 from src.agent.app.http.endpoints.sessions import router as sessions_router
 from src.agent.app.http.utils.deps import get_llm
 from src.agent.app.lifespan import lifespan
@@ -28,10 +28,7 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/metrics")
-    def metrics() -> dict:
-        return metrics_snapshot()
-
+    app.include_router(metrics_router)
     app.include_router(ask_router)
     app.include_router(jobs_router)
     app.include_router(sessions_router)

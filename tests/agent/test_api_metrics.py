@@ -6,6 +6,7 @@ import fakeredis
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.job_store import create
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.types import LlmReply
 
@@ -37,3 +38,29 @@ def test_metrics_returns_four_signal_groups(monkeypatch):
     assert set(body) == {"latency", "traffic", "errors", "saturation"}
     assert body["traffic"]["requests"] >= 1
     assert "rate_limit" in body["errors"]
+
+
+def test_queue_depth_and_budget_used_are_on_metrics(monkeypatch):
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    app = create_app(
+        environ={
+            "REDIS_URL": "redis://example/0",
+            "API_KEY_BUDGET_USD": "10",
+            "API_RATE_LIMIT": "60",
+            "API_RATE_WINDOW_SECONDS": "60",
+        }
+    )
+    app.dependency_overrides[get_llm] = lambda: _FakeLLM()
+    with TestClient(app) as client:
+        before = client.get("/metrics").json()
+        assert set(before) == {"latency", "traffic", "errors", "saturation"}
+        assert "queue_depth" in before["saturation"]
+        assert "budget_used_usd" in before["saturation"]
+        depth = before["saturation"]["queue_depth"]
+        asyncio.run(create(app.state.redis, kind="listing-batch", total=1, questions=["one"]))
+        asyncio.run(create(app.state.redis, kind="listing-batch", total=1, questions=["two"]))
+        after = client.get("/metrics").json()
+    assert after["saturation"]["queue_depth"] == depth + 2
+    assert after["saturation"]["budget_used_usd"] is not None
+    assert after["saturation"]["rate_limit"] == 60
