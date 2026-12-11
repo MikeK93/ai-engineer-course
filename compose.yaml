@@ -1,4 +1,4 @@
-# api, redis, and mcp. The API uses MCP_URL only (no stdio spawn).
+# api, redis, mcp, and job-worker. The API uses MCP_URL only (no stdio spawn).
 # index_hw03 is the local poisoned corpus index. It is mounted into mcp and
 # opened once by that process. The API does not mount or open the index.
 services:
@@ -25,6 +25,18 @@ services:
       - api_keys:/data
     ports:
       - "8000:8000"
+    depends_on:
+      - redis
+      - mcp
+
+  job-worker:
+    build: .
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      MCP_URL: http://mcp:8080/mcp
+    command: ["python", "main.py", "job-worker"]
     depends_on:
       - redis
       - mcp

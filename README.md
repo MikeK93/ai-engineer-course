@@ -443,7 +443,7 @@ flowchart LR
 
 ## Run stack
 
-Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, and MCP HTTP:
+Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, MCP HTTP, and the job worker:
 
 ```bash
 docker compose up --build
