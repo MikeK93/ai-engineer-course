@@ -402,6 +402,17 @@ Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `t
 | Show the newest request on one screen | `python main.py trace --last` |
 | Are latency, traffic, and errors moving? | `GET /metrics` |
 
+## Golden signals
+
+`GET /metrics` returns four groups. Each request line in `requests.jsonl` (or `log_<UTC timestamp>.json`) repeats them under `golden_signals`.
+
+| Signal | `GET /metrics` | `requests.jsonl` | Alert |
+| --- | --- | --- | --- |
+| Latency | `latency.e2e_ms_p99` | `golden_signals.latency.e2e_ms` | — |
+| Traffic | `traffic.requests` | `golden_signals.traffic` | — |
+| Errors | `errors.provider`, `errors.guard_block`, `errors.rate_limit` | `golden_signals.errors.provider`, `stop` `provider_error` | — |
+| Saturation | `saturation.queue_depth`, `saturation.budget_used_usd` | `golden_signals.saturation.budget_used_fraction` | `alerts.jsonl` `alert` = `key_budget_warning` |
+
 ## Lethal Trifecta
 
 Private data, untrusted content, and an outbound action are dangerous together.
