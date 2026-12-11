@@ -139,8 +139,6 @@ def test_fixture_traces_compute_percentiles_and_cost():
     assert summary["cost_per_1000"] == pytest.approx(0.15)
     text = format_summary(summary)
     assert "2026-12-07" in text
-    assert "Embed and rerank cost: $0" in text
-
 
 def test_cost_comes_from_reported_usage():
     traces = [_trace(0.1, 40, 80, 12, 8)]
@@ -242,3 +240,34 @@ def test_latency_table_keeps_cold_out_of_percentiles():
     text = latency_table(rows)
     assert "| cold | q | 9000 |" in text
     assert "| 100 | 100 |" in text and "| 5 | 5 |" in text
+
+
+def test_cost_table_lists_each_component_and_config_date(tmp_path, monkeypatch):
+    from src.agent.app import config
+    from src.agent.app.api_bench_report import cost_table
+
+    monkeypatch.setattr(config, "PRICE_AS_OF", "2031-01-02")
+    text = cost_table(chat_usd=0.5, price_date=config.PRICE_AS_OF)
+    for name in ("chat model", "query embeddings", "rerank", "judge"):
+        assert name in text
+    assert "2031-01-02" in text
+    assert "| rerank | $0.0000 (zero) |" in text
+    assert "| chat model | $0.5000 |" in text
+    assert "| total | $0.5000 |" in text
+
+
+def test_bench_report_price_date_is_the_config_value(tmp_path, monkeypatch):
+    from src.agent.app import config
+
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    run_api_bench(
+        questions=("What is the price?",),
+        llm=_FakeLLM(),
+        tag="api-bench-date",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+    )
+    text = (tmp_path / "results" / "api-bench-date" / "REPORT.md").read_text(encoding="utf-8")
+    assert config.PRICE_AS_OF in text
+    assert "| judge | $0.0000 (zero) |" in text

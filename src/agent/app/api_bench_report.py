@@ -1,9 +1,11 @@
-"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `percentile`, `latency_table`.
+"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `percentile`, `latency_table`, `cost_table`.
 
 The bench appends this under `# Production`. Eval runs do not read it.
 """
 
 import math
+
+from src.agent.app.config import EMBED_USD_PER_1000, JUDGE_USD_PER_1000, RERANK_USD_PER_1000
 
 
 def improvement(before: list[float], after: list[float]) -> float:
@@ -66,4 +68,18 @@ def latency_table(rows: list[dict]) -> str:
             f"| {cell(hit, 50)} | {cell(hit, 99)} | {cell(miss, 50)} | {cell(miss, 99)} |",
         ]
     )
+    return "\n".join(lines)
+
+
+def cost_table(*, chat_usd: float, price_date: str) -> str:
+    """Cost per 1000 requests by component. Zero components stay in the table, labelled zero."""
+    parts = (
+        ("chat model", chat_usd),
+        ("query embeddings", EMBED_USD_PER_1000),
+        ("rerank", RERANK_USD_PER_1000),
+        ("judge", JUDGE_USD_PER_1000),
+    )
+    lines = [f"Cost per 1000 requests, prices checked {price_date}.", "", "| component | USD |", "| --- | --- |"]
+    lines.extend(f"| {name} | ${usd:.4f}{' (zero)' if usd == 0 else ''} |" for name, usd in parts)
+    lines.append(f"| total | ${sum(usd for _, usd in parts):.4f} |")
     return "\n".join(lines)

@@ -15,11 +15,9 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.api_bench_report import cache_section, latency_table, merge_production_section, percentile
-from src.agent.app.config import PRICE_IN, PRICE_OUT
+from src.agent.app.api_bench_report import cache_section, cost_table, latency_table, merge_production_section, percentile
+from src.agent.app.config import PRICE_AS_OF, PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import StepRecord, Trace
-
-PRICE_AS_OF = "2026-12-07"
 
 QUESTIONS = (
     "What is the asking price?",
@@ -150,7 +148,10 @@ def run_api_bench(
         f"| {row['pass']} | {row['question']} | {row['ms']} |" for row in rows if not row["cold"]
     )
     kept = [_row_trace(row) for row in rows if not row["cold"]]
-    lines.extend(["", latency_table(rows), "", format_summary(summarize(kept))])
+    summary = summarize(kept)
+    lines.extend(["", latency_table(rows), "", format_summary(summary)])
+    if summary["cost_per_1000"] is not None:
+        lines.extend(["", cost_table(chat_usd=summary["cost_per_1000"], price_date=PRICE_AS_OF)])
     off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
     on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
     section = ""
@@ -218,7 +219,7 @@ def summarize(traces: list[Trace]) -> dict:
 
 
 def format_summary(summary: dict) -> str:
-    """One report paragraph. Embed and rerank stay $0 until a run records that usage."""
+    """One report paragraph. Components other than chat are in `cost_table`."""
     if summary["ttft_p50"] is None:
         ttft = "TTFT n/a. "
     else:
@@ -237,5 +238,5 @@ def format_summary(summary: dict) -> str:
         + ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
         + ". "
         + cost
-        + "Embed and rerank cost: $0."
+        .rstrip()
     )
