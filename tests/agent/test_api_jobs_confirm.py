@@ -1,4 +1,4 @@
-"""A side-effect pause waits. Confirm runs the tool; deny records the refusal."""
+"""A side-effect pause waits. Confirm enqueues resume; poll GET until done."""
 
 import asyncio
 import json
@@ -7,7 +7,7 @@ import fakeredis
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import load_keys
-from src.agent.app.api import create_app, get_llm
+from src.agent.app.api import create_app
 from src.agent.domain.types import LlmReply, ToolCall
 
 
@@ -42,7 +42,6 @@ def test_confirm_allows_tool_and_deny_records_refusal(monkeypatch, tmp_path):
             "AGENT_OFFERS_LEDGER": str(tmp_path / "offers.jsonl"),
         }
     )
-    app.dependency_overrides[get_llm] = lambda: ConfirmLLM(call)
     headers = {"Authorization": "Bearer secret"}
 
     def finish(client: TestClient, allow: bool) -> dict:
@@ -60,10 +59,16 @@ def test_confirm_allows_tool_and_deny_records_refusal(monkeypatch, tmp_path):
             json={"allow": allow},
             headers=headers,
         )
-        assert confirmed.status_code == 200
-        return confirmed.json()
+        assert confirmed.status_code == 202
+        record = confirmed.json()
+        for _ in range(10):
+            record = client.get(f"/jobs/{job_id}", headers=headers).json()
+            if record["status"] in {"done", "error"}:
+                break
+        return record
 
     with TestClient(app) as client:
+        app.state.llm = ConfirmLLM(call)
         asyncio.run(load_keys(app.state.redis, ["secret"]))
         allowed = finish(client, True)
         denied = finish(client, False)

@@ -231,6 +231,12 @@ def cmd_api(args):
     serve_api(host=args.host, port=args.port)
 
 
+def cmd_job_worker(args):
+    from src.agent.app.job_worker import serve_job_worker
+
+    serve_job_worker()
+
+
 def cmd_api_bench(args):
     from pathlib import Path
 
@@ -653,6 +659,8 @@ def main():
     p.add_argument("--host", default="127.0.0.1", help="Bind host")
     p.add_argument("--port", type=int, default=8000, help="Bind port")
     p.set_defaults(fn=cmd_api)
+
+    sub.add_parser("job-worker", help="Run the durable job worker (arq)").set_defaults(fn=cmd_job_worker)
 
     p = sub.add_parser("api-bench", help="Bench POST /ask with the response cache off, then on")
     p.add_argument("--tag", default=None, help="Run tag (default api-bench-<UTC timestamp>)")

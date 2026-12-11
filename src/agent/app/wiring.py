@@ -319,6 +319,18 @@ class AgentSession:
             raise RuntimeError("no run to resume")
         return self._sync(await self._loop.aresume(allowed))
 
+    def export_checkpoint(self):
+        """Loop pause snapshot. Raises when there is no run."""
+        if self._loop is None:
+            raise RuntimeError("no run to export")
+        return self._loop.export_checkpoint()
+
+    async def aresume_checkpoint(self, checkpoint, allowed: bool) -> Trace:
+        """New loop from a stored pause, then async resume."""
+        self._loop = self._start()
+        self._loop.restore(checkpoint)
+        return self._sync(await self._loop.aresume(allowed))
+
     def _sync(self, trace: Trace) -> Trace:
         self.pending = None if self._loop is None else self._loop.pending
         return trace

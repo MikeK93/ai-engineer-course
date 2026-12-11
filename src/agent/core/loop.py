@@ -45,6 +45,7 @@ from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.limits import check_limits, repeat_blocked
 from src.agent.core.memory import Memory
 from src.agent.core.untrusted import wrap_untrusted
+from src.agent.domain.checkpoint import EvidenceSnapshot, LoopCheckpoint
 from src.agent.domain.evidence import Evidence
 from src.agent.domain.ports import Clock, LlmPort
 from src.agent.domain.trace import (
@@ -157,6 +158,69 @@ class AgentLoop:
     def pending(self) -> PendingCall | None:
         """Side effect waiting for confirm, or None when the loop is not paused."""
         return self._pending.call
+
+    def export_checkpoint(self) -> LoopCheckpoint:
+        """Snapshot for a confirm pause. The caller stores it; this loop may be dropped."""
+        evidence = self._evidence
+        return LoopCheckpoint(
+            question=self._turn.question,
+            messages=list(self._turn.messages),
+            pending_call=self._pending.call,
+            pending_tool=self._pending.tool,
+            queue=list(self._pending.queue),
+            tokens_in=self._usage.tokens_in,
+            tokens_out=self._usage.tokens_out,
+            model_step=self._usage.model_step,
+            unverified=self._flags.unverified,
+            critic_retries=self._flags.critic_retries,
+            markers=list(self._flags.markers),
+            evidence=EvidenceSnapshot(
+                chunk_ids=sorted(evidence.chunk_ids),
+                labels=dict(evidence.labels),
+                order=list(evidence.order),
+            ),
+            steps=list(self._rows.steps),
+            tool_calls=list(self._rows.calls),
+            confirm_asked=[dict(item) for item in self._rows.asked],
+            ttft_ms=self._ttft_ms,
+        )
+
+    def restore(self, checkpoint: LoopCheckpoint) -> None:
+        """Load a pause. Keeps token and step counters; resets the clock start."""
+        snap = checkpoint.evidence
+        self._pending = _PendingState(
+            call=checkpoint.pending_call,
+            tool=checkpoint.pending_tool,
+            queue=list(checkpoint.queue),
+        )
+        self._usage = _Usage(
+            tokens_in=checkpoint.tokens_in,
+            tokens_out=checkpoint.tokens_out,
+            started=self._clock.now(),
+            model_step=checkpoint.model_step,
+        )
+        self._flags = _RunFlags(
+            unverified=checkpoint.unverified,
+            critic_retries=checkpoint.critic_retries,
+            markers=list(checkpoint.markers),
+        )
+        self._turn = _Turn(
+            question=checkpoint.question,
+            session=None,
+            messages=list(checkpoint.messages),
+        )
+        self._rows = _Rows(
+            steps=list(checkpoint.steps),
+            calls=list(checkpoint.tool_calls),
+            asked=[dict(item) for item in checkpoint.confirm_asked],
+        )
+        self._evidence = Evidence(
+            chunk_ids=frozenset(snap.chunk_ids),
+            labels=dict(snap.labels),
+            order=tuple(snap.order),
+        )
+        self._ttft_ms = checkpoint.ttft_ms
+        self._bind_arg_defaults_for(None)
 
     def run(
         self,

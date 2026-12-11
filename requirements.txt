@@ -24,3 +24,6 @@ uvicorn[standard]>=0.32,<1
 redis>=5,<9
 fakeredis>=2.26,<3
 httpx>=0.27,<1
+arq>=0.26,<1
+# Do not install hiredis: its parser binds FakeAsyncRedis to one asyncio loop and
+# breaks TestClient tests that seed keys with asyncio.run on a shared client.

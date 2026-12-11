@@ -449,7 +449,11 @@ Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, an
 docker compose up --build
 ```
 
-The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Local dev without Docker: `make api` plus Redis on `REDIS_URL`.
+The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Local dev without Docker: `make api` plus Redis on `REDIS_URL`, and `make job-worker` (or `python main.py job-worker`) so listing-batch / shortlist-compare / confirm run outside the API process. Prefer `MCP_URL` so the API and worker share the HTTP MCP server.
+
+## Job restart
+
+Jobs are durable Redis records plus an arq worker ([ADR 0003](docs/adr/0003-durable-job-worker.md); supersedes [ADR 0002](docs/adr/0002-background-jobs-redis.md)). The API enqueues `run` or `resume`; it does not keep the agent in memory. Killing the API leaves the worker running. Killing the worker leaves Redis at the last saved question index; a new `job-worker` retries from there (finished `result` rows are skipped). Confirm parks a loop checkpoint and `pending_tool` on the record; after API and worker are back, `POST /jobs/{job_id}/confirm` writes `decision` and returns 202; the worker restores the checkpoint and continues later questions. A crash after `effect_started` becomes `error` instead of a second `submit_offer`. Spot progress with `GET /jobs/{job_id}` (`status`, `processed` / `total`, `pending_tool` when waiting). TTL remains `JOB_RECORD_TTL_SECONDS` (default 604800). The earlier hand run under ADR 0002 is in [`results/hw04-audit/restart.md`](results/hw04-audit/restart.md).
 
 ## Response Cache
 

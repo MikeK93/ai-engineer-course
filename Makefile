@@ -43,6 +43,9 @@ export MCP_URL
 api:
 	$(PYTHON) main.py api
 
+job-worker:
+	$(PYTHON) main.py job-worker
+
 extract:
 	$(PYTHON) main.py run --config configs/api_t0.yaml --golden --prompt latest --golden-version latest
 

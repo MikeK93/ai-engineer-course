@@ -6,7 +6,7 @@ import fakeredis
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import load_keys
-from src.agent.app.api import create_app, get_llm
+from src.agent.app.api import create_app
 from src.agent.domain.types import LlmReply
 
 
@@ -25,10 +25,10 @@ def test_listing_batch_finishes_when_one_item_fails(monkeypatch):
         lambda url, factory=None: redis,
     )
     app = create_app(environ={"REDIS_URL": "redis://example/0", "API_KEY_BUDGET_USD": "10"})
-    app.dependency_overrides[get_llm] = lambda: FakeLLM()
     headers = {"Authorization": "Bearer secret"}
 
     with TestClient(app) as client:
+        app.state.llm = FakeLLM()
         asyncio.run(load_keys(app.state.redis, ["secret"]))
         created = client.post(
             "/jobs/listing-batch",

@@ -22,7 +22,6 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     app.state.env = dict(os.environ if environ is None else environ)
     app.state.env_is_process = environ is None
-    app.state.sessions = {}
     app.state.session_store = SessionStore(app.state.env.get("SESSION_DB", "output/sessions.sqlite"))
 
     @app.get("/health")

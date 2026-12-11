@@ -342,7 +342,7 @@ Starts once the backend is done (**P5.G** signed off). No task in this phase is 
 
 ### Phase 7. Close the gaps + learn it by hand (8 h)
 
-Like HW03, this phase is **agent code plus a manual human step**: every block pairs a small agent task with a `(HUMAN)` experiment, because the point here is understanding what was built, not a green pipeline. The agent ticks only its own boxes; `(HUMAN)` tasks and `P7.G*` gates stay unticked until the human says so. `(paid)` = spends API money, human runs it.
+Like HW03, this phase is **agent code plus a manual human step**: every block pairs a small agent task with a `(HUMAN)` experiment, because the point here is understanding what was built, not a green pipeline. The agent ticks only its own boxes; `(HUMAN)` tasks and `P7.G`* gates stay unticked until the human says so. `(paid)` = spends API money, human runs it.
 
 Source: five read-only audits (CI and artifacts, restart, bench and cost, guardrails and PII, observability). Order: blocking repo correctness first, then one code gap per block with its experiment, then the bench on real numbers, then the pitfall table, then the handoff.
 
@@ -361,17 +361,17 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
   check: `data/chunks_manifest.json` says `rag-v4`; `python main.py agent-lint` exits 0; `pytest tests/agent/test_api_eval_tasks.py -q` is green
 - [x] P7.5 (HUMAN) Clean-clone dry run: clone `hw04` into an empty folder, fresh venv, `pip install -r requirements.txt`, then run both CI command sets (`pytest tests/agent/test_api*.py tests/agent/test_architecture.py -q`, `pytest tests/rag tests/rag_eval -q`). — none. depends: P7.1–P7.4, P7.4a
   do: record every command that needed a file the clone did not have | record: `results/hw04-audit/clean-clone.md` + one `REFLECTION_NOTES.md` line | agent: do not tick
-- [ ] P7.6 (HUMAN, paid) Refresh `evals/baseline.json` from a live `python main.py rag-eval` so the baseline is not the stale 0.72 from 17.11, and confirm the raised floors stay green. — `evals/baseline.json`. depends: P7.2, P7.4a
+- [x] P7.6 (HUMAN, paid) Refresh `evals/baseline.json` from a live `python main.py rag-eval` so the baseline is not the stale 0.72 from 17.11, and confirm the raised floors stay green. — `evals/baseline.json`. depends: P7.2, P7.4a
   do: `python main.py rag-eval`, then `python main.py save-baseline` (or the documented equivalent) | record: run id and metrics in `REFLECTION_NOTES.md` | agent: do not tick
   explain: why a floor far below the measured value hides regressions, and which artifacts in this repo would leak document text if it were public.
   **REVIEW STOP**
-- [ ] P7.G1 Human review gate: clean clone passes, floors and baseline accepted, artifact decision signed. depends: P7.1–P7.6, P7.4a
+- [x] P7.G1 Human review gate: clean clone passes, floors and baseline accepted, artifact decision signed. depends: P7.1–P7.6, P7.4a
 
 #### 7B. Restart and background jobs
 
-- [ ] P7.7 [R5] README `# Production`: one paragraph on restart — `BackgroundTasks` dies with the process, the Redis record stays `running` until TTL, how to spot and re-submit such a job, and why no worker was added. Links ADR `docs/adr/0002-background-jobs-redis.md`. — `README.md`. depends: P7.G1
+- [x] P7.7 [R5] README `# Production`: one paragraph on restart — `BackgroundTasks` dies with the process, the Redis record stays `running` until TTL, how to spot and re-submit such a job, and why no worker was added. Links ADR `docs/adr/0002-background-jobs-redis.md`. — `README.md`. depends: P7.G1
   check: `rg -n "restart" README.md` finds the paragraph under `# Production`; zero deletions above it | commit: `P7.7: readme restart behaviour for jobs` | review: matches ADR, honest about the stuck state
-- [ ] P7.8 [R5] Proof test: a job record written by one app instance is read by a second instance built on the same Redis and is still `running` (no in-process memory involved). — `tests/agent/test_job_store.py` or a new `tests/agent/test_jobs_restart.py`. depends: P7.7
+- [x] P7.8 [R5] Proof test: a job record written by one app instance is read by a second instance built on the same Redis and is still `running` (no in-process memory involved). — `tests/agent/test_job_store.py` or a new `tests/agent/test_jobs_restart.py`. depends: P7.7
   check: the test fails if job state is kept in process memory instead of Redis | commit: `P7.8: job survives app restart test` | review: fakeredis only, no sleep-based timing
 - [ ] P7.9 (HUMAN) Restart experiment: `python main.py api`, `POST /jobs/listing-batch`, kill the process mid-run, start it again, `GET /jobs/{id}` — observe `running` forever and try the documented recovery. — none. depends: P7.8
   do: keep the four curl commands and their output | record: `results/hw04-audit/restart.md`, referenced from the README paragraph | agent: do not tick
