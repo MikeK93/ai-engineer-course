@@ -33,6 +33,17 @@ def test_hit_miss_section_keeps_cold_out_of_percentiles():
     assert "999" not in text.split("miss p50", 1)[1]
 
 
+def test_production_plan_marks_response_cache_and_matches_the_table():
+    text = cache_section([100.0] * 20, [70.0] * 20)
+    assert "Improvement: 30%." in text
+    assert "Measured: response cache 30% (table above)." in text
+    assert "fewer retrieved chunks" in text
+    assert "skip the judge" in text
+    implemented = [line for line in text.splitlines() if line.startswith("|") and "implemented" in line]
+    assert len(implemented) == 1
+    assert "response cache" in implemented[0]
+
+
 def test_merge_production_section_keeps_prefix():
     existing = "# HW03\n\nkeep this paragraph.\n\n# Production\n\n## Old\n\nstale\n"
     fresh = "# Production\n\n## Response Cache\n\nnew bench\n"

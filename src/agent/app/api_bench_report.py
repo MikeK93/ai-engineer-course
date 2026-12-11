@@ -12,6 +12,19 @@ def improvement(before: list[float], after: list[float]) -> float:
     return (base - (sum(after) / len(after))) / base
 
 
+def _savings_plan(measured: float) -> str:
+    """Candidate steps and the one measured result. `measured` is the cache table's improvement."""
+    return (
+        "## -30% plan\n\n"
+        "| candidate | expected saving | status |\n"
+        "| --- | --- | --- |\n"
+        "| response cache | repeated questions skip the model | implemented |\n"
+        "| fewer retrieved chunks | shorter prompts, less input | candidate |\n"
+        "| skip the judge when the answer cites a span | one fewer model call | candidate |\n\n"
+        f"Measured: response cache {measured:.0%} (table above).\n"
+    )
+
+
 def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
     """Markdown table for one repeated set. `before_ms` is cache off, `after_ms` is cache on."""
     gain = improvement(before_ms, after_ms)
@@ -22,7 +35,8 @@ def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
         "| --- | --- |\n"
         f"| before | {sum(before_ms) / len(before_ms):.1f} |\n"
         f"| after | {sum(after_ms) / len(after_ms):.1f} |\n\n"
-        f"Improvement: {gain:.0%}.\n"
+        f"Improvement: {gain:.0%}.\n\n"
+        + _savings_plan(gain)
     )
 
 
