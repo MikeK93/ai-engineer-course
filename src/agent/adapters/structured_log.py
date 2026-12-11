@@ -1,4 +1,5 @@
-"""One JSON line per gateway request. Public API: `log_request`, `log_rate_limited`.
+"""One JSON line per gateway request. Public API: `log_request`, `log_rate_limited`,
+`record_provider_error`, `log_provider_failure`.
 
 Stderr (`agent.request`) carries the trace id, stages, token counts, cost, stop, and
 Golden Signals. It does not carry the question or the answer. That summary, plus
@@ -12,6 +13,7 @@ import json
 import logging
 import math
 import os
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -249,6 +251,27 @@ def log_rate_limited(
         provider_error=0,
     )
     _emit({"trace_id": trace_id, "stop": "rate_limited", "golden_signals": signals})
+
+
+def record_provider_error() -> None:
+    """Count one provider 429 or 5xx, including a fallback attempt."""
+    with _lock:
+        _counters["errors_provider"] += 1
+
+
+def log_provider_failure(*, attempts: int = 1) -> None:
+    """Log one failed provider request. The attempts were already counted."""
+    signals = _golden_signals(
+        e2e_ms=None,
+        ttft_ms=None,
+        rate_limit_remaining=None,
+        budget_spent_usd=None,
+        budget_cap_usd=None,
+        provider_error=attempts,
+    )
+    with _lock:
+        _counters["requests"] += 1
+    _emit({"trace_id": uuid.uuid4().hex, "stop": "provider_error", "golden_signals": signals})
 
 
 def log_request(
