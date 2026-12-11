@@ -18,7 +18,7 @@ from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
 from src.agent.app.api_bench_report import cache_section, merge_production_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
-from src.agent.domain.trace import Trace
+from src.agent.domain.trace import StepRecord, Trace
 
 PRICE_AS_OF = "2026-12-07"
 
@@ -52,13 +52,20 @@ def default_tag() -> str:
 
 
 class _Calls:
+    """Counts model calls and keeps the usage each reply reported."""
+
     def __init__(self, inner) -> None:
         self._inner = inner
         self.calls = 0
+        self.tokens_in = 0
+        self.tokens_out = 0
 
     async def achat(self, messages, specs):
         self.calls += 1
-        return await self._inner.achat(messages, specs)
+        reply = await self._inner.achat(messages, specs)
+        self.tokens_in += reply.tokens_in
+        self.tokens_out += reply.tokens_out
+        return reply
 
 
 def run_api_bench(
@@ -89,6 +96,7 @@ def run_api_bench(
         for label in ("off", "on"):
             for index, question in enumerate(questions):
                 before = counter.calls
+                tokens_before = (counter.tokens_in, counter.tokens_out)
                 started = time.perf_counter()
                 response = client.post("/ask", json={"question": question}, headers=headers)
                 rows.append(
@@ -98,6 +106,9 @@ def run_api_bench(
                         "ms": int((time.perf_counter() - started) * 1000),
                         "cold": label == "off" and index == 0,
                         "cached": counter.calls == before,
+                        "model_calls": counter.calls - before,
+                        "tokens_in": counter.tokens_in - tokens_before[0],
+                        "tokens_out": counter.tokens_out - tokens_before[1],
                         "stop": response.json().get("stop"),
                         "status": response.status_code,
                     }
@@ -116,11 +127,7 @@ def run_api_bench(
     lines.extend(
         f"| {row['pass']} | {row['question']} | {row['ms']} |" for row in rows if not row["cold"]
     )
-    kept = [
-        Trace(question=row["question"], answer=None, stop=row.get("stop") or "answer", seconds=row["ms"] / 1000)
-        for row in rows
-        if not row["cold"]
-    ]
+    kept = [_row_trace(row) for row in rows if not row["cold"]]
     lines.extend(["", format_summary(summarize(kept))])
     off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
     on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
@@ -134,6 +141,20 @@ def run_api_bench(
     if section and repo_report is not None:
         prior = repo_report.read_text(encoding="utf-8") if repo_report.is_file() else ""
         repo_report.write_text(merge_production_section(prior, section), encoding="utf-8")
+
+
+def _row_trace(row: dict) -> Trace:
+    """A trace with the usage the model reported. Each model call adds one model step."""
+    steps = [StepRecord(index=i + 1, kind="model", name="llm") for i in range(row.get("model_calls", 0))]
+    return Trace(
+        question=row["question"],
+        answer=None,
+        stop=row.get("stop") or "answer",
+        seconds=row["ms"] / 1000,
+        steps=steps,
+        tokens_in=row.get("tokens_in", 0),
+        tokens_out=row.get("tokens_out", 0),
+    )
 
 
 def _percentile(values: list[int], pct: float) -> int | None:
@@ -151,6 +172,11 @@ def summarize(traces: list[Trace]) -> dict:
     model = [step.ms for trace in traces for step in trace.steps if step.kind == "model" and step.ms is not None]
     search = [call.search_ms for trace in traces for call in trace.tool_calls if call.search_ms is not None]
     rerank = [call.rerank_ms for trace in traces for call in trace.tool_calls if call.rerank_ms is not None]
+    missing = sum(
+        1
+        for trace in traces
+        if any(step.kind == "model" for step in trace.steps) and trace.tokens_in + trace.tokens_out == 0
+    )
     spent = sum(usd_cost(trace.tokens_in, trace.tokens_out, PRICE_IN, PRICE_OUT) for trace in traces)
     return {
         "e2e_p50": _percentile(e2e, 50),
@@ -162,7 +188,8 @@ def summarize(traces: list[Trace]) -> dict:
             "search": _percentile(search, 50),
             "rerank": _percentile(rerank, 50),
         },
-        "cost_per_1000": (spent / len(traces) * 1000) if traces else 0.0,
+        "usage_missing": missing,
+        "cost_per_1000": None if missing else ((spent / len(traces) * 1000) if traces else 0.0),
         "embed_rerank_usd": 0,
     }
 
@@ -170,11 +197,17 @@ def summarize(traces: list[Trace]) -> dict:
 def format_summary(summary: dict) -> str:
     """One report paragraph. Embed and rerank stay $0 until a run records that usage."""
     stages = summary["stages"]
+    if summary["cost_per_1000"] is None:
+        cost = f"Cost per 1000: usage missing on {summary['usage_missing']} model run(s), no cost reported. "
+    else:
+        cost = (
+            f"Cost per 1000: ${summary['cost_per_1000']:.4f} "
+            f"at ${PRICE_IN}/${PRICE_OUT} per million tokens as of {PRICE_AS_OF}. "
+        )
     return (
         f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
         f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
         f"Stages p50 ms: model {stages['model']}, search {stages['search']}, rerank {stages['rerank']}. "
-        f"Cost per 1000: ${summary['cost_per_1000']:.4f} "
-        f"at ${PRICE_IN}/${PRICE_OUT} per million tokens as of {PRICE_AS_OF}. "
-        "Embed and rerank cost: $0."
+        + cost
+        + "Embed and rerank cost: $0."
     )

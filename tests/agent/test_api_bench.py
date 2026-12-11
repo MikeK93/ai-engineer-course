@@ -139,3 +139,34 @@ def test_fixture_traces_compute_percentiles_and_cost():
     text = format_summary(summary)
     assert "2026-12-07" in text
     assert "Embed and rerank cost: $0" in text
+
+
+def test_cost_comes_from_reported_usage():
+    traces = [_trace(0.1, 40, 80, 12, 8)]
+    summary = summarize(traces)
+    assert summary["cost_per_1000"] > 0
+    assert "usage missing" not in format_summary(summary)
+
+
+def test_missing_usage_is_explicit_not_zero():
+    trace = _trace(0.1, 40, 80, 12, 8).model_copy(update={"tokens_in": 0, "tokens_out": 0})
+    summary = summarize([trace])
+    assert summary["cost_per_1000"] is None
+    text = format_summary(summary)
+    assert "usage missing" in text
+    assert "Cost per 1000: $0" not in text
+
+
+def test_bench_report_cost_is_non_zero(tmp_path, monkeypatch):
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    run_api_bench(
+        questions=("What is the price?", "What is the rent?"),
+        llm=_FakeLLM(),
+        tag="api-bench-cost",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+    )
+    text = (tmp_path / "results" / "api-bench-cost" / "REPORT.md").read_text(encoding="utf-8")
+    assert "usage missing" not in text
+    assert "Cost per 1000: $0.0000" not in text
