@@ -41,6 +41,7 @@ then one indented line: `check:` …, `commit:` …, `review:` …
 | 4 | Observability | 4 | not started | no | no |
 | 5 | Architecture and failover | 3 | not started | no | no |
 | 6 | Demo UI brainstorm (after P5.G) | 1 | not started | no | no |
+| 7 | Close the gaps + learn it by hand | 8 | not started | no | no |
 | 9 | **Stretch** (after Phase 5 gate) | — | not started | no | no |
 
 Suggested pacing: P0 Mon 07.12; P1 Tue–Wed; P2 Thu; P3 Fri; P4 Sat; P5 Sun 09.12; buffer Mon 10.12.
@@ -339,6 +340,157 @@ Starts once the backend is done (**P5.G** signed off). No task in this phase is 
 
 ---
 
+### Phase 7. Close the gaps + learn it by hand (8 h)
+
+Like HW03, this phase is **agent code plus a manual human step**: every block pairs a small agent task with a `(HUMAN)` experiment, because the point here is understanding what was built, not a green pipeline. The agent ticks only its own boxes; `(HUMAN)` tasks and `P7.G*` gates stay unticked until the human says so. `(paid)` = spends API money, human runs it.
+
+Source: five read-only audits (CI and artifacts, restart, bench and cost, guardrails and PII, observability). Order: blocking repo correctness first, then one code gap per block with its experiment, then the bench on real numbers, then the pitfall table, then the handoff.
+
+#### 7A. Clean clone, CI gates, artifacts (blocking)
+
+- [x] P7.1 [R6] Guardrail eval-task test must not need the gitignored poisoned corpus: ship a tiny tracked fixture (a few chunks) and read it instead of `data/poisoned/chunks.jsonl`. — `tests/agent/test_api_eval_tasks.py`, `tests/agent/fixtures/poisoned_chunks.jsonl`. depends: P5.G
+  check: in a fresh `git clone` of `hw04` into an empty folder, `python -m pytest tests/agent/test_api_eval_tasks.py -q` is green (today `test_api_guardrail_tasks_lint_and_stay_offline` fails on the missing file) | commit: `P7.1: clean-clone fixture for guardrail tasks` | review: fixture has no internal doc text
+- [x] P7.2 [R8] Raise the RAG gate floors to just under today's measured values (`pass` 0.7 → 0.85 with recall/grounded likewise); a regression must fail the gate. — `src/rag_eval/gate.py`, `tests/rag_eval/`. depends: P5.G | parallel
+  check: `pytest tests/rag_eval -q`; a metric dropped 0.1 below current exits 1 with a `floor:` line | commit: `P7.2: raise rag gate floors to current` | review: floors honest, not aspirational
+- [x] P7.3 [R8] Wire the agent-eval floor: `make agent-eval` passes `--min-pass` with the accepted rate (0.50 per P2.G) and README names it; the gate itself already exists in `src/agent_eval/run.py`. — `Makefile`, `README.md` under `# Production`. depends: P5.G | parallel
+  check: `make -n agent-eval` prints `--min-pass`; README states the floor and that the run is paid and human-run | commit: `P7.3: agent-eval min-pass floor` | review: no scorer loosening to clear the floor
+- [x] P7.4 [R16] Artifact exposure: ignore the per-document `results/` bodies that carry full chunk text, keep `results/<tag>/REPORT.md` tracked, and write one README line on why `data/chunks.jsonl` stays tracked (clean-clone index build) and what that means for a public repo. — `.gitignore`, `README.md`, `git rm --cached` on the result bodies. depends: P5.G
+  check: `git ls-files results` lists only `REPORT.md` files; `git ls-files data/chunks.jsonl` still prints the path; README says why | commit: `P7.4: untrack result bodies, document corpus exposure` | review: nothing needed by CI was untracked
+- [x] P7.4a (HUMAN) Rebuild chunks on `rag-v4` and move stored ids off `doc_id#index`. — `data/chunks.jsonl`, `data/chunks_manifest.json`, `index/`, `evals/agent_tasks.json`, `tests/agent/fixtures/poisoned_chunks.jsonl`. depends: P7.1
+  do: `python main.py chunk`, then `python main.py index`, then `make poisoned`. New ids are `{doc_id}#{sha256(text)}` (`chunk_id_for`). Point every `relevant` id in `evals/agent_tasks.json` at the new id for that same text, and put those ids in the stub fixture. `evals/testset.json` cites evidence text, not ids; leave it. | record: one `REFLECTION_NOTES.md` line | agent: do not tick
+  check: `data/chunks_manifest.json` says `rag-v4`; `python main.py agent-lint` exits 0; `pytest tests/agent/test_api_eval_tasks.py -q` is green
+- [x] P7.5 (HUMAN) Clean-clone dry run: clone `hw04` into an empty folder, fresh venv, `pip install -r requirements.txt`, then run both CI command sets (`pytest tests/agent/test_api*.py tests/agent/test_architecture.py -q`, `pytest tests/rag tests/rag_eval -q`). — none. depends: P7.1–P7.4, P7.4a
+  do: record every command that needed a file the clone did not have | record: `results/hw04-audit/clean-clone.md` + one `REFLECTION_NOTES.md` line | agent: do not tick
+- [ ] P7.6 (HUMAN, paid) Refresh `evals/baseline.json` from a live `python main.py rag-eval` so the baseline is not the stale 0.72 from 17.11, and confirm the raised floors stay green. — `evals/baseline.json`. depends: P7.2, P7.4a
+  do: `python main.py rag-eval`, then `python main.py save-baseline` (or the documented equivalent) | record: run id and metrics in `REFLECTION_NOTES.md` | agent: do not tick
+  explain: why a floor far below the measured value hides regressions, and which artifacts in this repo would leak document text if it were public.
+  **REVIEW STOP**
+- [ ] P7.G1 Human review gate: clean clone passes, floors and baseline accepted, artifact decision signed. depends: P7.1–P7.6, P7.4a
+
+#### 7B. Restart and background jobs
+
+- [ ] P7.7 [R5] README `# Production`: one paragraph on restart — `BackgroundTasks` dies with the process, the Redis record stays `running` until TTL, how to spot and re-submit such a job, and why no worker was added. Links ADR `docs/adr/0002-background-jobs-redis.md`. — `README.md`. depends: P7.G1
+  check: `rg -n "restart" README.md` finds the paragraph under `# Production`; zero deletions above it | commit: `P7.7: readme restart behaviour for jobs` | review: matches ADR, honest about the stuck state
+- [ ] P7.8 [R5] Proof test: a job record written by one app instance is read by a second instance built on the same Redis and is still `running` (no in-process memory involved). — `tests/agent/test_job_store.py` or a new `tests/agent/test_jobs_restart.py`. depends: P7.7
+  check: the test fails if job state is kept in process memory instead of Redis | commit: `P7.8: job survives app restart test` | review: fakeredis only, no sleep-based timing
+- [ ] P7.9 (HUMAN) Restart experiment: `python main.py api`, `POST /jobs/listing-batch`, kill the process mid-run, start it again, `GET /jobs/{id}` — observe `running` forever and try the documented recovery. — none. depends: P7.8
+  do: keep the four curl commands and their output | record: `results/hw04-audit/restart.md`, referenced from the README paragraph | agent: do not tick
+  explain: what exactly is lost when the API restarts, who notices, and what a worker queue would change.
+  **REVIEW STOP**
+- [ ] P7.G2 Human review gate: restart paragraph matches the observed behaviour. depends: P7.7–P7.9
+
+#### 7C. Guardrail claims match the code
+
+- [ ] P7.10 [R10, R11] The README threat model names a trace flag that does not exist (`untrusted_injection_seen` vs the real `untrusted_injection`). Fix the README wording and add a test that reads `README.md` and asserts every trace field it names exists on `Trace`. — `README.md`, `tests/agent/test_injection.py` or a new `tests/agent/test_readme_claims.py`. depends: P7.G1
+  check: the test fails when the README names a non-existent field; `rg -n "untrusted_injection" README.md` matches the real name | commit: `P7.10: lock readme guardrail claims to trace fields` | review: test reads the file, not a copy of the string
+- [ ] P7.11 (HUMAN) Injection experiment: ask a question that pulls the poisoned investor notice, then one that reaches a confirm tool; read the resulting trace and find the injection flag and the Guard decision yourself. — none. depends: P7.10
+  do: run both through the API with the poisoned index | record: the two trace ids and what you saw in `results/hw04-audit/injection.md` | agent: do not tick
+  explain: which of the three lethal-trifecta legs your system has, and which single mechanism breaks the combination.
+  **REVIEW STOP**
+- [ ] P7.G3 Human review gate: README threat model is true of the code. depends: P7.10–P7.11
+
+#### 7D. PII before every write, not only before the model
+
+- [ ] P7.12 [R9] `requests.jsonl` stores the raw `Trace` body. Mask the trace before it is written (log line, JSONL, alerts), and make the test open the file and assert no raw email, `+380` number, or ІПН is in it. — `src/agent/adapters/structured_log.py`, `tests/agent/test_api_pii.py`. depends: P7.G1
+  check: the test reads `requests.jsonl` from `GATEWAY_LOG_DIR` and fails if masking is removed | commit: `P7.12: mask trace before jsonl write` | review: masking in one place, not per call site
+- [ ] P7.13 [R9] Mask before the remaining writes: cached answer value, the eval task question written into `evals/runs/<tag>/`, and the CLI trace dump. — `src/agent/app/http/endpoints/ask.py`, `src/agent_eval/run.py`, `src/agent/adapters/trace_files.py`, tests beside each. depends: P7.12
+  check: one test per write path proves masks only | commit: `P7.13: mask before cache, eval, and cli writes` | review: still one `mask_pii`, no second rule set
+- [ ] P7.14 (HUMAN) Grep experiment: ask with a real-looking `+380` phone and an ІПН through the API, the CLI, and one eval task, then grep `evals/runs/`, the Redis values, and `requests.jsonl` for those digits. — none. depends: P7.13
+  do: paste the grep commands and their (empty) output | record: `results/hw04-audit/pii.md` | agent: do not tick
+  explain: every place a question is written to disk or Redis, and where the mask is applied for each.
+  **REVIEW STOP**
+- [ ] P7.G4 Human review gate: nothing but masks in logs, trace, cache, eval. depends: P7.12–P7.14
+
+#### 7E. No sync call on the event loop
+
+- [ ] P7.15 [R2] `embed(question)` runs synchronously on the loop in the ask and session routes. Move it off the loop (`asyncio.to_thread` inside the adapter boundary) and add a concurrency test that fails while the call blocks. — `src/agent/app/http/endpoints/ask.py`, `src/agent/app/http/endpoints/sessions.py`, `tests/agent/test_api_semantic_cache.py` or a new `tests/agent/test_api_concurrency.py`. depends: P7.G1
+  check: two overlapping requests finish in well under the sum of their embed times; the test fails if `to_thread` is removed | commit: `P7.15: embed off the event loop` | review: no whole-turn `to_thread`, layer rule intact
+- [ ] P7.16 (HUMAN) Load experiment: 20 concurrent asks against the local API before and after the change; compare p50 and p99 from `GET /metrics`. — none. depends: P7.15
+  do: same question set both times, cache off | record: the two number pairs in `results/hw04-audit/concurrency.md` | agent: do not tick
+  explain: why green tests can hide a server that serves one request at a time, and how the test now catches it.
+  **REVIEW STOP**
+- [ ] P7.G5 Human review gate: concurrency numbers accepted. depends: P7.15–P7.16
+
+#### 7F. Cache key completeness
+
+- [ ] P7.17 [R3] The response-cache key has no corpus or index version, so a rebuilt index serves old answers. Add the index version to `cache_key` (and the semantic-cache scope) with a test that a changed index version misses. — `src/agent/adapters/response_cache.py`, `src/agent/adapters/semantic_cache.py`, `tests/agent/test_response_cache.py`. depends: P7.G1
+  check: same question + new index version → miss; the test fails if the field is dropped from the key | commit: `P7.17: index version in cache key` | review: version read once at startup, not per request
+- [ ] P7.18 (HUMAN) Reindex experiment: ask, confirm a cache hit, rebuild the poisoned index (`make poisoned`), ask again and watch it miss. — none. depends: P7.17
+  do: show the cache hit/miss evidence from the log line both times | record: `results/hw04-audit/cache-key.md` | agent: do not tick
+  explain: everything the answer depends on, and which of those is in the key today.
+  **REVIEW STOP**
+- [ ] P7.G6 Human review gate: key covers prompt, model, autonomy, tools, index. depends: P7.17–P7.18
+
+#### 7G. A trace you can actually read
+
+- [ ] P7.19 [R12] Guardrails are invisible: set `Trace.guardrails_ms` around the PII and injection checks, and log blocked requests (injection 4xx) as their own line with `stop=blocked`. — `src/agent/app/http/endpoints/ask.py`, `src/agent/adapters/structured_log.py`, `tests/agent/test_structured_log.py`. depends: P7.G1
+  check: a blocked ask appends one line with `stop=blocked`; a normal ask has non-null `guardrails_ms` | commit: `P7.19: log guardrail stage and blocked requests` | review: masked question only
+- [ ] P7.20 [R12] `python main.py trace --last` pretty-prints the newest `requests.jsonl` entry: stages with ms, tokens, cost, stop, flags. Read-only, no new store. — `main.py`, `src/agent/app/cli.py`, `tests/agent/test_cli.py`. depends: P7.19
+  check: `python main.py trace --last` on a fixture log prints the stage table; `--help` shows the flag | commit: `P7.20: trace viewer command` | review: one screen of output, no new dependency
+- [ ] P7.21 [R16] README `# Production`: short "Where to look" block — log files, `trace --last`, `GET /metrics`, and which question each answers. — `README.md`. depends: P7.20
+  check: the block names `requests.jsonl`, `alerts.jsonl`, `trace --last`, `/metrics` | commit: `P7.21: readme where to look` | review: paths match `GATEWAY_LOG_DIR`
+- [ ] P7.22 (HUMAN) Read one trace end to end: run a question that searches, reranks, calls a tool and answers, then explain each stage's ms out loud before looking at the code. — none. depends: P7.21
+  do: use `trace --last` | record: the trace id and your stage-by-stage reading in `results/hw04-audit/trace.md` | agent: do not tick
+  explain: where the time actually goes in one request, and which stage you would attack first.
+  **REVIEW STOP**
+- [ ] P7.G7 Human review gate: a stranger can find a request's story from the README alone. depends: P7.19–P7.22
+
+#### 7H. Four signals that are really collected, and the alert
+
+- [ ] P7.23 [R12] `errors.provider` is always 0 and an LLM outage returns 503 without a log line. Count provider 429 and 5xx (including the fallback attempt) and log the failed request. — `src/agent/adapters/llm_litellm.py` (count hook only), `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P7.G1
+  check: forced primary 429 then fallback failure → `errors.provider` ≥ 1 and one log line with `stop=provider_error` | commit: `P7.23: count provider errors` | review: adapter still imports no app code
+- [ ] P7.24 [R12] Increment the guardrail block counter on every 4xx guard decision, and add the "I don't know" share (answers with no citation / abstain stop) to the snapshot. — `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P7.23
+  check: one blocked and one abstaining request move both numbers | commit: `P7.24: guard blocks and dont-know share` | review: abstain definition stated in the docstring
+- [ ] P7.25 [R12] Saturation: job queue depth (pending + running from `job_store`) and the budget/limit numbers in `GET /metrics`, not only on each log line. — `src/agent/app/http/endpoints/` metrics route, `src/agent/adapters/job_store.py`, `tests/agent/test_api_metrics.py`. depends: P7.24
+  check: `/metrics` returns four groups with queue depth and budget used; two queued jobs raise the depth | commit: `P7.25: queue depth and budget in metrics` | review: YAGNI — one snapshot handler, no dashboard
+- [ ] P7.26 [R16] README `# Production`: table of signal → where to see it (`/metrics` field, log field, alert). Mentions `GET /metrics` for the first time. — `README.md`. depends: P7.25
+  check: every row names a field that `/metrics` or `requests.jsonl` really has | commit: `P7.26: readme golden signals table` | review: four signals, no invented metric
+- [ ] P7.27 (HUMAN) Provoke each signal and watch it move: `curl /metrics`, then burst past the rate limit, send an injection, force a provider failure, queue two jobs, ask something out of corpus; `curl /metrics` again. — none. depends: P7.26
+  do: keep both snapshots side by side | record: `results/hw04-audit/metrics.md` | agent: do not tick
+- [ ] P7.28 (HUMAN) Fire the key-budget alert by hand (code and test exist from P4.3/P4.4): drive one key to 80% of its daily budget and capture the `alert=key_budget_warning` line. — none. depends: P7.26
+  do: lower `API_KEY_BUDGET_USD` locally rather than spending the real cap | record: log snippet or screenshot under `results/hw04-audit/` and linked from the README alert section | agent: do not tick
+  explain: for each of the four signals, which number you would look at at 3 a.m., and what action the alert asks for.
+  **REVIEW STOP**
+- [ ] P7.G8 Human review gate: every documented signal observed moving. depends: P7.23–P7.28
+
+#### 7I. Bench on real numbers
+
+- [ ] P7.29 [R7] The bench trace is synthetic: `tokens_in=0`, cost $0. Take usage from the real trace (litellm usage on the reply) so tokens and cost are non-zero on a live run, and fail the aggregation when usage is missing instead of reporting $0. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P7.G1
+  check: fixture with usage → non-zero cost; fixture without usage → explicit `usage missing` in the report, not 0 | commit: `P7.29: bench cost from real usage` | review: FakeLLM path still offline
+- [ ] P7.30 [R7] Real TTFT and per-stage latency: measure first token on the streaming path and read search / rerank / model / tool ms from the trace instead of leaving them None. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P7.29
+  check: fixture traces produce a TTFT number and four stage rows that sum to ≤ e2e | commit: `P7.30: bench ttft and stage breakdown` | review: TTFT = first content delta, as in P2.3
+- [ ] P7.31 [R7] Several runs, not one: repeat the question set N times per cache mode, report the cold first request as its own row, and split p50/p99 for cache hits and misses. — `src/agent/app/api_bench.py`, `src/agent/app/api_bench_report.py`, tests beside them. depends: P7.30
+  check: `--repeat 3` produces a cold row plus hit and miss percentile columns | commit: `P7.31: bench repeats, cold row, hit/miss split` | review: cold request shown, never averaged in
+- [ ] P7.32 [R8] Cost per 1000 requests including query embeddings, rerank, and the judge, with the price-check date read from config (not a hardcoded string in the report). — `src/agent/app/config.py`, `src/agent/app/api_bench_report.py`, tests. depends: P7.31
+  check: the report lists each cost component and a price date equal to the config value | commit: `P7.32: full cost per 1000 with price date` | review: zero components labelled zero, not hidden
+- [ ] P7.33 [R8] Write the −30% plan: `REPORT.md` `# Production` lists the candidate steps with expected saving, which one was implemented (response cache), and the measured result. — `src/agent/app/api_bench_report.py` section or `REPORT.md`. depends: P7.32
+  check: the plan names at least three candidates and marks the implemented one | commit: `P7.33: minus thirty percent plan` | review: claim backed by the bench table
+- [ ] P7.34 (HUMAN, paid) Live run: `python main.py api-bench` on the ≥20-question set with repeats, then `python main.py agent-eval --tag hw04-after-cache --min-pass 0.50`; paste the before/after table with a cost column into `REPORT.md` `# Production`. — `REPORT.md`, `results/<tag>/`. depends: P7.33
+  do: the cache-on and cache-off tags, then the eval after the cache change | record: tags, pass rate vs the 0.526 baseline, and cost per 1000 | agent: do not tick
+  explain: the before/after numbers in your own words, and why the optimization is only accepted when the eval stayed green.
+  **REVIEW STOP**
+- [ ] P7.G9 Human review gate: bench numbers real, eval green after the cache step. depends: P7.29–P7.34
+
+#### 7J. Pitfall checklist and handoff
+
+- [ ] P7.35 (HUMAN) Walk the eight pitfalls from `tasks/hw04.md` as a table in `REPORT.md` `# Production`: CI only on your laptop, floors far below current, internal data in a public repo, masking only before the model, sync client in async, cache key from text only, optimization without evals, alert on everything or nothing. One row each with a command and the observed result in an evidence column. — `REPORT.md`. depends: P7.G1–P7.G9
+  do: run the command for each row yourself; a row with no evidence stays open | record: the table, linking the files under `results/hw04-audit/` | agent: do not tick
+- [ ] P7.36 (HUMAN) Handoff: push `hw04`, confirm the **Agent API** workflow is green on GitHub (it has never run), make the repo public or grant the lecturer access, and send one link. — none. depends: P7.35
+  do: open the link in a private window before sending | record: the workflow run URL and the link in `REFLECTION_NOTES.md` | agent: do not tick
+  explain: for each pitfall, the one command you would run in front of the lecturer to prove it does not apply.
+  **REVIEW STOP**
+- [ ] P7.G Human review gate: pitfall table complete with evidence; link verified from outside. depends: P7.1–P7.36
+
+**Exit criteria**
+
+- Fresh clone: both CI command sets green with no file built by hand.
+- `pytest tests/agent -q` and `pytest tests/rag tests/rag_eval -q` green; raised floors in place; `evals/baseline.json` refreshed.
+- `REPORT.md` `# Production` has real bench numbers, the full cost per 1000 with a price date, the −30% plan, the before/after table, and the pitfall table with evidence.
+- README documents restart, where to look, the four signals, and the alert, and every trace field it names exists.
+- Every `(HUMAN)` task has a file under `results/hw04-audit/` and a `REFLECTION_NOTES.md` line; every `P7.G*` gate signed by the human.
+
+---
+
 ### Phase 9. Stretch (after P5.G)
 
 Redis **Semantic Cache** on the existing client, injected vectors, after P5.G. Exact **Response Cache** stays first. Default off until an embedder is attached. No domain port.
@@ -349,7 +501,7 @@ Redis **Semantic Cache** on the existing client, injected vectors, after P5.G. E
   check: `tests/agent/test_api_semantic_cache.py` — a paraphrase hits after the exact key misses; a session-history body still calls the model; an exact hit still skips the embed and `arun`. `tests/agent/test_eval_uncached.py` — the eval runner never mentions `semantic_cache` (the `response_cache` assert stays) | commit: `S9.2: wire semantic cache in ask` | review: not `api.py`, `sessions.py`, or `jobs.py`
 - [x] S9.3 README note under `# Production` after **Response Cache**, plus one `REFLECTION_NOTES.md` line. — `README.md`, `REFLECTION_NOTES.md`. depends: S9.2
   check: note says default off until an embedder is attached, linear scan, masked question only, sessions/jobs/eval excluded, and that this is not the RAG SQLite cache | commit: `S9.3: document semantic cache stretch` | review: no edits above `# Agent / MCP`
-- [ ] S9.G Human review gate. depends: S9.1–S9.3
+- [x] S9.G Human review gate. depends: S9.1–S9.3
 
 ---
 
@@ -394,5 +546,6 @@ Redis **Semantic Cache** on the existing client, injected vectors, after P5.G. E
 | 8 | Stretch | Redis semantic cache, injected vectors, after P5.G. |
 | 9 | REPORT | `api-bench` edits `# Production` in `REPORT.md` only; README via docs tasks |
 | 10 | ADRs | Exactly two under `docs/adr/` |
+| 11 | Phase 7 | Audit gaps close as pairs: one agent task, then one `(HUMAN)` experiment and a gate the agent never ticks. Paid commands (`rag-eval`, `api-bench`, `agent-eval`) stay human-run. Observability stops at `GET /metrics` plus the README table — no dashboard. |
 
 **Remaining open questions:** none for implementers; route prefix and numeric defaults need human ack at P0.G.
