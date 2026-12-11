@@ -271,3 +271,15 @@ def test_bench_report_price_date_is_the_config_value(tmp_path, monkeypatch):
     text = (tmp_path / "results" / "api-bench-date" / "REPORT.md").read_text(encoding="utf-8")
     assert config.PRICE_AS_OF in text
     assert "| judge | $0.0000 (zero) |" in text
+
+
+def test_minus_thirty_plan_names_candidates_and_marks_implemented():
+    from src.agent.app.api_bench_report import cache_section
+
+    text = cache_section([100.0, 100.0], [20.0, 20.0])
+    plan = text.split("## Minus 30% plan", 1)[1]
+    rows = [line for line in plan.splitlines() if line.startswith("| ") and "---" not in line][1:]
+    assert len(rows) >= 3
+    implemented = [line for line in rows if "implemented" in line.split("|")[3]]
+    assert len(implemented) == 1 and "response cache" in implemented[0]
+    assert "Measured: 80%" in plan

@@ -26,7 +26,16 @@ def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
         "| --- | --- |\n"
         f"| before | {sum(before_ms) / len(before_ms):.1f} |\n"
         f"| after | {sum(after_ms) / len(after_ms):.1f} |\n\n"
-        f"Improvement: {gain:.0%}.\n"
+        f"Improvement: {gain:.0%}.\n\n"
+        "## Minus 30% plan\n\n"
+        "Target: cut mean latency and model spend per request by 30%. Savings are estimates until measured.\n\n"
+        "| candidate | expected saving | status |\n"
+        "| --- | --- | --- |\n"
+        "| response cache for stateless repeats | 30-60% on repeated questions | implemented |\n"
+        "| lower search top_k and skip rerank on easy queries | 5-10% latency | not done |\n"
+        "| shorter system prompt and tool descriptions | 5-10% input tokens | not done |\n"
+        "| cheaper model for simple lookups | 20-40% cost | not done |\n\n"
+        f"Measured: {gain:.0%} lower mean latency with the response cache on (table above).\n"
     )
 
 
