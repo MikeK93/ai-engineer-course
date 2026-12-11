@@ -260,6 +260,8 @@ def log_request(
 ) -> None:
     """Write one parseable line. `trace_id` is the request id."""
     stages: list[dict[str, Any]] = []
+    if trace.guardrails_ms is not None:
+        stages.append({"kind": "guardrails", "name": "guardrails", "ms": trace.guardrails_ms})
     for step in trace.steps:
         stage: dict[str, Any] = {"kind": step.kind, "name": step.name}
         if step.ms is not None:
