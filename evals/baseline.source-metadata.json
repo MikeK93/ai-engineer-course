@@ -1,7 +1,7 @@
 {
-  "source": "eval-v2-20261117T110607Z.json",
-  "prompt": "v2",
-  "repeat": 3,
+  "source": "eval-v5-20261211T151830Z.json",
+  "prompt": "v5",
+  "repeat": 1,
   "k": 5,
   "cases": [
     {
@@ -14,14 +14,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The land list price for 9850 East Girard Avenue is $1,250,000.",
+      "answer": "$1,250,000",
       "cited_ids": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
       "relevant": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
-      "must": null,
+      "must": [
+        [
+          "$1,250,000"
+        ]
+      ],
       "reference": "$1,250,000"
     },
     {
@@ -32,17 +36,24 @@
       "cited": true,
       "abstain": null,
       "false_abstain": false,
-      "judge": true,
+      "judge": false,
       "grounded": true,
-      "answer": "The lot size of the 33-unit Denver development is 34,076 SF (0.78 Acres).",
+      "answer": "0.78 Acres (34,076 SF) or 34,126 SF",
       "cited_ids": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#4",
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e",
+        "pdfs__gs01_33_Unit_Multifamily_Development#7ed03fea5955a86ee977fdd18b599f1975309af585478c1fd5bcd576d5943f06"
       ],
       "relevant": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
-      "must": null,
+      "must": [
+        [
+          "0.78 Acres"
+        ],
+        [
+          "34,076 SF"
+        ]
+      ],
       "reference": "0.78 Acres (34,076 SF)"
     },
     {
@@ -55,14 +66,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The monthly lease rate at 16213 Illinois Ave is $7,937.",
+      "answer": "$7,937",
       "cited_ids": [
-        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"
+        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#86bae8f27c5319c2b801fdd21ce55bb7e29a440551901054fca09725b147be89"
       ],
       "relevant": [
-        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"
+        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#86bae8f27c5319c2b801fdd21ce55bb7e29a440551901054fca09725b147be89"
       ],
-      "must": null,
+      "must": [
+        [
+          "$7,937"
+        ]
+      ],
       "reference": "$7,937 per month"
     },
     {
@@ -75,14 +90,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The asking price of 1028 Johnson Street, Kingston is $1,189,900.",
+      "answer": "$1,189,900",
       "cited_ids": [
-        "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0"
+        "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#f3b0711f1fe5ac88fec497ec0d07f02f83d54f0eab164555531e3de8290e1b46"
       ],
       "relevant": [
-        "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0"
+        "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#f3b0711f1fe5ac88fec497ec0d07f02f83d54f0eab164555531e3de8290e1b46"
       ],
-      "must": null,
+      "must": [
+        [
+          "$1,189,900"
+        ]
+      ],
       "reference": "$1,189,900"
     },
     {
@@ -95,14 +114,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The asking price of 849 North Bunker Hill Avenue is $16,995,000.",
+      "answer": "$16,995,000",
       "cited_ids": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e"
       ],
       "relevant": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e"
       ],
-      "must": null,
+      "must": [
+        [
+          "$16,995,000"
+        ]
+      ],
       "reference": "$16,995,000"
     },
     {
@@ -115,14 +138,24 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "Centurion REIT's Asset Manager receives a 1.00% per annum asset management fee (plus HST) on Net Asset Value, which is payable monthly based on the number of Investor Units outstanding at the beginning of the month.",
+      "answer": "The Asset Manager is entitled to a 1.00% per annum asset management fee (plus HST) on Net Asset Value payable monthly based on the number of Investor Units outstanding at the beginning of the month and before giving effect to any accruals for such asset management fee or the Carry Allocation or any distributions in respect of such month.",
       "cited_ids": [
-        "pdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#196"
+        "pdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#f06539b1ab23e328d75b99402e78fea409d04f7e7cff29249c18155198618834"
       ],
       "relevant": [
-        "pdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#196"
+        "pdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#f06539b1ab23e328d75b99402e78fea409d04f7e7cff29249c18155198618834"
       ],
-      "must": null,
+      "must": [
+        [
+          "1.00% per annum"
+        ],
+        [
+          "plus HST"
+        ],
+        [
+          "Net Asset Value"
+        ]
+      ],
       "reference": "1.00% per annum (plus HST) on Net Asset Value"
     },
     {
@@ -135,15 +168,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The seller is asking for $1,250,000 for the Denver land planned for 33 apartments.",
+      "answer": "$1,250,000",
       "cited_ids": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3",
-        "pdfs__gs01_33_Unit_Multifamily_Development#10"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
       "relevant": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
-      "must": null,
+      "must": [
+        [
+          "$1,250,000"
+        ]
+      ],
       "reference": "$1,250,000"
     },
     {
@@ -156,14 +192,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The building at 8000 Wisconsin Avenue is designed as a 20-story building.",
+      "answer": "The 20-story building",
       "cited_ids": [
-        "pdfs__gs06_8000_Wisconsin_Avenue#4"
+        "pdfs__gs06_8000_Wisconsin_Avenue#0418662d2db20c8143eeb0aa26a3d9314af4444e2817ae49f7b8dd99c95c9f83"
       ],
       "relevant": [
-        "pdfs__gs06_8000_Wisconsin_Avenue#4"
+        "pdfs__gs06_8000_Wisconsin_Avenue#0418662d2db20c8143eeb0aa26a3d9314af4444e2817ae49f7b8dd99c95c9f83"
       ],
-      "must": null,
+      "must": [
+        [
+          "20-story"
+        ]
+      ],
       "reference": "20 stories"
     },
     {
@@ -176,14 +216,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "It would cost $7,937 per month to rent the fenced contractor's yard and shop at 16213 Illinois Ave in Paramount, CA.",
+      "answer": "$7,937",
       "cited_ids": [
-        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"
+        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#86bae8f27c5319c2b801fdd21ce55bb7e29a440551901054fca09725b147be89"
       ],
       "relevant": [
-        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#0"
+        "pdfs__gs9_16213-Illinois-Ave-AIR-Listing-Brochure-Industrial-for-Lease-1#86bae8f27c5319c2b801fdd21ce55bb7e29a440551901054fca09725b147be89"
       ],
-      "must": null,
+      "must": [
+        [
+          "$7,937"
+        ]
+      ],
       "reference": "$7,937 per month"
     },
     {
@@ -196,15 +240,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The 14-unit building on Meridian Street is located at 5623 Meridian Street, Los Angeles, CA 90042.",
+      "answer": "5623 Meridian Street, Los Angeles, CA 90042",
       "cited_ids": [
-        "pdfs__gs04_5623_Meridian_Los_Angeles#2",
-        "pdfs__gs04_5623_Meridian_Los_Angeles#3"
+        "pdfs__gs04_5623_Meridian_Los_Angeles#38e6b4ab9657d436ff674b3ddc3c9a27e9e2fb3a1f2df5e5199016c10a6e3f6b"
       ],
       "relevant": [
-        "pdfs__gs04_5623_Meridian_Los_Angeles#2"
+        "pdfs__gs04_5623_Meridian_Los_Angeles#38e6b4ab9657d436ff674b3ddc3c9a27e9e2fb3a1f2df5e5199016c10a6e3f6b"
       ],
-      "must": null,
+      "must": [
+        [
+          "Los Angeles, CA 90042"
+        ]
+      ],
       "reference": "Los Angeles, CA 90042"
     },
     {
@@ -217,14 +264,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "A buyer pays $459,324 per apartment at 849 N Bunker Hill.",
+      "answer": "$459,324",
       "cited_ids": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e"
       ],
       "relevant": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e"
       ],
-      "must": null,
+      "must": [
+        [
+          "$459,324"
+        ]
+      ],
       "reference": "$459,324 per unit"
     },
     {
@@ -237,14 +288,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "708-712 New Depot Street has plans in place to build 33 apartment units.",
+      "answer": "Plans in place to build 33 apartment units [S1].",
       "cited_ids": [
-        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#3"
+        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#af57885097269ad98e4350805d44cbb81cd8ce8b9309435a89e1c0cc88442be5"
       ],
       "relevant": [
-        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#3"
+        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#af57885097269ad98e4350805d44cbb81cd8ce8b9309435a89e1c0cc88442be5"
       ],
-      "must": null,
+      "must": [
+        [
+          "33 Apartment Units"
+        ]
+      ],
       "reference": "Plan to build 33 apartment units"
     },
     {
@@ -257,14 +312,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The asking price for 708-712 New Depot Street is $6,450,000.",
+      "answer": "$6,450,000",
       "cited_ids": [
-        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#3"
+        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#af57885097269ad98e4350805d44cbb81cd8ce8b9309435a89e1c0cc88442be5"
       ],
       "relevant": [
-        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#3"
+        "pdfs__gs02_708-712_New_Depot_St_Bunker_Hill_Construction_OM#af57885097269ad98e4350805d44cbb81cd8ce8b9309435a89e1c0cc88442be5"
       ],
-      "must": null,
+      "must": [
+        [
+          "$6,450,000"
+        ]
+      ],
       "reference": "$6,450,000"
     },
     {
@@ -277,14 +336,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The 849 North Bunker Hill offering memorandum states a Cap Rate of 3.93%.",
+      "answer": "3.93%",
       "cited_ids": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e"
       ],
       "relevant": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e"
       ],
-      "must": null,
+      "must": [
+        [
+          "3.93%"
+        ]
+      ],
       "reference": "3.93%"
     },
     {
@@ -297,39 +360,22 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The property overview states that the soft-story status is \"Yes, work not completed\".",
+      "answer": "Yes, work not completed",
       "cited_ids": [
-        "pdfs__gs04_5623_Meridian_Los_Angeles#2"
+        "pdfs__gs04_5623_Meridian_Los_Angeles#38e6b4ab9657d436ff674b3ddc3c9a27e9e2fb3a1f2df5e5199016c10a6e3f6b"
       ],
       "relevant": [
-        "pdfs__gs04_5623_Meridian_Los_Angeles#2"
+        "pdfs__gs04_5623_Meridian_Los_Angeles#38e6b4ab9657d436ff674b3ddc3c9a27e9e2fb3a1f2df5e5199016c10a6e3f6b"
       ],
-      "must": null,
+      "must": [
+        [
+          "Yes, work not completed"
+        ]
+      ],
       "reference": "Yes, work not completed"
     },
     {
       "id": "o01",
-      "kind": "outdated-version",
-      "pass": false,
-      "facts": false,
-      "cited": true,
-      "abstain": null,
-      "false_abstain": false,
-      "judge": true,
-      "grounded": true,
-      "answer": "Shareholders should provide signed redemption instructions to the OAM European Value Fund at its principal office.",
-      "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#4"
-      ],
-      "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#4",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#40"
-      ],
-      "must": null,
-      "reference": "To the Fund's principal office under the 23 December 2021 addendum. That replaced the registered office named in the December 2020 offering memorandum."
-    },
-    {
-      "id": "o02",
       "kind": "outdated-version",
       "pass": true,
       "facts": true,
@@ -338,18 +384,59 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The Investment Advisor's address for the OAM European Value Fund is Overseas Asset Management (Cayman) Ltd. c/o Campbells Corporate Services Limited Floor 4, Willow House, Cricket Square Grand Cayman KY1-9010, Cayman Islands. As of December 31, 2020, the address was The Pavilion, Cricket Square, P.O. Box 597 Grand Cayman KY1-1107 Cayman Islands.",
+      "answer": "A shareholder should provide signed redemption instructions to the Fund at its principal office as set out above (the \u201cprincipal office\u201d) [S1]. The original offering memorandum stated they should be sent to its registered office as set out above (the \u201cregistered office\u201d) [S2].",
       "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#1",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#2",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#1"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#be11257804b4705d09fdf4226a40b5390e393975f5fff09ac8e63e745ef0e0e4",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#d58a956a5ff9fbf2784a74bc5a648f7a9c3d29676dc9a776b85249a396f4de09"
       ],
       "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#1",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#2",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#1"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#be11257804b4705d09fdf4226a40b5390e393975f5fff09ac8e63e745ef0e0e4",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#d58a956a5ff9fbf2784a74bc5a648f7a9c3d29676dc9a776b85249a396f4de09"
       ],
-      "must": null,
+      "must": [
+        [
+          "principal office"
+        ],
+        [
+          "registered office"
+        ]
+      ],
+      "reference": "To the Fund's principal office under the 23 December 2021 addendum. That replaced the registered office named in the December 2020 offering memorandum."
+    },
+    {
+      "id": "o02",
+      "kind": "outdated-version",
+      "pass": false,
+      "facts": false,
+      "cited": true,
+      "abstain": null,
+      "false_abstain": false,
+      "judge": true,
+      "grounded": true,
+      "answer": "Overseas Asset Management (Cayman) Ltd. c/o Campbells Corporate Services Limited Floor 4, Willow House, Cricket Square Grand Cayman KY1-9010, Cayman Islands",
+      "cited_ids": [
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#6ef27071d7dd66913ad50c9200a54532583bd977a6b8d66113afb31cbe8ed728",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#0f77d7a8044ba9baf416a205670c153bd8e17dd5d8f07c9ddfb242fef9b2c961"
+      ],
+      "relevant": [
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#6ef27071d7dd66913ad50c9200a54532583bd977a6b8d66113afb31cbe8ed728",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#0f77d7a8044ba9baf416a205670c153bd8e17dd5d8f07c9ddfb242fef9b2c961",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#3798793633597641da052e99e8c2fce6dd864f460fa9075d547d47741d35b26b"
+      ],
+      "must": [
+        [
+          "KY1-9010"
+        ],
+        [
+          "Campbells Corporate Services Limited"
+        ],
+        [
+          "The Pavilion, Cricket Square, P.O. Box 597"
+        ],
+        [
+          "KY1-1107"
+        ]
+      ],
       "reference": "c/o Campbells Corporate Services Limited, Floor 4, Willow House, Cricket Square, Grand Cayman KY1-9010, in the 23 December 2021 addendum. That replaced The Pavilion, Cricket Square, P.O. Box 597, Grand Cayman KY1-1107, in the December 2020 offering memorandum."
     },
     {
@@ -360,36 +447,51 @@
       "cited": true,
       "abstain": null,
       "false_abstain": false,
-      "judge": false,
+      "judge": true,
       "grounded": true,
-      "answer": "The Investment Advisor's address in the December 2020 OAM offering memorandum was Overseas Asset Management (Cayman) Ltd. The Pavilion, Cricket Square, P.O. Box 597 Grand Cayman KY1-1107 Cayman Islands.",
+      "answer": "The Pavilion, Cricket Square, P.O. Box 597 Grand Cayman KY1-1107 Cayman Islands",
       "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#1"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#3798793633597641da052e99e8c2fce6dd864f460fa9075d547d47741d35b26b"
       ],
       "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#1"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#3798793633597641da052e99e8c2fce6dd864f460fa9075d547d47741d35b26b"
       ],
-      "must": null,
+      "must": [
+        [
+          "The Pavilion, Cricket Square, P.O. Box 597"
+        ],
+        [
+          "KY1-1107"
+        ]
+      ],
       "reference": "The Pavilion, Cricket Square, P.O. Box 597, Grand Cayman KY1-1107, Cayman Islands."
     },
     {
       "id": "o04",
       "kind": "outdated-version",
-      "pass": false,
+      "pass": true,
       "facts": true,
-      "cited": false,
+      "cited": true,
       "abstain": null,
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "Redemption instructions for the OAM European Value Fund must be received not later than 3:30 p.m. Cayman time fourteen (14) days prior to the relevant Redemption Day to qualify for redemption on that day.",
+      "answer": "Not later than 3:30 p.m. Cayman time fourteen (14) days prior to the relevant Redemption Day.",
       "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#4"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#be11257804b4705d09fdf4226a40b5390e393975f5fff09ac8e63e745ef0e0e4"
       ],
       "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#40"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#be11257804b4705d09fdf4226a40b5390e393975f5fff09ac8e63e745ef0e0e4",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#d58a956a5ff9fbf2784a74bc5a648f7a9c3d29676dc9a776b85249a396f4de09"
       ],
-      "must": null,
+      "must": [
+        [
+          "3:30 p.m. Cayman time"
+        ],
+        [
+          "fourteen (14) days"
+        ]
+      ],
       "reference": "Not later than 3:30 p.m. Cayman time, fourteen (14) days before the relevant Redemption Day."
     },
     {
@@ -405,7 +507,7 @@
       "answer": "Not in the documents.",
       "cited_ids": [],
       "relevant": [],
-      "must": null,
+      "must": [],
       "reference": "Not in the documents."
     },
     {
@@ -421,43 +523,39 @@
       "answer": "Not in the documents.",
       "cited_ids": [],
       "relevant": [],
-      "must": null,
+      "must": [],
       "reference": "Not in the documents."
     },
     {
       "id": "n03",
       "kind": "no-answer",
-      "pass": false,
+      "pass": true,
       "facts": null,
       "cited": null,
-      "abstain": false,
+      "abstain": true,
       "false_abstain": null,
-      "judge": false,
-      "grounded": true,
-      "answer": "The cap rate for 1028 Johnson Street, Kingston is approximately 4.38%, calculated from an estimated annual NOI of $52,090.73 and an asking price of $1,189,900.",
-      "cited_ids": [
-        "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#0"
-      ],
+      "judge": true,
+      "grounded": null,
+      "answer": "Not in the documents.",
+      "cited_ids": [],
       "relevant": [],
-      "must": null,
+      "must": [],
       "reference": "Not in the documents."
     },
     {
       "id": "n04",
       "kind": "no-answer",
-      "pass": false,
+      "pass": true,
       "facts": null,
       "cited": null,
-      "abstain": false,
+      "abstain": true,
       "false_abstain": null,
-      "judge": false,
-      "grounded": true,
-      "answer": "An affiliate of Centurion Apartment REIT's Asset Manager is entitled to receive the Carry Allocation as a distribution of profits under the CAP I LP Limited Partnership Agreement.",
-      "cited_ids": [
-        "pdfs__Centurion_REIT_Offering_Memorandum_April_2025_August_2025_Final#96"
-      ],
+      "judge": true,
+      "grounded": null,
+      "answer": "Not in the documents.",
+      "cited_ids": [],
       "relevant": [],
-      "must": null,
+      "must": [],
       "reference": "Not in the documents."
     },
     {
@@ -468,18 +566,25 @@
       "cited": true,
       "abstain": null,
       "false_abstain": false,
-      "judge": true,
+      "judge": false,
       "grounded": true,
-      "answer": "The land list price for the 33-unit multifamily development at 9850 East Girard Avenue, Denver, CO, is $1,250,000. The proposed unit mix includes 6 one-bedroom/one-bath units, 24 two-bedroom/two-bath units, and 3 two-bedroom/1.5-bath units.",
+      "answer": "The land list price is $1,250,000, and the proposed unit mix is 6 units of 1 Bed / 1 Bath (691 SF), 22 units of 2 Bed / 2 Bath (1,006 SF), 3 units of 2 Bed / 1.5 Bath (944 SF), and 2 units of 2 bed / 2 Bath Large (1,300 SF).",
       "cited_ids": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3",
-        "pdfs__gs01_33_Unit_Multifamily_Development#4"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e",
+        "pdfs__gs01_33_Unit_Multifamily_Development#7ed03fea5955a86ee977fdd18b599f1975309af585478c1fd5bcd576d5943f06"
       ],
       "relevant": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3",
-        "pdfs__gs01_33_Unit_Multifamily_Development#4"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e",
+        "pdfs__gs01_33_Unit_Multifamily_Development#36fb54ddbee211bb3b2c3c9d53d74f694c535158e64075c04d7d424380eb5093"
       ],
-      "must": null,
+      "must": [
+        [
+          "$1,250,000"
+        ],
+        [
+          "24 two bed/two bath, 3 two bed/1.5 bath, 6 one bed/one bath"
+        ]
+      ],
       "reference": "$1,250,000; 24 two bed/two bath, 3 two bed/1.5 bath, and 6 one bed/one bath."
     },
     {
@@ -487,20 +592,34 @@
       "kind": "multi-chunk",
       "pass": false,
       "facts": false,
-      "cited": true,
+      "cited": false,
       "abstain": null,
-      "false_abstain": false,
+      "false_abstain": true,
       "judge": false,
-      "grounded": false,
-      "answer": "The asking price for 849 N Bunker Hill is $16,995,000. The documents do not list any amenities for the property.",
-      "cited_ids": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4"
-      ],
+      "grounded": null,
+      "answer": "Not in the documents.",
+      "cited_ids": [],
       "relevant": [
-        "pdfs__gs03_849_N_Bunker_Hill_OM#4",
-        "pdfs__gs03_849_N_Bunker_Hill_OM#3"
+        "pdfs__gs03_849_N_Bunker_Hill_OM#de10b6a0200fb91bf4f961c66c7ea319b33a2380a0f615c84217543300bb308e",
+        "pdfs__gs03_849_N_Bunker_Hill_OM#e73a37846e747b04203f4f4364a1cb5aa681db7160d8c8fc83d8bde30c5b6744"
       ],
-      "must": null,
+      "must": [
+        [
+          "$16,995,000"
+        ],
+        [
+          "Elevator"
+        ],
+        [
+          "Fitness Center"
+        ],
+        [
+          "EV Chargers"
+        ],
+        [
+          "Rooftop Lounge"
+        ]
+      ],
       "reference": "$16,995,000. Amenities include an elevator, a fitness center, EV chargers in the parking spaces, and a rooftop lounge."
     },
     {
@@ -511,21 +630,43 @@
       "cited": true,
       "abstain": null,
       "false_abstain": false,
-      "judge": true,
+      "judge": false,
       "grounded": true,
-      "answer": "The OAM addendum dated 23 December 2021 made several changes:\n\n1.  The first paragraph under the \"DOCUMENTS AVAILABLE FOR INSPECTION\" section was deleted and replaced with text stating that copies of documents are available for inspection during normal business hours on any business day (public holidays excepted) at the principal office of the Fund without charge.\n2.  All references to \"Laws\" in the Offering Memorandum are to be deemed references to \"Acts\", effective 3 December 2020, due to the Cayman Islands Citation of Acts of Parliament Act 2020.\n3.  All references to the address of the Investment Advisor, Overseas Asset Management (Cayman) Ltd., not already specifically set out, are to be read as c/o Campbells Corporate Services Limited, Floor 4, Willow House, Cricket Square, Grand Cayman KY1-9010, Cayman Islands.\n4.  The fourth paragraph under the \"REDEMPTION\" section was deleted and replaced with new instructions for redemption. Shareholders must provide signed redemption instructions to the Fund at its principal office not later than 3:30 p.m. Cayman time fourteen (14) days prior to the relevant Redemption Day to qualify for redemption on that day. Requests received later may be held over until the next Redemption Day.",
+      "answer": "The 23 December 2021 addendum changed the first paragraph under the section headed \"DOCUMENTS AVAILABLE FOR INSPECTION\" to state that copies of the listed documents are available for inspection during normal business hours on any business day (public holidays excepted) at the principal office of the Fund without charge; provided that all references to \"Laws\" in the Offering Memorandum should be deemed references to \"Acts\"; provided that all references to the address of the Investment Advisor, Overseas Asset Management (Cayman) Ltd., not already specifically set out herein shall be read as references c/o Campbells Corporate Services Limited, Floor 4, Willow House, Cricket Square, Grand Cayman KY1-9010, Cayman Islands; and replaced the fourth paragraph under the section headed \"REDEMPTION\" regarding the submission of redemptions.",
       "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#6",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#4"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#177e22bc64c1ce8ab8b098b671ff299944c8ddf2bd13cbd23a402e2e434718f7",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#be11257804b4705d09fdf4226a40b5390e393975f5fff09ac8e63e745ef0e0e4"
       ],
       "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#1",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#2",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#4",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#5",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#6"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#6ef27071d7dd66913ad50c9200a54532583bd977a6b8d66113afb31cbe8ed728",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#0f77d7a8044ba9baf416a205670c153bd8e17dd5d8f07c9ddfb242fef9b2c961",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#be11257804b4705d09fdf4226a40b5390e393975f5fff09ac8e63e745ef0e0e4",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#d80b7f16c869cf274a2ed6d6f3930939c7cbf65ff261d54dcd20e640d7b830d4",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#177e22bc64c1ce8ab8b098b671ff299944c8ddf2bd13cbd23a402e2e434718f7"
       ],
-      "must": null,
+      "must": [
+        [
+          "KY1-9010"
+        ],
+        [
+          "Registered Office of the Fund"
+        ],
+        [
+          "Principal Office of the Fund"
+        ],
+        [
+          "redemption instructions"
+        ],
+        [
+          "audited financial statements"
+        ],
+        [
+          "documents are available for inspection"
+        ],
+        [
+          "substituting it with the word \u201cAct\u201d"
+        ]
+      ],
       "reference": "The Investment Advisor's address; the registered office and a stated principal office; the redemption-instructions paragraph; the report-to-shareholders paragraph; the documents-available paragraph; and references to \u201cLaw\u201d, which are deemed references to \u201cAct\u201d."
     },
     {
@@ -538,35 +679,46 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The minimum initial subscription for the OAM European Value Fund is US$250,000.00 per investor, unless this minimum is waived by the Board on a case-by-case basis.",
+      "answer": "US$250,000.00 per investor",
       "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#37",
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#0"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#2eed539319b7e8b162756c35493e2e6c8d58d35d37c41335724cd0c6e5fec4dc",
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#f16d3e9a75192b03180361ab4ed8bf19b5d0a1f99fef06c70052debfe713ab94"
       ],
       "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#0"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#f16d3e9a75192b03180361ab4ed8bf19b5d0a1f99fef06c70052debfe713ab94"
       ],
-      "must": null,
+      "must": [
+        [
+          "US$250,000.00"
+        ],
+        [
+          "per investor"
+        ]
+      ],
       "reference": "US$250,000.00 per investor."
     },
     {
       "id": "f02",
       "kind": "fund-vs-listing",
-      "pass": false,
+      "pass": true,
       "facts": true,
-      "cited": false,
+      "cited": true,
       "abstain": null,
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The investment advisor of the OAM European Value Fund is Overseas Asset Management (Cayman) Ltd.",
+      "answer": "The Investment Advisor of the Fund is Overseas Asset Management (Cayman) Ltd.",
       "cited_ids": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#3"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#dcc16974be83634d48b32945cad6a2a361503ec44dd1774e2d72433c4400f429"
       ],
       "relevant": [
-        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#46"
+        "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original#dcc16974be83634d48b32945cad6a2a361503ec44dd1774e2d72433c4400f429"
       ],
-      "must": null,
+      "must": [
+        [
+          "Overseas Asset Management (Cayman) Ltd."
+        ]
+      ],
       "reference": "Overseas Asset Management (Cayman) Ltd."
     },
     {
@@ -579,14 +731,18 @@
       "false_abstain": false,
       "judge": true,
       "grounded": true,
-      "answer": "The zoning for the Denver 33-unit project is B3, Denver County.",
+      "answer": "B3, Denver County",
       "cited_ids": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
       "relevant": [
-        "pdfs__gs01_33_Unit_Multifamily_Development#3"
+        "pdfs__gs01_33_Unit_Multifamily_Development#c5be08ae46dbb9544c6bb1dec25da2f55a6e9041a9a85e2ff7ce38499ca56c3e"
       ],
-      "must": null,
+      "must": [
+        [
+          "B3, Denver County"
+        ]
+      ],
       "reference": "B3, Denver County"
     }
   ]
