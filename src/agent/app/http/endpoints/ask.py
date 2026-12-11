@@ -18,6 +18,7 @@ from src.agent.app.http.utils.sse import _playback, _sse
 from src.agent.app.schemas import AskRequest, AskResponse
 from src.agent.app.wiring import _latest_prompt
 from src.agent.core.injection import reject_prompt_injection
+from src.agent.core.pii_mask import mask_pii
 from src.agent.core.loop import Session
 from src.agent.domain.types import Message
 
@@ -104,11 +105,12 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         ),
     )
     if _stateless(body) and trace.stop == "answer" and trace.answer:
+        cached_answer = mask_pii(trace.answer)
         ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))
-        await store(redis, key, trace.answer, ttl=ttl, error=False)
+        await store(redis, key, cached_answer, ttl=ttl, error=False)
         if vector is not None:
             await semantic_cache.remember(
-                redis, scope, vector, trace.answer, ttl=ttl, error=False
+                redis, scope, vector, cached_answer, ttl=ttl, error=False
             )
     return AskResponse(answer=trace.answer, stop=trace.stop)
 

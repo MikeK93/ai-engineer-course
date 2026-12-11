@@ -391,15 +391,15 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7D. PII before every write, not only before the model
 
-- [ ] P7.12 [R9] `requests.jsonl` stores the raw `Trace` body. Mask the trace before it is written (log line, JSONL, alerts), and make the test open the file and assert no raw email, `+380` number, or ІПН is in it. — `src/agent/adapters/structured_log.py`, `tests/agent/test_api_pii.py`. depends: P7.G1
+- [x] P7.12 [R9] `requests.jsonl` stores the raw `Trace` body. Mask the trace before it is written (log line, JSONL, alerts), and make the test open the file and assert no raw email, `+380` number, or ІПН is in it. — `src/agent/adapters/structured_log.py`, `tests/agent/test_api_pii.py`. depends: P7.G1
   check: the test reads `requests.jsonl` from `GATEWAY_LOG_DIR` and fails if masking is removed | commit: `P7.12: mask trace before jsonl write` | review: masking in one place, not per call site
-- [ ] P7.13 [R9] Mask before the remaining writes: cached answer value, the eval task question written into `evals/runs/<tag>/`, and the CLI trace dump. — `src/agent/app/http/endpoints/ask.py`, `src/agent_eval/run.py`, `src/agent/adapters/trace_files.py`, tests beside each. depends: P7.12
+- [x] P7.13 [R9] Mask before the remaining writes: cached answer value, the eval task question written into `evals/runs/<tag>/`, and the CLI trace dump. — `src/agent/app/http/endpoints/ask.py`, `src/agent_eval/run.py`, `src/agent/adapters/trace_files.py`, tests beside each. depends: P7.12
   check: one test per write path proves masks only | commit: `P7.13: mask before cache, eval, and cli writes` | review: still one `mask_pii`, no second rule set
-- [ ] P7.14 (HUMAN) Grep experiment: ask with a real-looking `+380` phone and an ІПН through the API, the CLI, and one eval task, then grep `evals/runs/`, the Redis values, and `requests.jsonl` for those digits. — none. depends: P7.13
+- [x] P7.14 (HUMAN) Grep experiment: ask with a real-looking `+380` phone and an ІПН through the API, the CLI, and one eval task, then grep `evals/runs/`, the Redis values, and `requests.jsonl` for those digits. — none. depends: P7.13
   do: paste the grep commands and their (empty) output | record: `results/hw04-audit/pii.md` | agent: do not tick
   explain: every place a question is written to disk or Redis, and where the mask is applied for each.
   **REVIEW STOP**
-- [ ] P7.G4 Human review gate: nothing but masks in logs, trace, cache, eval. depends: P7.12–P7.14
+- [x] P7.G4 Human review gate: nothing but masks in logs, trace, cache, eval. depends: P7.12–P7.14
 
 #### 7E. No sync call on the event loop
 

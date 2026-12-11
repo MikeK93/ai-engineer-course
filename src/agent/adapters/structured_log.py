@@ -4,6 +4,7 @@ Stderr (`agent.request`) carries the trace id, stages, token counts, cost, stop,
 Golden Signals. It does not carry the question or the answer. That summary, plus
 `trace` from `Trace.model_dump`, is appended to `log_<UTC timestamp>.json` (one file
 per process, named at the first write). Key-budget alerts append to `alerts.jsonl`.
+Every string in those writes goes through `mask_pii` in `_mask_tree`.
 Directory is `evals/runs/gateway`, or `GATEWAY_LOG_DIR`.
 """
 
@@ -17,6 +18,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from src.agent.core.pii_mask import mask_pii
 from src.agent.domain.trace import Trace
 
 _log = logging.getLogger("agent.request")
@@ -61,7 +63,19 @@ def _requests_filename() -> str:
         return _request_name
 
 
+def _mask_tree(value: Any) -> Any:
+    """One walk. Callers do not mask fields themselves."""
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, list):
+        return [_mask_tree(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _mask_tree(item) for key, item in value.items()}
+    return value
+
+
 def _append_jsonl(filename: str, payload: dict[str, Any]) -> None:
+    payload = _mask_tree(payload)
     directory = _gateway_dir()
     directory.mkdir(parents=True, exist_ok=True)
     line = json.dumps(payload, ensure_ascii=False) + "\n"
@@ -206,7 +220,7 @@ def _record_counters(
 
 
 def _emit(payload: dict[str, Any], *, trace: Trace | None = None) -> None:
-    _log.info(json.dumps(payload))
+    _log.info(json.dumps(_mask_tree(payload)))
     stored = payload if trace is None else {**payload, "trace": trace.model_dump(mode="json")}
     _append_jsonl(_requests_filename(), stored)
 

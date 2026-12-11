@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src.agent.core.feedback import record_feedback
+from src.agent.core.pii_mask import mask_pii
 from src.agent.core.loop import Session
 from src.agent.core.memory import Memory
 from src.agent.domain.trace import Trace
@@ -114,7 +115,7 @@ def run_tasks(
                     resume=resume,
                     memory=memory,
                 )
-                write(task.id, k, trace)
+                write(task.id, k, _masked_question(trace))
                 if not trace.stop:
                     missing = True
                 used = ",".join(call.name for call in trace.tool_calls) or "-"
@@ -225,6 +226,14 @@ def _task_view(task: _Task, check: Mapping[str, Any]) -> dict:
     for key, value in check.items():
         view[key] = value
     return view
+
+
+def _masked_question(trace: Trace) -> Trace:
+    """Copy with `mask_pii` on the question. Scoring keeps the original."""
+    question = mask_pii(trace.question)
+    if question == trace.question:
+        return trace
+    return trace.model_copy(update={"question": question})
 
 
 def _call_run(
