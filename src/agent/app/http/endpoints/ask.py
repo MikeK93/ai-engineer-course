@@ -1,5 +1,6 @@
 """POST /ask and POST /ask/stream."""
 
+import asyncio
 import time
 import uuid
 from datetime import datetime, timezone
@@ -75,7 +76,7 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
             return AskResponse(answer=cached, stop="answer")
         embed = getattr(request.app.state, "semantic_embed", None)
         if embed is not None:
-            vector = embed(question)
+            vector = await asyncio.to_thread(embed, question)
             hit = await semantic_cache.lookup(
                 redis, scope, vector, min_cosine=semantic_cache.min_cosine(env)
             )

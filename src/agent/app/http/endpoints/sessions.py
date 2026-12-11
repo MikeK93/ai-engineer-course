@@ -1,5 +1,6 @@
 """Session routes. Owner scope is the bearer hash from `_admit`."""
 
+import asyncio
 import json
 import time
 import uuid
@@ -121,7 +122,7 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
     embed = getattr(request.app.state, "semantic_embed", None)
     vector = None
     if embed is not None:
-        vector = embed(question)
+        vector = await asyncio.to_thread(embed, question)
         hit = await semantic_cache.lookup(
             redis, scope, vector, min_cosine=semantic_cache.min_cosine(env)
         )
