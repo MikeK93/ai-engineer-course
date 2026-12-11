@@ -13,12 +13,14 @@ def test_near_vector_hits_and_far_prompt_and_errors_miss():
         prompt_version="v1",
         autonomy="confirm",
         tool_fingerprint="search_corpus",
+        index_version="i1",
     )
     other = scope_key(
         model="gemini",
         prompt_version="v2",
         autonomy="confirm",
         tool_fingerprint="search_corpus",
+        index_version="i1",
     )
     assert scope != other
     near = [1.0, 0.0]

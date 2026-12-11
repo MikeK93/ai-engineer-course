@@ -61,12 +61,14 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         prompt_version=version,
         autonomy=body.autonomy,
         tool_fingerprint=fingerprint,
+        index_version=request.app.state.index_version,
     )
     scope = semantic_cache.scope_key(
         model=model,
         prompt_version=version,
         autonomy=body.autonomy,
         tool_fingerprint=fingerprint,
+        index_version=request.app.state.index_version,
     )
     vector = None
     if _stateless(body):

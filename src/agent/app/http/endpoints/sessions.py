@@ -115,6 +115,7 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
         prompt_version=version,
         autonomy=body.autonomy,
         tool_fingerprint=",".join(sorted(agent.tool_names)),
+        index_version=request.app.state.index_version,
         session_id=session_id,
         history_fingerprint="\n".join(f"{role}\n{content}" for role, content in prior),
     )
