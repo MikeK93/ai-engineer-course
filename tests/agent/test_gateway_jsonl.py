@@ -2,10 +2,20 @@
 
 import json
 import logging
+import re
+from pathlib import Path
 
 from src.agent.adapters.key_budget import maybe_alert_key_budget
 from src.agent.adapters.structured_log import log_request, metrics_snapshot
 from src.agent.domain.trace import StepRecord, Trace
+
+_LOG_NAME = re.compile(r"log_\d{8}T\d{6}Z\.json")
+
+
+def _request_log(directory: Path) -> Path:
+    matches = [path for path in directory.glob("log_*.json") if _LOG_NAME.fullmatch(path.name)]
+    assert len(matches) == 1
+    return matches[0]
 
 
 def _trace(ms: int, question: str = "hidden-question") -> Trace:
@@ -21,6 +31,15 @@ def _trace(ms: int, question: str = "hidden-question") -> Trace:
     )
 
 
+def test_request_log_file_is_named_with_start_timestamp(monkeypatch, tmp_path):
+    monkeypatch.setenv("GATEWAY_LOG_DIR", str(tmp_path))
+    log_request(_trace(1), trace_id="a", e2e_ms=1.0)
+    log_request(_trace(2), trace_id="b", e2e_ms=2.0)
+    path = _request_log(tmp_path)
+    assert not (tmp_path / "requests.jsonl").exists()
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
+
+
 def test_logged_request_and_alert_are_jsonl_lines(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("GATEWAY_LOG_DIR", str(tmp_path))
     trace = _trace(3)
@@ -30,7 +49,7 @@ def test_logged_request_and_alert_are_jsonl_lines(monkeypatch, tmp_path, caplog)
         maybe_alert_key_budget(spent_usd=8.0, cap_usd=10.0, trace_id="trace-1")
         maybe_alert_key_budget(spent_usd=1.0, cap_usd=10.0, trace_id="quiet")
 
-    request_lines = (tmp_path / "requests.jsonl").read_text(encoding="utf-8").splitlines()
+    request_lines = _request_log(tmp_path).read_text(encoding="utf-8").splitlines()
     alert_lines = (tmp_path / "alerts.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(request_lines) == 1
     assert len(alert_lines) == 1
@@ -68,7 +87,7 @@ def test_metrics_percentiles_follow_stored_samples(monkeypatch, tmp_path):
 
     for ms in (10, 20, 30, 40, 50):
         log_request(_trace(ms), trace_id=f"t-{ms}", e2e_ms=float(ms))
-    with (tmp_path / "requests.jsonl").open("a", encoding="utf-8") as handle:
+    with _request_log(tmp_path).open("a", encoding="utf-8") as handle:
         handle.write("not-json\n")
 
     latency = metrics_snapshot()["latency"]

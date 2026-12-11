@@ -389,7 +389,7 @@ Earlier sections above still say `make run` calls `rag-all`; that is superseded 
 
 # Production
 
-Request logs and key-budget alerts are appended as JSONL under `evals/runs/gateway/` (`requests.jsonl`, `alerts.jsonl`), or under `GATEWAY_LOG_DIR` when that is set.
+Request logs are appended as JSONL to `log_<UTC timestamp>.json` (name fixed at the first write) and key-budget alerts to `alerts.jsonl`, under `evals/runs/gateway/` or `GATEWAY_LOG_DIR` when that is set.
 
 ## Lethal Trifecta
 
@@ -399,7 +399,14 @@ Private data, untrusted content, and an outbound action are dangerous together.
 - Untrusted content is listing text and the poisoned investor-relations notice.
 - Outbound actions are `request_more_details` and `submit_offer`.
 
-The breaks are a mask before the model and the trace, a 4xx on the poisoned-notice instruction, wrap plus the `untrusted_injection_seen` flag, and Confirm before a side effect.
+The breaks are a mask before the model and the trace, a 4xx on the poisoned-notice instruction, wrap plus the injection marker in the table below, and Confirm before a side effect.
+
+### Trace names
+
+| name | check |
+| --- | --- |
+| `markers` | trace field |
+| `untrusted_injection` | injection marker |
 
 ## Key budget alert
 

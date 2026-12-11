@@ -2,8 +2,9 @@
 
 Stderr (`agent.request`) carries the trace id, stages, token counts, cost, stop, and
 Golden Signals. It does not carry the question or the answer. That summary, plus
-`trace` from `Trace.model_dump`, is appended to `requests.jsonl`. Key-budget alerts
-append to `alerts.jsonl`. Directory is `evals/runs/gateway`, or `GATEWAY_LOG_DIR`.
+`trace` from `Trace.model_dump`, is appended to `log_<UTC timestamp>.json` (one file
+per process, named at the first write). Key-budget alerts append to `alerts.jsonl`.
+Directory is `evals/runs/gateway`, or `GATEWAY_LOG_DIR`.
 """
 
 import json
@@ -11,6 +12,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -21,7 +23,7 @@ _log = logging.getLogger("agent.request")
 _lock = Lock()
 _REPO = Path(__file__).resolve().parents[3]
 _DEFAULT_DIR = _REPO / "evals" / "runs" / "gateway"
-_REQUESTS = "requests.jsonl"
+_request_name: str | None = None
 _counters: dict[str, float] = {
     "requests": 0,
     "errors_rate_limit": 0,
@@ -47,6 +49,16 @@ def _gateway_dir() -> Path:
     if raw:
         return Path(raw)
     return _DEFAULT_DIR
+
+
+def _requests_filename() -> str:
+    """One name per process, fixed at the first append."""
+    global _request_name
+    with _lock:
+        if _request_name is None:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            _request_name = f"log_{stamp}.json"
+        return _request_name
 
 
 def _append_jsonl(filename: str, payload: dict[str, Any]) -> None:
@@ -76,10 +88,14 @@ def _percentile(samples: list[float], pct: float) -> float | None:
 
 
 def _stored_latencies() -> tuple[list[float], list[float]]:
-    # shortcut: full scan of requests.jsonl on each GET /metrics, switch to a histogram when the file is large
-    path = _gateway_dir() / _REQUESTS
+    # shortcut: full scan of the request log on each GET /metrics, switch to a histogram when the file is large
+    with _lock:
+        name = _request_name
     e2e: list[float] = []
     ttft: list[float] = []
+    if name is None:
+        return e2e, ttft
+    path = _gateway_dir() / name
     if not path.is_file():
         return e2e, ttft
     with path.open(encoding="utf-8") as handle:
@@ -109,7 +125,7 @@ def _stored_latencies() -> tuple[list[float], list[float]]:
 
 
 def metrics_snapshot() -> dict[str, Any]:
-    """Averages from in-process counters. p50 and p99 from `requests.jsonl`."""
+    """Averages from in-process counters. p50 and p99 from this process's request log."""
     with _lock:
         snap = dict(_counters)
     requests = int(snap["requests"])
@@ -192,7 +208,7 @@ def _record_counters(
 def _emit(payload: dict[str, Any], *, trace: Trace | None = None) -> None:
     _log.info(json.dumps(payload))
     stored = payload if trace is None else {**payload, "trace": trace.model_dump(mode="json")}
-    _append_jsonl(_REQUESTS, stored)
+    _append_jsonl(_requests_filename(), stored)
 
 
 def log_rate_limited(

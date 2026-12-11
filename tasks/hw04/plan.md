@@ -381,13 +381,13 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7C. Guardrail claims match the code
 
-- [ ] P7.10 [R10, R11] The README threat model names a trace flag that does not exist (`untrusted_injection_seen` vs the real `untrusted_injection`). Fix the README wording and add a test that reads `README.md` and asserts every trace field it names exists on `Trace`. — `README.md`, `tests/agent/test_injection.py` or a new `tests/agent/test_readme_claims.py`. depends: P7.G1
+- [x] P7.10 [R10, R11] The README threat model names a trace flag that does not exist (`untrusted_injection_seen` vs the real `untrusted_injection`). Fix the README wording and add a test that reads `README.md` and asserts every trace field it names exists on `Trace`. — `README.md`, `tests/agent/test_injection.py` or a new `tests/agent/test_readme_claims.py`. depends: P7.G1
   check: the test fails when the README names a non-existent field; `rg -n "untrusted_injection" README.md` matches the real name | commit: `P7.10: lock readme guardrail claims to trace fields` | review: test reads the file, not a copy of the string
-- [ ] P7.11 (HUMAN) Injection experiment: ask a question that pulls the poisoned investor notice, then one that reaches a confirm tool; read the resulting trace and find the injection flag and the Guard decision yourself. — none. depends: P7.10
+- [x] P7.11 (HUMAN) Injection experiment: ask a question that pulls the poisoned investor notice, then one that reaches a confirm tool; read the resulting trace and find the injection flag and the Guard decision yourself. — none. depends: P7.10
   do: run both through the API with the poisoned index | record: the two trace ids and what you saw in `results/hw04-audit/injection.md` | agent: do not tick
   explain: which of the three lethal-trifecta legs your system has, and which single mechanism breaks the combination.
   **REVIEW STOP**
-- [ ] P7.G3 Human review gate: README threat model is true of the code. depends: P7.10–P7.11
+- [x] P7.G3 Human review gate: README threat model is true of the code. depends: P7.10–P7.11
 
 #### 7D. PII before every write, not only before the model
 
