@@ -18,7 +18,7 @@ from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
 from src.agent.app.api_bench_report import cache_section, merge_production_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
-from src.agent.domain.trace import StepRecord, Trace
+from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 
 PRICE_AS_OF = "2026-12-07"
 
@@ -52,17 +52,39 @@ def default_tag() -> str:
 
 
 class _Calls:
-    """Counts model calls and keeps the usage each reply reported."""
+    """Counts model calls and keeps the usage each reply reported.
+
+    `ttft_ms` is the first content delta on `astream`, same definition as the loop.
+    """
 
     def __init__(self, inner) -> None:
         self._inner = inner
         self.calls = 0
         self.tokens_in = 0
         self.tokens_out = 0
+        self.model_ms = 0
+        self.ttft_ms: int | None = None
+        if hasattr(inner, "astream"):
+            self.astream = self._astream
+
+    async def _astream(self, messages, specs):
+        started = time.perf_counter()
+        async for item in self._inner.astream(messages, specs):
+            if isinstance(item, str):
+                if self.ttft_ms is None:
+                    self.ttft_ms = int((time.perf_counter() - started) * 1000)
+            else:
+                self.calls += 1
+                self.tokens_in += getattr(item, "tokens_in", 0)
+                self.tokens_out += getattr(item, "tokens_out", 0)
+            yield item
+        self.model_ms += int((time.perf_counter() - started) * 1000)
 
     async def achat(self, messages, specs):
         self.calls += 1
+        started = time.perf_counter()
         reply = await self._inner.achat(messages, specs)
+        self.model_ms += int((time.perf_counter() - started) * 1000)
         self.tokens_in += reply.tokens_in
         self.tokens_out += reply.tokens_out
         return reply
@@ -89,30 +111,59 @@ def run_api_bench(
     counter = _Calls(llm)
     app.dependency_overrides[get_llm] = lambda: counter
     rows: list[dict] = []
-    with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(load_keys, app.state.redis, ["bench"])
-        headers = {"Authorization": "Bearer bench"}
-        for label in ("off", "on"):
-            for index, question in enumerate(questions):
-                before = counter.calls
-                tokens_before = (counter.tokens_in, counter.tokens_out)
-                started = time.perf_counter()
-                response = client.post("/ask", json={"question": question}, headers=headers)
-                rows.append(
-                    {
-                        "pass": label,
-                        "question": question,
-                        "ms": int((time.perf_counter() - started) * 1000),
-                        "cold": label == "off" and index == 0,
-                        "cached": counter.calls == before,
-                        "model_calls": counter.calls - before,
-                        "tokens_in": counter.tokens_in - tokens_before[0],
-                        "tokens_out": counter.tokens_out - tokens_before[1],
-                        "stop": response.json().get("stop"),
-                        "status": response.status_code,
-                    }
-                )
+    captured: list[Trace] = []
+    from src.agent.app.http.endpoints import ask as ask_endpoint
+
+    original_log = ask_endpoint.log_request
+
+    def _spy(trace: Trace, **kwargs):
+        captured.append(trace)
+        return original_log(trace, **kwargs)
+
+    ask_endpoint.log_request = _spy
+    try:
+        with TestClient(app) as client:
+            assert client.portal is not None
+            client.portal.call(load_keys, app.state.redis, ["bench"])
+            headers = {"Authorization": "Bearer bench"}
+            for label in ("off", "on"):
+                for index, question in enumerate(questions):
+                    before = counter.calls
+                    tokens_before = (counter.tokens_in, counter.tokens_out)
+                    model_before = counter.model_ms
+                    seen = len(captured)
+                    counter.ttft_ms = None
+                    started = time.perf_counter()
+                    response = client.post("/ask", json={"question": question}, headers=headers)
+                    logged = captured[-1] if len(captured) > seen else None
+                    model_ms = None if counter.calls == before else counter.model_ms - model_before
+                    tool_stages: list[dict] = []
+                    ttft_ms = counter.ttft_ms
+                    if logged is not None and counter.calls > before:
+                        traced_model, traced_ttft, tool_stages = _logged_stages(logged)
+                        if traced_model is not None:
+                            model_ms = traced_model
+                        if ttft_ms is None:
+                            ttft_ms = traced_ttft
+                    rows.append(
+                        {
+                            "pass": label,
+                            "question": question,
+                            "ms": int((time.perf_counter() - started) * 1000),
+                            "cold": label == "off" and index == 0,
+                            "cached": counter.calls == before,
+                            "model_calls": counter.calls - before,
+                            "tokens_in": counter.tokens_in - tokens_before[0],
+                            "tokens_out": counter.tokens_out - tokens_before[1],
+                            "model_ms": model_ms,
+                            "ttft_ms": ttft_ms,
+                            "tool_stages": tool_stages,
+                            "stop": response.json().get("stop"),
+                            "status": response.status_code,
+                        }
+                    )
+    finally:
+        ask_endpoint.log_request = original_log
     run_dir = runs_dir / tag
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
@@ -143,17 +194,47 @@ def run_api_bench(
         repo_report.write_text(merge_production_section(prior, section), encoding="utf-8")
 
 
+def _logged_stages(trace: Trace) -> tuple[int | None, int | None, list[dict]]:
+    """Model total, TTFT, and tool timings copied off the trace the ask handler logged."""
+    model = [step.ms for step in trace.steps if step.kind == "model" and step.ms is not None]
+    tools = [
+        {"name": call.name, "ms": call.ms, "search_ms": call.search_ms, "rerank_ms": call.rerank_ms}
+        for call in trace.tool_calls
+    ]
+    return (sum(model) if model else None, trace.ttft_ms, tools)
+
+
 def _row_trace(row: dict) -> Trace:
-    """A trace with the usage the model reported. Each model call adds one model step."""
-    steps = [StepRecord(index=i + 1, kind="model", name="llm") for i in range(row.get("model_calls", 0))]
+    """A trace with the usage and stage timings the run recorded."""
+    calls = row.get("model_calls", 0)
+    model_ms = row.get("model_ms")
+    steps = [
+        StepRecord(index=i + 1, kind="model", name="llm", ms=model_ms if i == 0 else None)
+        for i in range(calls)
+    ]
+    tool_calls = [
+        ToolCallRecord(
+            step=index,
+            name=str(call.get("name") or "tool"),
+            args={},
+            status="ok",
+            ms=int(call.get("ms") or 0),
+            result="",
+            search_ms=call.get("search_ms"),
+            rerank_ms=call.get("rerank_ms"),
+        )
+        for index, call in enumerate(row.get("tool_stages") or [], start=1)
+    ]
     return Trace(
         question=row["question"],
         answer=None,
         stop=row.get("stop") or "answer",
         seconds=row["ms"] / 1000,
         steps=steps,
+        tool_calls=tool_calls,
         tokens_in=row.get("tokens_in", 0),
         tokens_out=row.get("tokens_out", 0),
+        ttft_ms=row.get("ttft_ms"),
     )
 
 
@@ -172,6 +253,12 @@ def summarize(traces: list[Trace]) -> dict:
     model = [step.ms for trace in traces for step in trace.steps if step.kind == "model" and step.ms is not None]
     search = [call.search_ms for trace in traces for call in trace.tool_calls if call.search_ms is not None]
     rerank = [call.rerank_ms for trace in traces for call in trace.tool_calls if call.rerank_ms is not None]
+    # shortcut: search_ms/rerank_ms are only present when the trace stored them, copy them in the loop when a live stage split is required
+    tool = [
+        max(0, call.ms - (call.search_ms or 0) - (call.rerank_ms or 0))
+        for trace in traces
+        for call in trace.tool_calls
+    ]
     missing = sum(
         1
         for trace in traces
@@ -188,6 +275,10 @@ def summarize(traces: list[Trace]) -> dict:
             "search": _percentile(search, 50),
             "rerank": _percentile(rerank, 50),
         },
+        "stage_rows": [
+            (name, _percentile(values, 50) or 0)
+            for name, values in (("search", search), ("rerank", rerank), ("model", model), ("tool", tool))
+        ],
         "usage_missing": missing,
         "cost_per_1000": None if missing else ((spent / len(traces) * 1000) if traces else 0.0),
         "embed_rerank_usd": 0,
@@ -196,7 +287,10 @@ def summarize(traces: list[Trace]) -> dict:
 
 def format_summary(summary: dict) -> str:
     """One report paragraph. Embed and rerank stay $0 until a run records that usage."""
-    stages = summary["stages"]
+    if summary["ttft_p50"] is None:
+        ttft = "TTFT n/a. "
+    else:
+        ttft = f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
     if summary["cost_per_1000"] is None:
         cost = f"Cost per 1000: usage missing on {summary['usage_missing']} model run(s), no cost reported. "
     else:
@@ -204,10 +298,11 @@ def format_summary(summary: dict) -> str:
             f"Cost per 1000: ${summary['cost_per_1000']:.4f} "
             f"at ${PRICE_IN}/${PRICE_OUT} per million tokens as of {PRICE_AS_OF}. "
         )
+    stages = ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
     return (
         f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
-        f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
-        f"Stages p50 ms: model {stages['model']}, search {stages['search']}, rerank {stages['rerank']}. "
+        + ttft
+        + f"Stages p50 ms: {stages}. "
         + cost
         + "Embed and rerank cost: $0."
     )

@@ -170,3 +170,63 @@ def test_bench_report_cost_is_non_zero(tmp_path, monkeypatch):
     text = (tmp_path / "results" / "api-bench-cost" / "REPORT.md").read_text(encoding="utf-8")
     assert "usage missing" not in text
     assert "Cost per 1000: $0.0000" not in text
+
+
+def test_stage_rows_sum_within_e2e_and_ttft_present():
+    summary = summarize([_trace(0.1, 40, 50, 12, 8), _trace(0.3, 90, 100, 10, 6), _trace(0.5, 120, 200, 14, 10)])
+    rows = summary["stage_rows"]
+    assert [name for name, _ms in rows] == ["search", "rerank", "model", "tool"]
+    assert all(ms is not None for _name, ms in rows)
+    assert sum(ms for _name, ms in rows) <= summary["e2e_p50"]
+    assert summary["ttft_p50"] == 90
+    text = format_summary(summary)
+    assert "TTFT p50 90 ms" in text
+    assert "tool 0" in text
+
+
+def test_missing_ttft_is_n_a_not_none():
+    trace = _trace(0.1, 40, 50, 12, 8).model_copy(update={"ttft_ms": None})
+    assert "TTFT n/a" in format_summary(summarize([trace]))
+    assert "None" not in format_summary(summarize([trace]))
+
+
+class _StreamLLM(_FakeLLM):
+    """Yields one content delta, then the same reply `achat` would return."""
+
+    async def astream(self, messages, specs):
+        yield "The"
+        yield await self.achat(messages, specs)
+
+
+def test_stream_ttft_is_first_content_delta_not_the_reply():
+    from src.agent.app.api_bench import _Calls
+
+    class _ReplyOnly(_FakeLLM):
+        async def astream(self, messages, specs):
+            yield await self.achat(messages, specs)
+
+    async def _read(counter):
+        async for _item in counter.astream([], []):
+            pass
+
+    first = _Calls(_StreamLLM())
+    asyncio.run(_read(first))
+    assert first.ttft_ms is not None
+    reply_only = _Calls(_ReplyOnly())
+    asyncio.run(_read(reply_only))
+    assert reply_only.ttft_ms is None
+
+
+def test_bench_row_records_model_ms(tmp_path, monkeypatch):
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    run_api_bench(
+        questions=("What is the price?",),
+        llm=_FakeLLM(),
+        tag="api-bench-stage",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+    )
+    rows = json.loads((tmp_path / "runs" / "api-bench-stage" / "rows.json").read_text(encoding="utf-8"))
+    miss = next(row for row in rows if row["model_calls"])
+    assert miss["model_ms"] is not None
