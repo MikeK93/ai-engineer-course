@@ -1,4 +1,4 @@
-"""Before/after response-cache section. Public API: `improvement`, `cache_section`.
+"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `hit_miss_section`.
 
 The bench appends this under `# Production`. Eval runs do not read it.
 """
@@ -23,6 +23,29 @@ def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
         f"| before | {sum(before_ms) / len(before_ms):.1f} |\n"
         f"| after | {sum(after_ms) / len(after_ms):.1f} |\n\n"
         f"Improvement: {gain:.0%}.\n"
+    )
+
+
+def hit_miss_section(
+    cold_ms: int,
+    miss_p50: int | None,
+    miss_p99: int | None,
+    hit_p50: int | None,
+    hit_p99: int | None,
+) -> str:
+    """Cold request on its own row. Hit and miss percentiles do not include it."""
+
+    def cell(value: int | None) -> str:
+        return "n/a" if value is None else str(value)
+
+    return (
+        "Cold request excluded from percentiles.\n\n"
+        "| cold | ms |\n"
+        "| --- | --- |\n"
+        f"| cold | {cold_ms} |\n\n"
+        "| | miss p50 | miss p99 | hit p50 | hit p99 |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        f"| ms | {cell(miss_p50)} | {cell(miss_p99)} | {cell(hit_p50)} | {cell(hit_p99)} |\n"
     )
 
 

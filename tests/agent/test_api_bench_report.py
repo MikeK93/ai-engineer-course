@@ -1,6 +1,6 @@
 """Response-cache before/after on fixture timings. No live model."""
 
-from src.agent.app.api_bench_report import cache_section, improvement, merge_production_section
+from src.agent.app.api_bench_report import cache_section, hit_miss_section, improvement, merge_production_section
 
 
 def test_fixture_summaries_improve_by_at_least_30_percent():
@@ -10,6 +10,14 @@ def test_fixture_summaries_improve_by_at_least_30_percent():
     text = cache_section(before, after)
     assert text.startswith("# Production")
     assert "40%" in text
+
+
+def test_hit_miss_section_keeps_cold_out_of_percentiles():
+    text = hit_miss_section(999, 10, 20, 1, 2)
+    assert "| cold | 999 |" in text
+    assert "| ms | 10 | 20 | 1 | 2 |" in text
+    assert "miss p50" in text and "hit p99" in text
+    assert "999" not in text.split("miss p50", 1)[1]
 
 
 def test_merge_production_section_keeps_prefix():

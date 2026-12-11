@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.api_bench_report import cache_section, merge_production_section
+from src.agent.app.api_bench_report import cache_section, hit_miss_section, merge_production_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 
@@ -98,13 +98,20 @@ def run_api_bench(
     runs_dir: Path,
     results_dir: Path,
     repo_report: Path | None = None,
+    repeat: int = 1,
 ) -> None:
-    """Ask each question with the cache cold, then again with it warm."""
+    """Ask each question with the cache cold, then again with it warm.
+
+    `repeat` runs the question set that many times in each mode. The first
+    request is the cold row and stays out of the hit and miss percentiles.
+    """
+    if repeat < 1:
+        raise ValueError("repeat must be at least 1")
     app = create_app(
         environ={
             "REDIS_URL": "redis://127.0.0.1:6379/0",
             "API_KEY_BUDGET_USD": "10",
-            "API_RATE_LIMIT": "60",
+            "API_RATE_LIMIT": str(max(60, len(questions) * 2 * repeat + 5)),
             "API_RATE_WINDOW_SECONDS": "60",
         }
     )
@@ -127,41 +134,44 @@ def run_api_bench(
             client.portal.call(load_keys, app.state.redis, ["bench"])
             headers = {"Authorization": "Bearer bench"}
             for label in ("off", "on"):
-                for index, question in enumerate(questions):
-                    before = counter.calls
-                    tokens_before = (counter.tokens_in, counter.tokens_out)
-                    model_before = counter.model_ms
-                    seen = len(captured)
-                    counter.ttft_ms = None
-                    started = time.perf_counter()
-                    response = client.post("/ask", json={"question": question}, headers=headers)
-                    logged = captured[-1] if len(captured) > seen else None
-                    model_ms = None if counter.calls == before else counter.model_ms - model_before
-                    tool_stages: list[dict] = []
-                    ttft_ms = counter.ttft_ms
-                    if logged is not None and counter.calls > before:
-                        traced_model, traced_ttft, tool_stages = _logged_stages(logged)
-                        if traced_model is not None:
-                            model_ms = traced_model
-                        if ttft_ms is None:
-                            ttft_ms = traced_ttft
-                    rows.append(
-                        {
-                            "pass": label,
-                            "question": question,
-                            "ms": int((time.perf_counter() - started) * 1000),
-                            "cold": label == "off" and index == 0,
-                            "cached": counter.calls == before,
-                            "model_calls": counter.calls - before,
-                            "tokens_in": counter.tokens_in - tokens_before[0],
-                            "tokens_out": counter.tokens_out - tokens_before[1],
-                            "model_ms": model_ms,
-                            "ttft_ms": ttft_ms,
-                            "tool_stages": tool_stages,
-                            "stop": response.json().get("stop"),
-                            "status": response.status_code,
-                        }
-                    )
+                for rep in range(repeat):
+                    if label == "off" and rep:
+                        client.portal.call(_clear_response_cache, app.state.redis)
+                    for index, question in enumerate(questions):
+                        before = counter.calls
+                        tokens_before = (counter.tokens_in, counter.tokens_out)
+                        model_before = counter.model_ms
+                        seen = len(captured)
+                        counter.ttft_ms = None
+                        started = time.perf_counter()
+                        response = client.post("/ask", json={"question": question}, headers=headers)
+                        logged = captured[-1] if len(captured) > seen else None
+                        model_ms = None if counter.calls == before else counter.model_ms - model_before
+                        tool_stages: list[dict] = []
+                        ttft_ms = counter.ttft_ms
+                        if logged is not None and counter.calls > before:
+                            traced_model, traced_ttft, tool_stages = _logged_stages(logged)
+                            if traced_model is not None:
+                                model_ms = traced_model
+                            if ttft_ms is None:
+                                ttft_ms = traced_ttft
+                        rows.append(
+                            {
+                                "pass": label,
+                                "question": question,
+                                "ms": int((time.perf_counter() - started) * 1000),
+                                "cold": label == "off" and rep == 0 and index == 0,
+                                "cached": counter.calls == before,
+                                "model_calls": counter.calls - before,
+                                "tokens_in": counter.tokens_in - tokens_before[0],
+                                "tokens_out": counter.tokens_out - tokens_before[1],
+                                "model_ms": model_ms,
+                                "ttft_ms": ttft_ms,
+                                "tool_stages": tool_stages,
+                                "stop": response.json().get("stop"),
+                                "status": response.status_code,
+                            }
+                        )
     finally:
         ask_endpoint.log_request = original_log
     run_dir = runs_dir / tag
@@ -180,6 +190,17 @@ def run_api_bench(
     )
     kept = [_row_trace(row) for row in rows if not row["cold"]]
     lines.extend(["", format_summary(summarize(kept))])
+    cold_ms = next((int(row["ms"]) for row in rows if row["cold"]), 0)
+    miss_ms = [int(row["ms"]) for row in rows if not row["cold"] and not row["cached"]]
+    hit_ms = [int(row["ms"]) for row in rows if not row["cold"] and row["cached"]]
+    split = hit_miss_section(
+        cold_ms,
+        _percentile(miss_ms, 50),
+        _percentile(miss_ms, 99),
+        _percentile(hit_ms, 50),
+        _percentile(hit_ms, 99),
+    )
+    lines.extend(["", split])
     off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
     on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
     section = ""
@@ -191,7 +212,14 @@ def run_api_bench(
     (out / "REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if section and repo_report is not None:
         prior = repo_report.read_text(encoding="utf-8") if repo_report.is_file() else ""
-        repo_report.write_text(merge_production_section(prior, section), encoding="utf-8")
+        repo_report.write_text(merge_production_section(prior, section + "\n" + split), encoding="utf-8")
+
+
+async def _clear_response_cache(redis) -> None:
+    """Drop cached answers so another cache-off pass measures misses again."""
+    keys = [key async for key in redis.scan_iter(match="resp:*")]
+    if keys:
+        await redis.delete(*keys)
 
 
 def _logged_stages(trace: Trace) -> tuple[int | None, int | None, list[dict]]:

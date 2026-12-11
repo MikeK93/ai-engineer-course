@@ -217,6 +217,42 @@ def test_stream_ttft_is_first_content_delta_not_the_reply():
     assert reply_only.ttft_ms is None
 
 
+def test_repeat_three_shows_cold_row_and_hit_miss_columns(tmp_path, monkeypatch):
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    questions = ("What is the price?", "What is the rent?")
+    run_api_bench(
+        questions=questions,
+        llm=_FakeLLM(),
+        tag="api-bench-repeat",
+        runs_dir=tmp_path / "runs",
+        results_dir=tmp_path / "results",
+        repeat=3,
+    )
+    rows = json.loads((tmp_path / "runs" / "api-bench-repeat" / "rows.json").read_text(encoding="utf-8"))
+    assert len(rows) == 12
+    assert sum(1 for row in rows if row["cold"]) == 1
+    misses = [row for row in rows if not row["cold"] and not row["cached"]]
+    hits = [row for row in rows if row["cached"] and not row["cold"]]
+    assert len(misses) == 5
+    assert len(hits) == 6
+    text = (tmp_path / "results" / "api-bench-repeat" / "REPORT.md").read_text(encoding="utf-8")
+    assert "| cold |" in text
+    assert "miss p50" in text
+    assert "miss p99" in text
+    assert "hit p50" in text
+    assert "hit p99" in text
+    from src.agent.app.api_bench import _percentile
+
+    expected = "| ms | {m50} | {m99} | {h50} | {h99} |".format(
+        m50=_percentile([row["ms"] for row in misses], 50),
+        m99=_percentile([row["ms"] for row in misses], 99),
+        h50=_percentile([row["ms"] for row in hits], 50),
+        h99=_percentile([row["ms"] for row in hits], 99),
+    )
+    assert expected in text
+
+
 def test_bench_row_records_model_ms(tmp_path, monkeypatch):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
