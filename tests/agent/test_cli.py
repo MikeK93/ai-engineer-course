@@ -422,3 +422,22 @@ def test_trace_help_shows_last(monkeypatch, capsys):
         main()
     assert caught.value.code == 0
     assert "--last" in capsys.readouterr().out
+
+
+def test_api_bench_repeat_reaches_the_runner(monkeypatch):
+    """`main()` forwards `--repeat` into the bench. The default is 1."""
+    seen: dict[str, int] = {}
+
+    def fake_run(**kwargs):
+        seen["repeat"] = kwargs["repeat"]
+
+    monkeypatch.setattr("src.agent.app.api_bench.run_api_bench", fake_run)
+    from main import main
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "api-bench", "--repeat", "3"])
+    main()
+    assert seen["repeat"] == 3
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "api-bench"])
+    main()
+    assert seen["repeat"] == 1

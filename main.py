@@ -263,6 +263,7 @@ def cmd_api_bench(args):
         runs_dir=Path("evals/runs"),
         results_dir=Path("results"),
         repo_report=Path("REPORT.md"),
+        repeat=args.repeat,
     )
 
 
@@ -679,6 +680,7 @@ def main():
 
     p = sub.add_parser("api-bench", help="Bench POST /ask with the response cache off, then on")
     p.add_argument("--tag", default=None, help="Run tag (default api-bench-<UTC timestamp>)")
+    p.add_argument("--repeat", type=int, default=1, help="Run the question set this many times per cache mode")
     p.set_defaults(fn=cmd_api_bench)
 
     p = sub.add_parser(
