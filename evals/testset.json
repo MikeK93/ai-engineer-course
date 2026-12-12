@@ -274,7 +274,7 @@
     "question": "What is the minimum initial subscription for the OAM European Value Fund?",
     "source": "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original",
     "doc_type": "fund_om",
-    "evidence": ["The minimum initial subscription is US$250,000.00 per investor."],
+    "evidence": ["The minimum initial subscription is US$250,000.00 per investor"],
     "must": [["US$250,000.00"], ["per investor"]],
     "reference": "US$250,000.00 per investor."
   },
