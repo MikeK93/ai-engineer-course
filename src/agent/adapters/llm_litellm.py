@@ -12,6 +12,7 @@ from typing import Any
 
 import litellm
 
+from src.agent.adapters.structured_log import log_provider_failure, record_provider_error
 from src.agent.domain.types import LlmReply, Message, ToolCall
 
 litellm.suppress_debug_info = True
@@ -98,16 +99,31 @@ class LiteLlm:
         return kwargs
 
 
-def _retryable_llm_error(exc: BaseException) -> bool:
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
-        return True
+def _provider_error_status(exc: BaseException) -> int | None:
+    """429 or 5xx. Timeouts are retryable and are not provider errors."""
     code = getattr(exc, "status_code", None)
     if code is None:
         code = getattr(exc, "code", None)
     try:
-        return code is not None and int(code) >= 500
+        status = int(code)
     except (TypeError, ValueError):
+        return None
+    if status == 429 or status >= 500:
+        return status
+    return None
+
+
+def _retryable_llm_error(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    return _provider_error_status(exc) is not None
+
+
+def _count_provider_error(exc: BaseException) -> bool:
+    if _provider_error_status(exc) is None:
         return False
+    record_provider_error()
+    return True
 
 
 def _models(llm: LiteLlm) -> list[str]:
@@ -127,29 +143,41 @@ def _finish_llm_errors(last_exc: BaseException | None) -> None:
 
 def _sync_complete(llm: LiteLlm, messages: list[Message], specs: list[dict[str, Any]]) -> Any:
     last_exc: BaseException | None = None
-    for index, model in enumerate(_models(llm)):
+    provider_errors = 0
+    models = _models(llm)
+    for index, model in enumerate(models):
         kwargs = llm._kwargs(messages, specs)
         kwargs["model"] = model
         try:
             return llm._complete(**kwargs)
         except BaseException as exc:
             last_exc = exc
-            if not _retryable_llm_error(exc) or index == len(_models(llm)) - 1:
+            if _count_provider_error(exc):
+                provider_errors += 1
+            if not _retryable_llm_error(exc) or index == len(models) - 1:
                 break
+    if provider_errors:
+        log_provider_failure(attempts=provider_errors)
     _finish_llm_errors(last_exc)
 
 
 async def _async_complete(llm: LiteLlm, messages: list[Message], specs: list[dict[str, Any]]) -> Any:
     last_exc: BaseException | None = None
-    for index, model in enumerate(_models(llm)):
+    provider_errors = 0
+    models = _models(llm)
+    for index, model in enumerate(models):
         kwargs = llm._kwargs(messages, specs)
         kwargs["model"] = model
         try:
             return await llm._acomplete(**kwargs)
         except BaseException as exc:
             last_exc = exc
-            if not _retryable_llm_error(exc) or index == len(_models(llm)) - 1:
+            if _count_provider_error(exc):
+                provider_errors += 1
+            if not _retryable_llm_error(exc) or index == len(models) - 1:
                 break
+    if provider_errors:
+        log_provider_failure(attempts=provider_errors)
     _finish_llm_errors(last_exc)
 
 

@@ -1,4 +1,4 @@
-"""Redis job records. Public API: `create`, `get`, `update`.
+"""Redis job records. Public API: `create`, `get`, `update`, `queue_depth`.
 
 Statuses are `pending`, `running`, `needs_confirm`, `done`, and `error`.
 A process restart leaves `running` as `running`; nothing in this process resumes it.
@@ -42,6 +42,22 @@ async def create(
     }
     await client.set(_key(record["id"]), json.dumps(record), ex=ttl)
     return record
+
+
+async def queue_depth(client) -> int:
+    """Jobs waiting or in progress. `pending` plus `running` only.
+
+    shortcut: SCAN of job:* on each read, switch to a counter when the keyspace is large.
+    """
+    depth = 0
+    async for key in client.scan_iter(match="job:*"):
+        raw = await client.get(key)
+        if raw is None:
+            continue
+        record = json.loads(raw)
+        if isinstance(record, dict) and record.get("status") in {"pending", "running"}:
+            depth += 1
+    return depth
 
 
 async def get(client, job_id: str) -> dict[str, Any] | None:

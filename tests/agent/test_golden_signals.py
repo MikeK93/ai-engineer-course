@@ -3,15 +3,18 @@
 import asyncio
 import json
 import logging
+from pathlib import Path
 
 import fakeredis
+import pytest
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import load_keys
-from src.agent.adapters.structured_log import AdmitContext, log_request
+from src.agent.adapters.llm_litellm import LiteLlm, LlmUnavailable
+from src.agent.adapters.structured_log import AdmitContext, log_request, metrics_snapshot
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.trace import StepRecord, Trace
-from src.agent.domain.types import LlmReply
+from src.agent.domain.types import LlmReply, Message
 
 
 def _signals(payload: dict) -> dict:
@@ -107,3 +110,53 @@ def test_rate_limit_response_logs_golden_signals(monkeypatch, caplog):
     assert signals["traffic"] == 1
     assert signals["errors"]["rate_limit"] == 1
     assert signals["saturation"]["rate_limit_remaining"] == 0
+
+
+class _StatusError(Exception):
+    def __init__(self, status_code: int) -> None:
+        super().__init__(str(status_code))
+        self.status_code = status_code
+
+
+def _request_lines(directory: Path) -> list[str]:
+    matches = list(directory.glob("log_*.json"))
+    if not matches:
+        return []
+    return matches[0].read_text(encoding="utf-8").splitlines()
+
+
+def test_primary_429_then_fallback_failure_counts_and_logs(monkeypatch, tmp_path):
+    monkeypatch.setenv("GATEWAY_LOG_DIR", str(tmp_path))
+    models: list[str] = []
+
+    async def acomplete(**kwargs):
+        models.append(kwargs["model"])
+        if kwargs["model"] == "primary":
+            raise _StatusError(429)
+        raise _StatusError(503)
+
+    llm = LiteLlm(model="primary", fallback_model="fallback", acomplete=acomplete)
+    before = metrics_snapshot()["errors"]["provider"]
+    with pytest.raises(LlmUnavailable):
+        asyncio.run(llm.achat([Message(role="user", content="hi")], []))
+    assert models == ["primary", "fallback"]
+    assert metrics_snapshot()["errors"]["provider"] - before >= 2
+    rows = [json.loads(line) for line in _request_lines(tmp_path) if line.strip()]
+    failed = [row for row in rows if row.get("stop") == "provider_error"]
+    assert len(failed) == 1
+
+
+def test_blocked_and_abstaining_requests_move_guard_and_dont_know():
+    before = metrics_snapshot()
+    log_request(Trace(question="q", answer=None, stop="blocked"), trace_id="blocked")
+    log_request(
+        Trace(question="q", answer="I don't know.", stop="answer"),
+        trace_id="abstain",
+    )
+    log_request(Trace(question="q", answer=None, stop="abstain"), trace_id="stop-abstain")
+    after = metrics_snapshot()
+    assert after["errors"]["guard_block"] == before["errors"]["guard_block"] + 1
+    assert after["traffic"]["dont_know"] == before["traffic"]["dont_know"] + 2
+    requests = after["traffic"]["requests"]
+    assert requests == before["traffic"]["requests"] + 3
+    assert after["traffic"]["dont_know_share"] == after["traffic"]["dont_know"] / requests

@@ -1,4 +1,5 @@
-"""One JSON line per gateway request. Public API: `log_request`, `log_rate_limited`.
+"""One JSON line per gateway request. Public API: `log_request`, `log_rate_limited`,
+`record_provider_error`, `log_provider_failure`.
 
 Stderr (`agent.request`) carries the trace id, stages, token counts, cost, stop, and
 Golden Signals. It does not carry the question or the answer. That summary, plus
@@ -12,12 +13,14 @@ import json
 import logging
 import math
 import os
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from src.agent.core.critic import extract_citations
 from src.agent.core.pii_mask import mask_pii
 from src.agent.domain.trace import Trace
 
@@ -31,6 +34,7 @@ _counters: dict[str, float] = {
     "errors_rate_limit": 0,
     "errors_guard_block": 0,
     "errors_provider": 0,
+    "dont_know": 0,
     "latency_e2e_ms_sum": 0.0,
     "latency_ttft_ms_sum": 0.0,
     "latency_ttft_count": 0,
@@ -138,11 +142,25 @@ def _stored_latencies() -> tuple[list[float], list[float]]:
     return e2e, ttft
 
 
+def _is_abstain(trace: Trace) -> bool:
+    """True for stop `abstain`, or stop `answer` with no citation in the text."""
+    if trace.stop == "abstain":
+        return True
+    if trace.stop != "answer":
+        return False
+    return not extract_citations(trace.answer or "")
+
+
 def metrics_snapshot() -> dict[str, Any]:
-    """Averages from in-process counters. p50 and p99 from this process's request log."""
+    """Averages from in-process counters. p50 and p99 from this process's request log.
+
+    `traffic.dont_know_share` is abstains divided by requests. An abstain is a
+    request whose stop is `abstain`, or an `answer` whose text has no citation.
+    """
     with _lock:
         snap = dict(_counters)
     requests = int(snap["requests"])
+    dont_know = int(snap["dont_know"])
     ttft_count = int(snap["latency_ttft_count"])
     e2e_samples, ttft_samples = _stored_latencies()
     latency: dict[str, Any] = {
@@ -153,7 +171,11 @@ def metrics_snapshot() -> dict[str, Any]:
         "ttft_ms_p50": _percentile(ttft_samples, 50),
         "ttft_ms_p99": _percentile(ttft_samples, 99),
     }
-    traffic = {"requests": requests}
+    traffic = {
+        "requests": requests,
+        "dont_know": dont_know,
+        "dont_know_share": (dont_know / requests) if requests else None,
+    }
     errors = {
         "rate_limit": int(snap["errors_rate_limit"]),
         "guard_block": int(snap["errors_guard_block"]),
@@ -206,12 +228,14 @@ def _record_counters(
     rate_limit_error: int,
     guard_block: int,
     provider_error: int,
+    abstain: int = 0,
 ) -> None:
     with _lock:
         _counters["requests"] += 1
         _counters["errors_rate_limit"] += rate_limit_error
         _counters["errors_guard_block"] += guard_block
         _counters["errors_provider"] += provider_error
+        _counters["dont_know"] += abstain
         if e2e_ms is not None:
             _counters["latency_e2e_ms_sum"] += e2e_ms
         if ttft_ms is not None:
@@ -251,6 +275,27 @@ def log_rate_limited(
     _emit({"trace_id": trace_id, "stop": "rate_limited", "golden_signals": signals})
 
 
+def record_provider_error() -> None:
+    """Count one provider 429 or 5xx, including a fallback attempt."""
+    with _lock:
+        _counters["errors_provider"] += 1
+
+
+def log_provider_failure(*, attempts: int = 1) -> None:
+    """Log one failed provider request. The attempts were already counted."""
+    signals = _golden_signals(
+        e2e_ms=None,
+        ttft_ms=None,
+        rate_limit_remaining=None,
+        budget_spent_usd=None,
+        budget_cap_usd=None,
+        provider_error=attempts,
+    )
+    with _lock:
+        _counters["requests"] += 1
+    _emit({"trace_id": uuid.uuid4().hex, "stop": "provider_error", "golden_signals": signals})
+
+
 def log_request(
     trace: Trace,
     *,
@@ -260,25 +305,31 @@ def log_request(
 ) -> None:
     """Write one parseable line. `trace_id` is the request id."""
     stages: list[dict[str, Any]] = []
+    if trace.guardrails_ms is not None:
+        stages.append({"kind": "guardrails", "name": "guardrails", "ms": trace.guardrails_ms})
     for step in trace.steps:
         stage: dict[str, Any] = {"kind": step.kind, "name": step.name}
         if step.ms is not None:
             stage["ms"] = step.ms
         stages.append(stage)
     ctx = admit or AdmitContext(0, 0.0, 0.0)
+    guard_block = 1 if trace.stop == "blocked" else 0
+    abstain = 1 if _is_abstain(trace) else 0
     signals = _golden_signals(
         e2e_ms=e2e_ms,
         ttft_ms=trace.ttft_ms,
         rate_limit_remaining=ctx.rate_limit_remaining,
         budget_spent_usd=ctx.budget_spent_usd,
         budget_cap_usd=ctx.budget_cap_usd,
+        guard_block=guard_block,
     )
     _record_counters(
         e2e_ms=e2e_ms,
         ttft_ms=trace.ttft_ms,
         rate_limit_error=0,
-        guard_block=0,
+        guard_block=guard_block,
         provider_error=0,
+        abstain=abstain,
     )
     _emit(
         {
