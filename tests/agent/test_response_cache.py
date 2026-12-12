@@ -1,12 +1,16 @@
 """Exact response cache. The key includes the normalized question."""
 
 import asyncio
+import logging
 import os
+from pathlib import Path
 
 import fakeredis
 
 from src.agent.adapters.response_cache import cache_key, fetch, index_version, normalize_question, store
 from src.agent.adapters.semantic_cache import scope_key
+
+_REPO = Path(__file__).resolve().parents[2]
 
 
 def test_changed_index_version_misses(tmp_path):
@@ -34,6 +38,23 @@ def test_changed_index_version_misses(tmp_path):
     os.utime(data, ns=(1, 1))
     assert index_version(env) != first
     assert index_version({**env, "CORPUS_INDEX_VERSION": "pin"}) == "pin"
+
+
+def test_missing_index_falls_back_to_zero_and_warns(caplog, tmp_path):
+    """An empty or absent index is version 0, and that fallback is logged."""
+    missing = tmp_path / "no-index"
+    with caplog.at_level(logging.WARNING):
+        assert index_version({"CORPUS_INDEX_DIR": str(missing)}) == "0"
+    assert any(record.levelno >= logging.WARNING and "0" in record.message for record in caplog.records)
+
+
+def test_compose_api_mounts_the_index_read_only():
+    """The api service must see index_hw03 or every cache key stays on version 0."""
+    text = (_REPO / "compose.yaml").read_text(encoding="utf-8")
+    api = text.split("\n  api:", 1)[1].split("\n  job-worker:", 1)[0]
+    assert "CORPUS_INDEX_DIR:" in api
+    assert "index_hw03" in api
+    assert ":ro" in api
 
 
 def test_same_inputs_hit_and_errors_are_not_written():

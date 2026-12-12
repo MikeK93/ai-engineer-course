@@ -486,7 +486,7 @@ Jobs are durable Redis records plus an arq worker ([ADR 0003](docs/adr/0003-dura
 
 ## Response Cache
 
-Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, non-empty answer). Key includes normalized question, model, prompt version, autonomy, and tool fingerprint.
+Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, non-empty answer). Key includes normalized question, model, prompt version, autonomy, tool fingerprint, and index_version.
 
 **Do not cache:**
 

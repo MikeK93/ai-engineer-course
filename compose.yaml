@@ -1,6 +1,7 @@
 # api, redis, mcp, and job-worker. The API uses MCP_URL only (no stdio spawn).
-# index_hw03 is the local poisoned corpus index. It is mounted into mcp and
-# opened once by that process. The API does not mount or open the index.
+# index_hw03 is the local poisoned corpus index. mcp opens it. api mounts it
+# read-only so the response-cache index_version sees a rebuild. The API does
+# not open the index for search.
 services:
   redis:
     image: redis:7-alpine
@@ -21,8 +22,10 @@ services:
       REDIS_URL: redis://redis:6379/0
       MCP_URL: http://mcp:8080/mcp
       API_KEY_DB: /data/api_keys.sqlite
+      CORPUS_INDEX_DIR: /index_hw03
     volumes:
       - api_keys:/data
+      - ./index_hw03:/index_hw03:ro
     ports:
       - "8000:8000"
     depends_on:

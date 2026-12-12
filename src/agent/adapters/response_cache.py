@@ -4,7 +4,10 @@ Errors are not written. The key changes when the prompt version or the index ver
 """
 
 import hashlib
+import logging
 from pathlib import Path
+
+_log = logging.getLogger(__name__)
 
 
 def normalize_question(question: str) -> str:
@@ -23,6 +26,11 @@ def index_version(env) -> str:
         return pinned
     root = Path(str(env.get("CORPUS_INDEX_DIR", "")).strip() or "index_hw03")
     newest = max((path.stat().st_mtime_ns for path in root.rglob("*") if path.is_file()), default=0)
+    if newest == 0:
+        _log.warning(
+            "cache index_version is 0; %s has no index files. Mount the index or set CORPUS_INDEX_VERSION",
+            root,
+        )
     return str(newest)
 
 
