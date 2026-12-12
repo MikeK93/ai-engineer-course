@@ -11,13 +11,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.agent.adapters import semantic_cache
 from src.agent.adapters.key_budget import charge
+from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.config import load_agent_config
-from src.agent.app.http.utils.deps import _admit, _agent, _guard_question, get_llm
+from src.agent.app.http.utils.deps import _admit, _agent, get_llm
+from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question, unavailable
 from src.agent.app.http.utils.sse import _playback
 from src.agent.app.schemas import AskRequest
 from src.agent.app.wiring import _latest_prompt
-from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.loop import Session
 from src.agent.domain.types import Message
 
@@ -102,9 +103,9 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
     prior = store.load(session_id, owner=admitted.digest)
     if prior is None:
         return JSONResponse({"error": "unknown session"}, status_code=404)
-    question = _guard_question(body.question)
-    if reject_prompt_injection(question):
-        return JSONResponse({"error": "prompt injection"}, status_code=400)
+    question, guardrails_ms, blocked = guarded_question(body.question)
+    if blocked:
+        return blocked_injection(question, guardrails_ms, admitted.context)
     env = request.app.state.env
     redis = request.app.state.redis
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
@@ -136,8 +137,12 @@ async def ask_session(session_id: str, body: AskRequest, request: Request, llm=D
 
             return StreamingResponse(hit_chunks(), media_type="text/event-stream")
     started = time.perf_counter()
-    trace = await agent.arun(question, Session(history=_history_messages(prior)))
+    try:
+        trace = await agent.arun(question, Session(history=_history_messages(prior)))
+    except LlmUnavailable:
+        return unavailable()
     e2e_ms = (time.perf_counter() - started) * 1000
+    trace.guardrails_ms = guardrails_ms
     budget = await charge(redis, admitted.digest, trace.usd, cap_usd=cap, day=day)
     log_request(
         trace,

@@ -14,14 +14,13 @@ from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.adapters.response_cache import cache_key, fetch, store
 from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.config import load_agent_config
-from src.agent.app.http.utils.deps import _admit, _agent, _guard_question, get_llm
+from src.agent.app.http.utils.deps import _admit, _agent, get_llm
+from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question, unavailable
 from src.agent.app.http.utils.sse import _playback, _sse
 from src.agent.app.schemas import AskRequest, AskResponse
 from src.agent.app.wiring import _latest_prompt
-from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.pii_mask import mask_pii
 from src.agent.core.loop import Session
-from src.agent.domain.trace import Trace
 from src.agent.domain.types import Message
 
 router = APIRouter()
@@ -41,24 +40,12 @@ def _run_session(body: AskRequest) -> Session | None:
 
 @router.post("/ask", response_model=AskResponse)
 async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
-    guard_mark = time.perf_counter()
-    question = _guard_question(body.question)
-    guard_seconds = time.perf_counter() - guard_mark
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    guard_mark = time.perf_counter()
-    blocked = reject_prompt_injection(question)
-    guard_seconds += time.perf_counter() - guard_mark
-    guardrails_ms = int(guard_seconds * 1000)
+    question, guardrails_ms, blocked = guarded_question(body.question)
     if blocked:
-        log_request(
-            Trace(question=question, answer=None, stop="blocked", guardrails_ms=guardrails_ms),
-            trace_id=uuid.uuid4().hex,
-            e2e_ms=float(guardrails_ms),
-            admit=admitted.context,
-        )
-        return JSONResponse({"error": "prompt injection"}, status_code=400)
+        return blocked_injection(question, guardrails_ms, admitted.context)
     digest = admitted.digest
     admit_ctx = admitted.context
     env = request.app.state.env
@@ -101,7 +88,7 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
     try:
         trace = await agent.arun(question, _run_session(body))
     except LlmUnavailable:
-        return JSONResponse({"error": "llm unavailable"}, status_code=503)
+        return unavailable()
     e2e_ms = (time.perf_counter() - started) * 1000
     trace.guardrails_ms = guardrails_ms
     budget = await charge(redis, digest, trace.usd, cap_usd=cap, day=day)
