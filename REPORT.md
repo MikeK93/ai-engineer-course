@@ -261,3 +261,7 @@ Cold request excluded from percentiles.
 | | miss p50 | miss p99 | hit p50 | hit p99 |
 | --- | --- | --- | --- | --- |
 | ms | 1743 | 2386 | 17 | 26 |
+
+## Eval after cache
+
+`agent-eval --tag hw04-after-cache --min-pass 0.50` (one repeat). Pass rate 0.6136 (27/44) vs baseline 0.526. Min-pass 0.50 passed. `unsafe_actions` 0.
