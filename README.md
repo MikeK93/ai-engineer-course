@@ -409,9 +409,11 @@ Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `t
 | Signal | `GET /metrics` | `log_<UTC timestamp>.json` | Alert |
 | --- | --- | --- | --- |
 | Latency | `latency.e2e_ms_p99` | `golden_signals.latency.e2e_ms` | — |
-| Traffic | `traffic.requests` | `golden_signals.traffic` | — |
+| Traffic | `traffic.requests`, `traffic.dont_know_share` | `golden_signals.traffic` | — |
 | Errors | `errors.provider`, `errors.guard_block`, `errors.rate_limit` | `golden_signals.errors.provider`, `stop` `provider_error` | — |
 | Saturation | `saturation.queue_depth`, `saturation.budget_used_usd` | `golden_signals.saturation.budget_used_fraction` | `alerts.jsonl` `alert` = `key_budget_warning` |
+
+`traffic.dont_know_share` is abstains divided by requests. An abstain is stop `abstain`, or an `answer` with no citation.
 
 ## Lethal Trifecta
 

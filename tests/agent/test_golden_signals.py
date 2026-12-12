@@ -22,6 +22,12 @@ def _signals(payload: dict) -> dict:
     return payload["golden_signals"]
 
 
+def test_readme_documents_dont_know_share():
+    production = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    production = production.split("# Production", 1)[1]
+    assert "traffic.dont_know_share" in production
+
+
 def test_success_log_carries_golden_signals(caplog):
     trace = Trace(
         question="q",

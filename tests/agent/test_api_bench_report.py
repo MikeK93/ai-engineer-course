@@ -19,8 +19,8 @@ def test_cost_section_lists_each_component_and_config_date(monkeypatch):
     text = cost_section(model=1.5, embeddings=0.0, rerank=0.0, judge=0.25)
     assert "as of 2030-01-02" in text
     assert "model $1.5000" in text
-    assert "query embeddings $0.0000" in text
-    assert "rerank $0.0000" in text
+    assert "query embeddings zero" in text
+    assert "rerank zero" in text
     assert "judge $0.2500" in text
     assert "Cost per 1000: $1.7500" in text
 

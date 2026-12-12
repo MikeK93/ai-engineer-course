@@ -138,9 +138,9 @@ def test_fixture_traces_compute_percentiles_and_cost():
     assert summary["cost_per_1000"] == pytest.approx(0.15)
     text = format_summary(summary)
     assert "2026-12-07" in text
-    assert "query embeddings $0.0000" in text
-    assert "rerank $0.0000" in text
-    assert "judge $0.0000" in text
+    assert "query embeddings zero" in text
+    assert "rerank zero" in text
+    assert "judge zero" in text
 
 
 def test_summary_price_date_comes_from_config(monkeypatch):
@@ -149,9 +149,9 @@ def test_summary_price_date_comes_from_config(monkeypatch):
     assert "2030-01-02" in text
     assert "2026-12-07" not in text
     assert "model $" in text
-    assert "query embeddings $0.0000" in text
-    assert "rerank $0.0000" in text
-    assert "judge $0.0000" in text
+    assert "query embeddings zero" in text
+    assert "rerank zero" in text
+    assert "judge zero" in text
 
 
 def test_cost_comes_from_reported_usage():

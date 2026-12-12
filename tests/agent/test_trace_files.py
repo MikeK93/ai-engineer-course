@@ -1,11 +1,18 @@
 """CLI trace files. `write_trace` is the dump under evals/runs/<tag>/."""
 
+from src.agent.adapters.structured_log import _mask_tree as shared_mask
 from src.agent.adapters.trace_files import write_trace
 from src.agent.domain.trace import ToolCallRecord, Trace
 
 _EMAIL = "ada.lovelace@example.com"
 _PHONE = "+380501234567"
 _IPN = "1234567899"
+
+
+def test_write_trace_uses_the_request_log_mask():
+    from src.agent.adapters import trace_files
+
+    assert trace_files._mask_tree is shared_mask
 
 
 def test_write_trace_masks_email_phone_and_ipn(tmp_path):

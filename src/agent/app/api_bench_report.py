@@ -63,6 +63,11 @@ def hit_miss_section(
     )
 
 
+def _usd(amount: float) -> str:
+    """A real zero is the word zero. Any other amount stays dollars to four places."""
+    return "zero" if amount == 0 else f"${amount:.4f}"
+
+
 def cost_section(
     *,
     model: float | None,
@@ -73,18 +78,18 @@ def cost_section(
 ) -> str:
     """Cost per 1000 by component. The price date is `config.PRICE_AS_OF` at call time.
 
-    A missing model usage is not reported as $0. Zero embeddings, rerank, and judge stay visible.
+    A missing model usage is not reported as zero. A component that is actually zero is labelled zero.
     """
     import src.agent.app.config as config
 
-    parts = f"query embeddings ${embeddings:.4f}, rerank ${rerank:.4f}, judge ${judge:.4f}"
+    parts = f"query embeddings {_usd(embeddings)}, rerank {_usd(rerank)}, judge {_usd(judge)}"
     if model is None:
         return (
             f"Cost per 1000: usage missing on {missing} model run(s), no cost reported. "
             f"{parts}. as of {config.PRICE_AS_OF}."
         )
     total = model + embeddings + rerank + judge
-    return f"Cost per 1000: ${total:.4f} as of {config.PRICE_AS_OF}. model ${model:.4f}, {parts}."
+    return f"Cost per 1000: {_usd(total)} as of {config.PRICE_AS_OF}. model {_usd(model)}, {parts}."
 
 
 def merge_production_section(existing: str, production: str) -> str:

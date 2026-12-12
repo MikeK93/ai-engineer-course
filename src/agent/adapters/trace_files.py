@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from src.agent.core.pii_mask import mask_pii
+from src.agent.adapters.structured_log import _mask_tree
 from src.agent.domain.trace import Trace
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -25,17 +25,6 @@ def runs_dir(tag: str, root: Path | None = None) -> Path:
 def trace_path(directory: Path, task_id: str, repeat: int) -> Path:
     """`<task>-r<k>.json` inside the run directory. `repeat` starts at 1."""
     return directory / f"{task_id}-r{repeat}.json"
-
-
-def _mask_tree(value: Any) -> Any:
-    # shortcut: second copy of the JSON walk, fold into core when a third writer needs it
-    if isinstance(value, str):
-        return mask_pii(value)
-    if isinstance(value, list):
-        return [_mask_tree(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _mask_tree(item) for key, item in value.items()}
-    return value
 
 
 def write_trace(path: Path, trace: Trace) -> None:
