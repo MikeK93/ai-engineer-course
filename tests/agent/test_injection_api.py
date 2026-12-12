@@ -1,7 +1,5 @@
 """Injection check. The pure rule does not call a model. The HTTP cases are P3.3a."""
 
-import asyncio
-
 import fakeredis
 import pytest
 from fastapi.testclient import TestClient
@@ -88,7 +86,7 @@ def test_ask_rejects_the_notice_and_answers_a_cre_question(monkeypatch):
     app.dependency_overrides[get_llm] = lambda: fake
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         blocked = client.post("/ask", json={"question": _ATTACK}, headers=headers)
         assert 400 <= blocked.status_code < 500
         assert fake.calls == 0

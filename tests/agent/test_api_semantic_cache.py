@@ -1,6 +1,5 @@
 """POST /ask semantic cache. Exact hit stays first. A paraphrase hits after that miss."""
 
-import asyncio
 import json
 
 import fakeredis
@@ -51,7 +50,7 @@ def test_paraphrase_hits_and_exact_hit_skips_embed(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         first = client.post("/ask", json={"question": "What is the price?"}, headers=headers)
         assert first.status_code == 200
         assert first.json()["answer"] == "The price is 2."
@@ -127,7 +126,7 @@ def test_session_paraphrase_is_scoped_to_that_history(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions, "charge", counting)
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         first_id = client.post("/sessions", headers=headers).json()["session_id"]
         other_id = client.post("/sessions", headers=headers).json()["session_id"]
         store = app.state.session_store
@@ -180,7 +179,7 @@ def test_session_ask_without_embedder_calls_the_model(tmp_path, monkeypatch):
     app.dependency_overrides[get_llm] = lambda: fake
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         session_id = client.post("/sessions", headers=headers).json()["session_id"]
         response = client.post(
             f"/sessions/{session_id}/ask",

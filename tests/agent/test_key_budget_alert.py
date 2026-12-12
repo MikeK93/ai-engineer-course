@@ -1,6 +1,5 @@
 """Key budget warning at 80% of the daily cap."""
 
-import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -54,7 +53,7 @@ def test_ask_over_eighty_percent_budget_logs_warning(monkeypatch, caplog):
         await redis.set(f"budget:{digest}:{day}", "8")
 
     with TestClient(app) as client:
-        asyncio.run(seed())
+        client.portal.call(seed)
         with caplog.at_level(logging.INFO, logger="agent.alert"):
             response = client.post(
                 "/ask",

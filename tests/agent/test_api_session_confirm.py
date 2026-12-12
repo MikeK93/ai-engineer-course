@@ -1,6 +1,5 @@
 """A confirm pause is stored, and the next ask on that session can read it."""
 
-import asyncio
 import json
 
 import fakeredis
@@ -53,7 +52,7 @@ def test_confirm_turn_is_visible_on_the_next_ask(tmp_path, monkeypatch):
     headers = {"Authorization": "Bearer secret"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         missing = client.post("/sessions/missing/ask", json={"question": "hi"}, headers=headers)
         assert missing.status_code == 404
         created = client.post("/sessions", headers=headers)

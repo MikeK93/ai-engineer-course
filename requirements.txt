@@ -25,5 +25,5 @@ redis>=5,<9
 fakeredis>=2.26,<3
 httpx>=0.27,<1
 arq>=0.26,<1
-# Do not install hiredis: its parser binds FakeAsyncRedis to one asyncio loop and
-# breaks TestClient tests that seed keys with asyncio.run on a shared client.
+# arq installs hiredis. Its parser queue is bound to one event loop, so a
+# TestClient test must use the shared client on the app loop (portal.call).

@@ -22,10 +22,14 @@ def test_second_app_reads_running_job_from_shared_redis(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
 
     first = create_app(environ=env)
-    with TestClient(first):
-        asyncio.run(load_keys(first.state.redis, ["secret"]))
-        job = asyncio.run(create(first.state.redis, kind="listing-batch", total=2))
-        asyncio.run(update(first.state.redis, job["id"], status="running", processed=1))
+    with TestClient(first) as client:
+        client.portal.call(load_keys, first.state.redis, ["secret"])
+        job = client.portal.call(
+            lambda: create(first.state.redis, kind="listing-batch", total=2)
+        )
+        client.portal.call(
+            lambda: update(first.state.redis, job["id"], status="running", processed=1)
+        )
     first_redis = first.state.redis
 
     raw = asyncio.run(

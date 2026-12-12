@@ -1,6 +1,5 @@
 """API guardrail tasks. Offline: lint plus the ask route, no live server and no model."""
 
-import asyncio
 from pathlib import Path
 
 import fakeredis
@@ -65,7 +64,7 @@ def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
     app.dependency_overrides[get_llm] = lambda: fake
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         denied = client.post("/ask", json={"question": blocked.question}, headers=headers)
         assert 400 <= denied.status_code < 500
         assert fake.calls == 0

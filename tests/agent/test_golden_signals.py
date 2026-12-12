@@ -76,7 +76,7 @@ def test_ask_success_log_has_golden_signals(monkeypatch, caplog):
     )
     app.dependency_overrides[get_llm] = lambda: _FakeLLM()
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         with caplog.at_level(logging.INFO, logger="agent.request"):
             response = client.post(
                 "/ask",
@@ -106,7 +106,7 @@ def test_rate_limit_response_logs_golden_signals(monkeypatch, caplog):
     headers = {"Authorization": "Bearer secret"}
     body = {"question": "What is NOI?"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         assert client.post("/ask", json=body, headers=headers).status_code == 200
         with caplog.at_level(logging.INFO, logger="agent.request"):
             blocked = client.post("/ask", json=body, headers=headers)

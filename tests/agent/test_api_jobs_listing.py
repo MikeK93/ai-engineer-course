@@ -1,7 +1,5 @@
 """Listing-batch job. One bad item does not stop the rest."""
 
-import asyncio
-
 import fakeredis
 from fastapi.testclient import TestClient
 
@@ -29,7 +27,7 @@ def test_listing_batch_finishes_when_one_item_fails(monkeypatch):
 
     with TestClient(app) as client:
         app.state.llm = FakeLLM()
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         created = client.post(
             "/jobs/listing-batch",
             json={"questions": ["price of A", "bad listing"]},

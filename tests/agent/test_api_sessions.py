@@ -1,6 +1,5 @@
 """POST /sessions and POST /sessions/{id}/ask. History stays in SQLite for that id."""
 
-import asyncio
 import json
 
 import fakeredis
@@ -67,7 +66,7 @@ def test_second_ask_sees_the_same_session(tmp_path, monkeypatch):
     headers = {"Authorization": "Bearer secret"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         missing = client.post("/sessions/missing/ask", json={"question": "hi"}, headers=headers)
         assert missing.status_code == 404
         assert missing.json()["error"] == "unknown session"
@@ -136,7 +135,7 @@ def test_session_injection_logs_blocked_and_counts_guard(monkeypatch, tmp_path):
     app = _open(monkeypatch, tmp_path, fake)
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         session_id = _session(client, headers)
         before = metrics_snapshot()["errors"]["guard_block"]
         blocked = client.post(
@@ -157,7 +156,7 @@ def test_session_ask_records_guardrails_ms(monkeypatch, tmp_path):
     app = _open(monkeypatch, tmp_path, FakeLLM())
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         session_id = _session(client, headers)
         response = client.post(
             f"/sessions/{session_id}/ask",
@@ -179,7 +178,7 @@ def test_session_ask_returns_503_when_llm_unavailable(monkeypatch, tmp_path):
     app = _open(monkeypatch, tmp_path, _DownLLM())
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         session_id = _session(client, headers)
         response = client.post(
             f"/sessions/{session_id}/ask",

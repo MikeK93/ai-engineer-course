@@ -1,6 +1,5 @@
 """GET /metrics — in-process Golden Signals snapshot."""
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 
 import fakeredis
@@ -31,7 +30,7 @@ def test_metrics_returns_four_signal_groups(monkeypatch):
     app.dependency_overrides[get_llm] = lambda: _FakeLLM()
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         client.post("/ask", json={"question": "NOI?"}, headers=headers)
         response = client.get("/metrics", headers=headers)
     assert response.status_code == 200
@@ -59,8 +58,12 @@ def test_queue_depth_and_budget_used_are_on_metrics(monkeypatch):
         assert "queue_depth" in before["saturation"]
         assert "budget_used_usd" in before["saturation"]
         depth = before["saturation"]["queue_depth"]
-        asyncio.run(create(app.state.redis, kind="listing-batch", total=1, questions=["one"]))
-        asyncio.run(create(app.state.redis, kind="listing-batch", total=1, questions=["two"]))
+        client.portal.call(
+            lambda: create(app.state.redis, kind="listing-batch", total=1, questions=["one"])
+        )
+        client.portal.call(
+            lambda: create(app.state.redis, kind="listing-batch", total=1, questions=["two"])
+        )
         after = client.get("/metrics").json()
     assert after["saturation"]["queue_depth"] == depth + 2
     assert after["saturation"]["budget_used_usd"] is not None
@@ -83,10 +86,10 @@ def test_metrics_budget_is_todays_max_per_key(monkeypatch):
     yesterday = (today - timedelta(days=1)).isoformat()
     day = today.isoformat()
     with TestClient(app) as client:
-        asyncio.run(app.state.redis.set(f"budget:aaa:{day}", "3"))
-        asyncio.run(app.state.redis.set(f"budget:bbb:{day}", "7.5"))
-        asyncio.run(app.state.redis.set(f"budget:aaa:{yesterday}", "100"))
-        asyncio.run(app.state.redis.set(f"budget:aaa:{day}:tokens", "999"))
+        client.portal.call(app.state.redis.set, f"budget:aaa:{day}", "3")
+        client.portal.call(app.state.redis.set, f"budget:bbb:{day}", "7.5")
+        client.portal.call(app.state.redis.set, f"budget:aaa:{yesterday}", "100")
+        client.portal.call(app.state.redis.set, f"budget:aaa:{day}:tokens", "999")
         body = client.get("/metrics").json()["saturation"]
     assert body["budget_used_usd"] == 7.5
     assert body["budget_used_fraction"] == 0.75

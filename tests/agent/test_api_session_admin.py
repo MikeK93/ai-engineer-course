@@ -1,6 +1,5 @@
 """GET /sessions and DELETE /sessions/{id}. A bearer sees and removes only its own rows."""
 
-import asyncio
 import hashlib
 import sqlite3
 
@@ -41,7 +40,7 @@ def test_owner_lists_and_deletes_only_its_sessions(tmp_path, monkeypatch):
     caller_b = {"Authorization": "Bearer beta"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["alpha", "beta"]))
+        client.portal.call(load_keys, app.state.redis, ["alpha", "beta"])
         assert client.get("/sessions").status_code == 401
         created = client.post("/sessions", headers=caller_a)
         assert created.status_code == 200
@@ -122,7 +121,7 @@ def test_legacy_row_without_owner_stays_hidden(tmp_path, monkeypatch):
     caller_a = {"Authorization": "Bearer alpha"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["alpha"]))
+        client.portal.call(load_keys, app.state.redis, ["alpha"])
         listed = client.get("/sessions", headers=caller_a)
         assert listed.status_code == 200
         assert listed.json() == {"sessions": []}

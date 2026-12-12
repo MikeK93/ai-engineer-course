@@ -1,7 +1,5 @@
 """Shortlist compare uses the listing-batch runner. Progress moves once per property."""
 
-import asyncio
-
 import fakeredis
 from fastapi.testclient import TestClient
 
@@ -37,7 +35,7 @@ def test_shortlist_progress_increments_per_property(monkeypatch):
 
     with TestClient(app) as client:
         app.state.llm = fake
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         created = client.post("/jobs/shortlist-compare", json=body, headers=headers)
         assert created.status_code == 202
         job_id = created.json()["job_id"]

@@ -1,7 +1,5 @@
 """POST /ask. A repeated stateless question does not call the model again."""
 
-import asyncio
-
 import fakeredis
 from fastapi.testclient import TestClient
 
@@ -39,7 +37,7 @@ def test_ask_answers_and_cache_skips_the_model(monkeypatch):
     body = {"question": "What is the price?"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         first = client.post("/ask", json=body, headers=headers)
         assert first.status_code == 200
         assert first.json()["answer"] == "The price is 2."

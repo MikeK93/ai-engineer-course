@@ -1,6 +1,5 @@
 """GET /api-keys/me and GET /api-keys/{key_id}. The body has no raw secret."""
 
-import asyncio
 import hashlib
 import time
 from datetime import datetime, timezone
@@ -71,8 +70,8 @@ def test_key_detail_for_caller_and_admin(tmp_path, monkeypatch):
         key_id = created.json()["id"]
         other = client.post("/api-keys", headers=admin).json()["id"]
         assert other != key_id
-        asyncio.run(redis.set(f"budget:{key_id}:{day}", "1.5"))
-        asyncio.run(redis.set(f"rate:{key_id}:{bucket}", "4"))
+        client.portal.call(redis.set, f"budget:{key_id}:{day}", "1.5")
+        client.portal.call(redis.set, f"rate:{key_id}:{bucket}", "4")
         user = {"Authorization": f"Bearer {raw}"}
 
         me = client.get("/api-keys/me", headers=user)
@@ -87,14 +86,14 @@ def test_key_detail_for_caller_and_admin(tmp_path, monkeypatch):
             "window_seconds": 60,
         }
         _no_secret(me.json(), raw, _ADMIN)
-        assert asyncio.run(redis.get(f"rate:{key_id}:{bucket}")) == "4"
+        assert client.portal.call(redis.get, f"rate:{key_id}:{bucket}") == "4"
 
         admin_id = hashlib.sha256(_ADMIN.encode()).hexdigest()
         admin_rate = f"rate:{admin_id}:{bucket}"
-        before = asyncio.run(redis.get(admin_rate))
+        before = client.portal.call(redis.get, admin_rate)
         admin_me = client.get("/api-keys/me", headers=admin)
         assert admin_me.status_code == 200
-        assert asyncio.run(redis.get(admin_rate)) == before
+        assert client.portal.call(redis.get, admin_rate) == before
         admin_body = admin_me.json()
         assert admin_body["id"] == admin_id
         assert admin_body["role"] == "admin"

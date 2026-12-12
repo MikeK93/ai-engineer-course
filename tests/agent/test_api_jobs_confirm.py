@@ -1,6 +1,5 @@
 """A side-effect pause waits. Confirm enqueues resume; poll GET until done."""
 
-import asyncio
 import json
 
 import fakeredis
@@ -69,7 +68,7 @@ def test_confirm_allows_tool_and_deny_records_refusal(monkeypatch, tmp_path):
 
     with TestClient(app) as client:
         app.state.llm = ConfirmLLM(call)
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         allowed = finish(client, True)
         denied = finish(client, False)
     assert allowed["status"] == "done"

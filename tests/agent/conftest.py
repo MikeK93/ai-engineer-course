@@ -1,4 +1,9 @@
-"""Keep gateway JSONL off the real `evals/runs/gateway` tree during tests."""
+"""Keep gateway JSONL off the real `evals/runs/gateway` tree during tests.
+
+Seed or read the shared Redis client with ``client.portal.call`` while the
+TestClient is open. ``asyncio.run`` uses another loop; hiredis then rejects
+the next command on the app loop.
+"""
 
 import pytest
 

@@ -53,7 +53,7 @@ def test_get_shows_pending_tool_without_checkpoint(monkeypatch, tmp_path):
 
     with TestClient(app) as client:
         app.state.llm = ConfirmLLM(_offer_call())
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         created = client.post(
             "/jobs/listing-batch",
             json={"questions": ["Submit an offer."]},
@@ -146,7 +146,7 @@ def test_confirm_continues_later_questions(monkeypatch, tmp_path):
 
     with TestClient(app) as client:
         app.state.llm = MixedLLM()
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         created = client.post(
             "/jobs/listing-batch",
             json={"questions": ["Submit an offer.", "price of A"]},

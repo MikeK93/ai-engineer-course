@@ -1,6 +1,5 @@
 """The gateway masks the question before the loop and before the request log."""
 
-import asyncio
 import logging
 import os
 from pathlib import Path
@@ -47,7 +46,7 @@ def test_ask_masks_email_before_the_model_and_the_log(monkeypatch, caplog):
     fake = _FakeLLM()
     app.dependency_overrides[get_llm] = lambda: fake
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         with caplog.at_level(logging.INFO, logger="agent.request"):
             response = client.post(
                 "/ask",
@@ -112,14 +111,14 @@ def test_cached_answer_stores_masks_only(monkeypatch):
     )
     app.state.semantic_embed = lambda _text: [1.0, 0.0]
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         response = client.post(
             "/ask",
             json={"question": "What is the rent?"},
             headers={"Authorization": "Bearer secret"},
         )
+        stored = client.portal.call(_redis_text, redis)
     assert response.status_code == 200
-    stored = asyncio.run(_redis_text(redis))
     assert _EMAIL not in stored
     assert _PHONE not in stored
     assert _IPN not in stored

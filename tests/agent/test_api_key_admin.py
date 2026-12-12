@@ -1,6 +1,5 @@
 """POST/GET/DELETE /api-keys. The list never includes the raw bearer."""
 
-import asyncio
 import hashlib
 
 import fakeredis
@@ -79,7 +78,7 @@ def test_user_key_cannot_list_or_revoke(tmp_path, monkeypatch):
     user = {"Authorization": "Bearer beta"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["beta"]))
+        client.portal.call(load_keys, app.state.redis, ["beta"])
         created = client.post("/api-keys", headers=admin)
         assert created.status_code == 200
         raw = created.json()["key"]

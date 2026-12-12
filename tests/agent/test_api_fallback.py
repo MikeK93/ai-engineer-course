@@ -1,6 +1,5 @@
 """Gateway maps LLM outage to 503 JSON or SSE error."""
 
-import asyncio
 import json
 
 import fakeredis
@@ -41,7 +40,7 @@ def test_ask_returns_503_when_llm_unavailable(monkeypatch):
     app.dependency_overrides[get_llm] = lambda: _FailLLM()
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         response = client.post(
             "/ask",
             json={"question": "What is NOI?"},
@@ -58,7 +57,7 @@ def test_stream_returns_sse_error_on_llm_unavailable(monkeypatch):
     app.dependency_overrides[get_llm] = lambda: _FailLLM()
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         response = client.post(
             "/ask/stream",
             json={"question": "What is NOI?"},
@@ -79,7 +78,7 @@ def test_cached_answer_skips_llm_when_primary_would_fail(monkeypatch):
     question = "What is NOI?"
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         warm = client.post("/ask", json={"question": question}, headers=headers)
         assert warm.status_code == 200
         app.dependency_overrides[get_llm] = lambda: _FailLLM()

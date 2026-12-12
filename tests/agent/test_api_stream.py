@@ -1,6 +1,5 @@
 """POST /ask/stream. Events are only token, done, and error."""
 
-import asyncio
 import json
 
 import fakeredis
@@ -43,7 +42,7 @@ def test_stream_events_are_token_then_done(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
 
     with TestClient(app) as client:
-        asyncio.run(load_keys(app.state.redis, ["secret"]))
+        client.portal.call(load_keys, app.state.redis, ["secret"])
         response = client.post(
             "/ask/stream",
             json={"question": "What is the price?"},
