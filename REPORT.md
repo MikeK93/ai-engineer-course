@@ -228,3 +228,36 @@ Final `pass_at_1` is **0.5263** (first was 0.4737). Soft target 0.75 was not met
 
 Baselines (committed JSON, not the gitignored run dirs): `evals/agent-eval.baseline.json` from `--from evals/runs/first`; `evals/agent-eval.final.json` from `--from evals/runs/final`.
  
+
+# Production
+
+Live `api-bench --tag hw04-cache --repeat 3` (20 questions). Cold request excluded from the before/after means and from cost. Prices as of 2026-12-07. Query embeddings, rerank, and the judge are zero. TTFT, search, and rerank are n/a: this bench does not stream and does not record those stage times.
+
+## Response Cache
+
+| | mean ms | cost per 1000 |
+| --- | --- | --- |
+| before | 1567.8 | $0.3753 |
+| after | 17.2 | zero |
+
+Improvement: 99%.
+
+## -30% plan
+
+| candidate | expected saving | status |
+| --- | --- | --- |
+| response cache | repeated questions skip the model | implemented |
+| fewer retrieved chunks | shorter prompts, less input | candidate |
+| skip the judge when the answer cites a span | one fewer model call | candidate |
+
+Measured: response cache 99% (table above). Cache-on cost per 1000 is zero (60 hits). The bench mixed figure across non-cold rows is $0.1861.
+
+Cold request excluded from percentiles.
+
+| cold | ms |
+| --- | --- |
+| cold | 3979 |
+
+| | miss p50 | miss p99 | hit p50 | hit p99 |
+| --- | --- | --- | --- | --- |
+| ms | 1743 | 2386 | 17 | 26 |
