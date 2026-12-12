@@ -1,6 +1,7 @@
 """GET /metrics — in-process Golden Signals snapshot."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import fakeredis
 from fastapi.testclient import TestClient
@@ -64,3 +65,29 @@ def test_queue_depth_and_budget_used_are_on_metrics(monkeypatch):
     assert after["saturation"]["queue_depth"] == depth + 2
     assert after["saturation"]["budget_used_usd"] is not None
     assert after["saturation"]["rate_limit"] == 60
+
+
+def test_metrics_budget_is_todays_max_per_key(monkeypatch):
+    """Yesterday and token counters stay out. The number is the hottest key, not the sum."""
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    app = create_app(
+        environ={
+            "REDIS_URL": "redis://example/0",
+            "API_KEY_BUDGET_USD": "10",
+            "API_RATE_LIMIT": "60",
+            "API_RATE_WINDOW_SECONDS": "60",
+        }
+    )
+    today = datetime.now(timezone.utc).date()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    day = today.isoformat()
+    with TestClient(app) as client:
+        asyncio.run(app.state.redis.set(f"budget:aaa:{day}", "3"))
+        asyncio.run(app.state.redis.set(f"budget:bbb:{day}", "7.5"))
+        asyncio.run(app.state.redis.set(f"budget:aaa:{yesterday}", "100"))
+        asyncio.run(app.state.redis.set(f"budget:aaa:{day}:tokens", "999"))
+        body = client.get("/metrics").json()["saturation"]
+    assert body["budget_used_usd"] == 7.5
+    assert body["budget_used_fraction"] == 0.75
+    assert body["budget_cap_usd"] == 10

@@ -1,5 +1,7 @@
 """GET /metrics. One snapshot: the four signal groups, queue depth, and budget used."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Request
 
 from src.agent.adapters.job_store import queue_depth
@@ -10,12 +12,13 @@ router = APIRouter()
 
 @router.get("/metrics")
 async def metrics(request: Request) -> dict:
-    """Replace the saturation note with queue depth and the budget and rate limits."""
+    """Queue depth, plus the hottest key's spend today against the per-key cap."""
     body = metrics_snapshot()
     env = request.app.state.env
     redis = request.app.state.redis
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
-    spent = await _budget_used_usd(redis)
+    day = datetime.now(timezone.utc).date().isoformat()
+    spent = await _budget_used_usd(redis, day=day)
     body["saturation"] = {
         "queue_depth": await queue_depth(redis),
         "rate_limit": int(env.get("API_RATE_LIMIT", "60")),
@@ -26,21 +29,21 @@ async def metrics(request: Request) -> dict:
     return body
 
 
-async def _budget_used_usd(client) -> float:
-    """Sum today's key spend. Token counters live on a `:tokens` suffix and are skipped.
+async def _budget_used_usd(client, *, day: str) -> float:
+    """Max spend among today's keys. Token counters (`:tokens`) are skipped.
 
-    shortcut: SCAN of budget:* on each GET /metrics, switch to a counter when many keys exist.
+    shortcut: SCAN of today's budget keys on each GET /metrics.
     """
-    total = 0.0
-    async for key in client.scan_iter(match="budget:*"):
+    peak = 0.0
+    async for key in client.scan_iter(match=f"budget:*:{day}"):
         name = key.decode() if isinstance(key, bytes) else str(key)
-        if name.endswith(":tokens"):
+        if name.endswith(":tokens") or not name.endswith(f":{day}"):
             continue
         raw = await client.get(key)
         if raw is None:
             continue
         try:
-            total += float(raw)
+            peak = max(peak, float(raw))
         except (TypeError, ValueError):
             continue
-    return total
+    return peak
