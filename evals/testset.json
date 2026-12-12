@@ -177,8 +177,14 @@
     "id": "o04",
     "kind": "outdated-version",
     "question": "What is the cut-off time for OAM redemption requests?",
-    "source": "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original",
-    "evidence": ["at its registered office as set out above (the “registered office”). The instructions should be received not later than 3:30 p.m. Cayman time fourteen (14) days prior to the relevant Redemption Day"],
+    "source": [
+      "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1",
+      "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original"
+    ],
+    "evidence": [
+      "at its principal office as set out above (the “principal office”). The instructions should be received not later than 3:30 p.m. Cayman time fourteen (14) days prior to the relevant Redemption Day",
+      "at its registered office as set out above (the “registered office”). The instructions should be received not later than 3:30 p.m. Cayman time fourteen (14) days prior to the relevant Redemption Day"
+    ],
     "must": [["3:30 p.m. Cayman time"], ["fourteen (14) days"]],
     "reference": "Not later than 3:30 p.m. Cayman time, fourteen (14) days before the relevant Redemption Day."
   },
@@ -268,7 +274,7 @@
     "question": "What is the minimum initial subscription for the OAM European Value Fund?",
     "source": "pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@original",
     "doc_type": "fund_om",
-    "evidence": ["The minimum initial subscription is US$250,000.00 per investor."],
+    "evidence": ["The minimum initial subscription is US$250,000.00 per investor"],
     "must": [["US$250,000.00"], ["per investor"]],
     "reference": "US$250,000.00 per investor."
   },

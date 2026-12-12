@@ -1,10 +1,12 @@
 """MCP client adapter against the fake-backend server entry (a real stdio subprocess)."""
 
+import asyncio
 import inspect
 import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -252,6 +254,32 @@ def test_format_mcp_exception_includes_code_message_and_cause():
         "MCP call failed (FakeMcpError(-32001: Request 'tools/call' timed out); "
         "cause: TimeoutError)"
     )
+
+
+def test_async_confirm_callback_is_awaited():
+    seen: list[str] = []
+
+    async def confirm(message: str) -> bool:
+        seen.append(message)
+        await asyncio.sleep(0)
+        return True
+
+    client = _tools()
+    client.set_confirm(confirm)
+    try:
+        result = asyncio.run(client._elicit(None, SimpleNamespace(message="send the offer?")))
+    finally:
+        client.close()
+        client._loop.close()
+    assert seen == ["send the offer?"]
+    assert result.action == "accept"
+
+
+def test_acall_skips_result_and_returns_the_tool_text(tools):
+    assert ".result(" not in inspect.getsource(McpTools.acall)
+    outcome = asyncio.run(tools.acall("calculate", {"expression": "1+1"}, _deadline()))
+    assert outcome.status == "ok"
+    assert "2" in outcome.text
 
 
 def test_close_stops_the_loop_thread_and_a_second_close_is_harmless():

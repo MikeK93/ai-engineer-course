@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.agent.adapters.structured_log import _mask_tree
 from src.agent.domain.trace import Trace
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,9 +28,10 @@ def trace_path(directory: Path, task_id: str, repeat: int) -> Path:
 
 
 def write_trace(path: Path, trace: Trace) -> None:
-    """Write one trace as JSON. The parent directory is created if needed."""
+    """Write one trace as JSON. Strings pass through `mask_pii`. The parent directory is created if needed."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(trace.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    payload = _mask_tree(trace.model_dump(mode="json"))
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def append_feedback_case(path: Path, case: Mapping[str, Any]) -> None:

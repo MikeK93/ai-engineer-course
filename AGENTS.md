@@ -75,6 +75,13 @@ Default MCP list (server): `search_corpus`, `calculate`, `property_metrics`. Wit
 - Architecture: `pytest tests/agent/test_architecture.py -q`
 - RAG regression: `pytest tests/rag tests/rag_eval -q`
 
+## HW04 gateway
+
+- HTTP API: `python main.py api` or `make api` (uvicorn on port 8000 by default).
+- Offline gateway bench: `python main.py api-bench` (FakeLLM in CI; refreshes `# Production` in repo-root `REPORT.md`).
+- Gateway CI: `.github/workflows/agent-api.yml` runs `pytest tests/agent/test_api*.py`, architecture, and fakeredis without network.
+- Response cache skip rules: README `# Production` → **Response Cache** (stateless success only; never eval).
+
 ## Working protocol
 
 1. Take the next unchecked task in `tasks/hw03-plan.md` whose `depends:` are all ticked. One task at a time.

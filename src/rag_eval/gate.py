@@ -7,7 +7,9 @@ baseline and fails now is a regression. Cases that already failed, and metrics t
 
 TOLERANCE = 0.05
 LOWER_IS_BETTER = frozenset({"false_abstain"})
-FLOORS = {"recall@5": 0.8, "pass": 0.7, "abstain": 1.0, "grounded": 0.85}
+# Just under the last full run on prompt v5 (recall@5 0.956, pass 0.897, abstain 1.00, grounded 0.96).
+# TODO: move FLOORS to a yaml file.
+FLOORS = {"recall@5": 0.95, "pass": 0.85, "abstain": 1.0, "grounded": 0.95}
 
 
 def gate(metrics: dict, *, baseline: dict | None = None, passed: set[str] | None = None) -> list[str]:

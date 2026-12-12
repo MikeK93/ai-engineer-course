@@ -1,6 +1,6 @@
 """Which failures may be tried again, and the loop that tries them.
 
-Public API: `RetryPolicy`, `retry_call`.
+Public API: `RetryPolicy`, `retry_call`, `aretry_call`.
 
 A safe tool is retried after a timeout, a 503, or a 429. The pauses are 0.5s,
 then 1s plus jitter, and only when the pause still fits the remaining deadline.
@@ -12,9 +12,10 @@ with that list. When the retries are used up, or a pause will not fit, the
 text is `ERROR: unavailable`.
 """
 
+import asyncio
 import random
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
 from src.agent.domain.ports import Clock
 from src.agent.domain.trace import AttemptRecord
@@ -55,6 +56,14 @@ class RetryPolicy:
         self._sleep(delay)
         return True
 
+    async def apause(self, retry: int, remaining: float) -> bool:
+        """Same delays as `pause`, awaited so the event loop keeps running."""
+        delay = 0.5 if retry == 1 else 1.0 + self._jitter()
+        if remaining <= delay:
+            return False
+        await asyncio.sleep(delay)
+        return True
+
 
 def retry_call(
     policy: RetryPolicy | None,
@@ -88,10 +97,48 @@ def retry_call(
     return _error("unavailable"), attempts
 
 
+async def aretry_call(
+    policy: RetryPolicy | None,
+    name: str,
+    *,
+    clock: Clock,
+    deadline: float,
+    attempt: Callable[[float], Awaitable[ToolOutcome | None]],
+) -> tuple[ToolOutcome | None, list[AttemptRecord]]:
+    """Async twin of `retry_call`. Backoff is `apause`, not `time.sleep`."""
+    safe = policy is not None and policy.allows(name)
+    attempts: list[AttemptRecord] = []
+    failed = False
+    for number in range(1, 4 if safe else 2):
+        if number > 1 and not await _await_pause(policy, number - 1, clock, deadline):
+            break
+        remaining = deadline - clock.now()
+        if remaining <= 0:
+            return _error("unavailable" if failed else "timed out"), attempts
+        started = clock.now()
+        try:
+            outcome = await attempt(remaining)
+        except Exception as exc:
+            _record(attempts, clock, number, type(exc).__name__, started)
+            if not (safe and policy is not None and policy.retryable(exc)):
+                return _failure(exc), attempts
+            failed = True
+            continue
+        _record(attempts, clock, number, None, started)
+        return outcome, attempts
+    return _error("unavailable"), attempts
+
+
 def _wait(policy: RetryPolicy | None, retry: int, clock: Clock, deadline: float) -> bool:
     if policy is None:
         return False
     return policy.pause(retry, deadline - clock.now())
+
+
+async def _await_pause(policy: RetryPolicy | None, retry: int, clock: Clock, deadline: float) -> bool:
+    if policy is None:
+        return False
+    return await policy.apause(retry, deadline - clock.now())
 
 
 def _record(

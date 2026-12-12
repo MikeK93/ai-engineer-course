@@ -18,3 +18,10 @@ output/
 tasks/
 ./venv/
 evals/runs/
+# Per-document result bodies carry full chunk text; only results/**/REPORT.md is tracked
+results/**
+!results/**/
+!results/**/REPORT.md
+# Homework audit notes under results/hw04-audit/; other result bodies stay ignored
+!results/hw04-audit/
+!results/hw04-audit/*.md

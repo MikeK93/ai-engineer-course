@@ -1,5 +1,8 @@
 """Feedback rules: form-only acceptance, dedupe, max 5, stored via Memory."""
 
+from collections.abc import Mapping
+from typing import Any
+
 from src.agent.core.context import memory_block
 from src.agent.core.feedback import accept_rule, record_feedback
 from src.agent.core.memory import Memory
@@ -15,6 +18,12 @@ class InMemoryStore:
 
     def save(self, data: dict) -> None:
         self.data = dict(data)
+
+    async def aload(self) -> dict[str, Any]:
+        return self.load()
+
+    async def asave(self, data: Mapping[str, Any]) -> None:
+        self.save(dict(data))
 
 
 def test_memory_store_port_is_satisfied_by_in_memory():

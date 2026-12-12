@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from src.agent.app.cli import ROOT, agent_ask, confirm_cli
+from src.agent.app.cli import ROOT, _chunk_ids, agent_ask, agent_lint, confirm_cli
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 from src.agent.domain.types import LlmReply, ToolCall
 
@@ -355,3 +355,95 @@ def test_main_agent_ask_prints_confirm_for_a_valid_ticket(answer, monkeypatch, t
     assert "[blocked] request_more_details" in out
     assert "NOT DONE: request_more_details was not done. Do not retry." in out
     assert not ledger.exists()
+
+
+def test_agent_lint_says_the_poisoned_corpus_is_absent(tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "chunks.jsonl"
+    monkeypatch.setattr("src.agent.app.cli.CHUNKS", missing)
+    code = agent_lint(chunks_path=missing)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert f"{missing} is absent." in err
+    assert "make poisoned" in err
+
+
+def test_absent_chunks_file_that_is_not_the_poisoned_corpus_has_no_build_hint(tmp_path):
+    missing = tmp_path / "other.jsonl"
+    with pytest.raises(FileNotFoundError, match="is absent") as raised:
+        _chunk_ids(missing)
+    assert "make poisoned" not in str(raised.value)
+
+
+def test_trace_last_prints_the_newest_stage_table(monkeypatch, tmp_path, capsys):
+    older = {
+        "trace_id": "old",
+        "stages": [{"kind": "model", "name": "llm", "ms": 1}],
+        "tokens": {"in": 1, "out": 1},
+        "cost": 0.0,
+        "stop": "old-stop",
+        "trace": {"markers": []},
+    }
+    newest = {
+        "trace_id": "new",
+        "stages": [
+            {"kind": "guardrails", "name": "guardrails", "ms": 4},
+            {"kind": "model", "name": "llm", "ms": 12},
+        ],
+        "tokens": {"in": 2, "out": 3},
+        "cost": 0.01,
+        "stop": "answer",
+        "trace": {"markers": ["untrusted_injection"]},
+    }
+    log = tmp_path / "requests.jsonl"
+    log.write_text(
+        json.dumps(older) + "\n" + json.dumps(newest) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GATEWAY_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["main.py", "trace", "--last"])
+    from main import main
+
+    main()
+    out = capsys.readouterr().out
+    assert "old-stop" not in out
+    assert "answer" in out
+    assert "guardrails" in out
+    assert "12" in out
+    assert "in=2" in out
+    assert "0.01" in out
+    assert "untrusted_injection" in out
+
+
+def test_trace_help_shows_last(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["main.py", "trace", "--help"])
+    from main import main
+
+    with pytest.raises(SystemExit) as caught:
+        main()
+    assert caught.value.code == 0
+    out = capsys.readouterr().out
+    assert "--last" in out
+    assert "log_" in out
+    assert "requests.jsonl" not in out
+    production = (ROOT / "README.md").read_text(encoding="utf-8").split("# Production", 1)[1]
+    assert "requests.jsonl" not in production
+    assert "log_<UTC timestamp>.json" in production
+
+
+def test_api_bench_repeat_reaches_the_runner(monkeypatch):
+    """`main()` forwards `--repeat` into the bench. The default is 1."""
+    seen: dict[str, int] = {}
+
+    def fake_run(**kwargs):
+        seen["repeat"] = kwargs["repeat"]
+
+    monkeypatch.setattr("src.agent.app.api_bench.run_api_bench", fake_run)
+    from main import main
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "api-bench", "--repeat", "3"])
+    main()
+    assert seen["repeat"] == 3
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "api-bench"])
+    main()
+    assert seen["repeat"] == 1

@@ -12,6 +12,7 @@ without downloading the model.
 
 import hashlib
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -39,6 +40,7 @@ class Embedder:
         self.model = model
         self.batch = batch
         self.log = log
+        self._lock = threading.Lock()
         self._db = self._open(cache) if cache else None
         self.stats = {"cached": 0, "embedded": 0}
 
@@ -78,7 +80,8 @@ class Embedder:
     @staticmethod
     def _open(path: Path) -> sqlite3.Connection:
         path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(path)
+        # MCP runs search_corpus on a worker thread. The connection is opened with the server.
+        db = sqlite3.connect(path, check_same_thread=False)
         db.execute("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vec BLOB NOT NULL)")
         return db
 
@@ -87,18 +90,20 @@ class Embedder:
             return {}
         found: dict[str, np.ndarray] = {}
         wanted = list(keys)
-        for start in range(0, len(wanted), 500):               # SQLite limits the number of parameters
-            part = wanted[start:start + 500]
-            rows = self._db.execute(
-                f"SELECT key, vec FROM vectors WHERE key IN ({','.join('?' * len(part))})", part)
-            found.update({k: np.frombuffer(v, dtype=np.float32) for k, v in rows})
+        with self._lock:
+            for start in range(0, len(wanted), 500):           # SQLite limits the number of parameters
+                part = wanted[start:start + 500]
+                rows = self._db.execute(
+                    f"SELECT key, vec FROM vectors WHERE key IN ({','.join('?' * len(part))})", part)
+                found.update({k: np.frombuffer(v, dtype=np.float32).copy() for k, v in rows})
         return found
 
     def _store(self, vectors: dict[str, np.ndarray]) -> None:
         if self._db:
-            self._db.executemany("INSERT OR REPLACE INTO vectors VALUES (?, ?)",
-                                 [(k, v.tobytes()) for k, v in vectors.items()])
-            self._db.commit()
+            with self._lock:
+                self._db.executemany("INSERT OR REPLACE INTO vectors VALUES (?, ?)",
+                                     [(k, v.tobytes()) for k, v in vectors.items()])
+                self._db.commit()
 
 
 def sentence_transformer_encoder(model: str = EMBED_MODEL) -> Encoder:

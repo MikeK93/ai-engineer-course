@@ -386,3 +386,135 @@ Earlier sections above still say `make run` calls `rag-all`; that is superseded 
 | Eval tasks | [`evals/agent_tasks.json`](evals/agent_tasks.json) |
 | Prompt history | [`prompts/agent/CHANGELOG.md`](prompts/agent/CHANGELOG.md) |
 | Agent coding rules | [`AGENTS.md`](AGENTS.md) |
+
+# Production
+
+Request logs are appended as JSONL to `log_<UTC timestamp>.json` (name fixed at the first write) and key-budget alerts to `alerts.jsonl`, under `evals/runs/gateway/` or `GATEWAY_LOG_DIR` when that is set.
+
+## Where to look
+
+Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `trace --last` reads the newest `log_<UTC timestamp>.json` there.
+
+| Question | Where |
+| --- | --- |
+| What did this request do? | `log_<UTC timestamp>.json`: stages, tokens, cost, stop |
+| Did a key-budget warning fire? | `alerts.jsonl` |
+| Show the newest request on one screen | `python main.py trace --last` |
+| Are latency, traffic, and errors moving? | `GET /metrics` |
+
+## Golden signals
+
+`GET /metrics` returns four groups. Each request line in `log_<UTC timestamp>.json` repeats them under `golden_signals`.
+
+| Signal | `GET /metrics` | `log_<UTC timestamp>.json` | Alert |
+| --- | --- | --- | --- |
+| Latency | `latency.e2e_ms_p99` | `golden_signals.latency.e2e_ms` | — |
+| Traffic | `traffic.requests`, `traffic.dont_know_share` | `golden_signals.traffic` | — |
+| Errors | `errors.provider`, `errors.guard_block`, `errors.rate_limit` | `golden_signals.errors.provider`, `stop` `provider_error` | — |
+| Saturation | `saturation.queue_depth`, `saturation.budget_used_usd` | `golden_signals.saturation.budget_used_fraction` | `alerts.jsonl` `alert` = `key_budget_warning` |
+
+`traffic.dont_know_share` is abstains divided by requests. An abstain is stop `abstain`, or an `answer` with no citation.
+
+## Lethal Trifecta
+
+Private data, untrusted content, and an outbound action are dangerous together.
+
+- Private data is a phone number, an email, or a Ukrainian ІПН in the question, plus session memory.
+- Untrusted content is listing text and the poisoned investor-relations notice.
+- Outbound actions are `request_more_details` and `submit_offer`.
+
+The breaks are a mask before the model and the trace, a 4xx on the poisoned-notice instruction, wrap plus the injection marker in the table below, and Confirm before a side effect.
+
+### Trace names
+
+| name | check |
+| --- | --- |
+| `markers` | trace field |
+| `untrusted_injection` | injection marker |
+
+## Key budget alert
+
+When daily spend for an API key reaches **80%** of `API_KEY_BUDGET_USD`, each affected request emits one JSON line on logger `agent.alert`:
+
+`{"alert":"key_budget_warning","trace_id":"...","spent_usd":...,"cap_usd":...}`
+
+Tail gateway logs and grep for `key_budget_warning` (or `"alert":"key_budget_warning"` in JSON).
+
+**Who acts:** whoever runs the gateway (course demo operator or integrator watching logs).
+
+**What to do:** raise `API_KEY_BUDGET_USD` for that deployment, revoke the key with `DELETE /api-keys/{key_id}` and issue a new one, or pause traffic until the UTC calendar day rolls over and the Redis `budget:*` counter resets.
+
+## Architecture
+
+Gateway (`src/agent/app/`) sits at the edge. Domain and core stay free of FastAPI, Redis, and `litellm`. Adapters hold Redis, auth, cache, logging, and the LiteLLM client. MCP corpus search is a separate deployable (`src/corpus_mcp/`).
+
+```mermaid
+flowchart LR
+  Client --> Gateway
+  Gateway --> Guardrails
+  Guardrails --> Loop
+  Loop --> Guard
+  Loop --> Tools
+  Tools --> MCP
+  Tools --> Memory
+  Loop --> LLM
+  LLM --> Fallback
+  Gateway --> Redis
+  Gateway --> Trace
+```
+
+| Layer | Path | Role |
+| --- | --- | --- |
+| Gateway | `src/agent/app/api.py`, `http/endpoints/` | Bearer auth, rate limit, budget, response cache, jobs, SSE |
+| Guardrails | `src/agent/core/pii_mask.py`, `injection.py` | Mask PII; block injection before the loop |
+| Agent loop | `src/agent/core/loop.py`, `guard.py` | `arun` / `aresume`; confirm side effects |
+| Retrieval | `src/corpus_mcp/`, `src/agent/adapters/mcp_client.py` | `search_corpus` over HTTP MCP |
+| Memory | `src/agent/adapters/json_memory_store.py` | Session SQLite + remember facts |
+| Failover | `src/agent/adapters/llm_litellm.py` | Primary model, then `LLM_FALLBACK_MODEL` once |
+
+## Run stack
+
+Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, MCP HTTP, and the job worker:
+
+```bash
+docker compose up --build
+```
+
+The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Local dev without Docker: `make api` plus Redis on `REDIS_URL`, and `make job-worker` (or `python main.py job-worker`) so listing-batch / shortlist-compare / confirm run outside the API process. Prefer `MCP_URL` so the API and worker share the HTTP MCP server.
+
+## Job restart
+
+Jobs are durable Redis records plus an arq worker ([ADR 0003](docs/adr/0003-durable-job-worker.md); supersedes [ADR 0002](docs/adr/0002-background-jobs-redis.md)). The API enqueues `run` or `resume`; it does not keep the agent in memory. Killing the API leaves the worker running. Killing the worker leaves Redis at the last saved question index; a new `job-worker` retries from there (finished `result` rows are skipped). Confirm parks a loop checkpoint and `pending_tool` on the record; after API and worker are back, `POST /jobs/{job_id}/confirm` writes `decision` and returns 202; the worker restores the checkpoint and continues later questions. A crash after `effect_started` becomes `error` instead of a second `submit_offer`. Spot progress with `GET /jobs/{job_id}` (`status`, `processed` / `total`, `pending_tool` when waiting). TTL remains `JOB_RECORD_TTL_SECONDS` (default 604800). The earlier hand run under ADR 0002 is in [`results/hw04-audit/restart.md`](results/hw04-audit/restart.md).
+
+## Response Cache
+
+Exact Redis cache on the **stateless** `POST /ask` success path (`stop=answer`, non-empty answer). Key includes normalized question, model, prompt version, autonomy, tool fingerprint, and index_version.
+
+**Do not cache:**
+
+- Requests with session history or a bound `session_id`
+- Non-`answer` stops (confirm, max steps, errors)
+- Empty answers or answers stored after tool errors
+- `agent-eval` and other eval runners (they never read the cache)
+- Any response while the daily key budget or rate limit already denied the call
+
+`python main.py api-bench` writes before/after latency under `# Production` in repo-root [`REPORT.md`](REPORT.md) without editing HW03 sections above that heading.
+
+## Agent-eval floor
+
+`make agent-eval` passes `--min-pass 0.50` (the accepted pass rate from P2.G) to `python main.py agent-eval`. The gate in `src/agent_eval/run.py` exits 1 when the overall pass rate is below 0.50. The run calls a live model, so it is paid and human-run: CI does not run it.
+
+## Corpus exposure
+
+`data/chunks.jsonl` stays tracked so a clean clone can build the index (`make rag-all` or `make poisoned`) without re-running ingest; the cost is that the full document text is in the repo, so a public repo publishes that corpus. Per-document result bodies under `results/` are untracked (only `results/**/REPORT.md` is kept).
+
+## Semantic Cache
+
+Stretch on the same Redis client. It stays off until an embedder is attached (`SEMANTIC_CACHE_MIN_COSINE` unset). This is not the RAG SQLite cache (`.cache/answers.sqlite`).
+
+Exact **Response Cache** is checked first. A miss then runs a linear scan of stored vectors in that scope. The vector is the masked question only.
+
+`POST /sessions/{session_id}/ask` can hit when the session id and the history fingerprint match; a different session or a longer history misses; jobs and eval stay uncached; exact **Response Cache** still skips sessions.
+
+Route checks for a human are the table in [`EXCERCISES.md`](EXCERCISES.md).
+

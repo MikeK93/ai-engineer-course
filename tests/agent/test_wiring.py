@@ -1,5 +1,6 @@
 """Composition root with a fake model. No network and no index."""
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -1114,3 +1115,36 @@ def test_open_mcp_falls_back_to_stdio_when_url_unset(monkeypatch):
     client = wiring.open_mcp({}, _Clock())
     assert called == ["stdio"]
     assert isinstance(client, _FakeMcp)
+
+
+def test_session_arun_returns_a_trace_with_stop():
+    class AsyncAnswer:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, messages, specs):
+            raise AssertionError("sync chat")
+
+        async def achat(self, messages, specs):
+            self.calls += 1
+            if self.calls == 1:
+                return LlmReply(
+                    content=None,
+                    tool_calls=[ToolCall(id="c1", name="search_corpus", arguments='{"query": "price"}')],
+                    tokens_in=1,
+                    tokens_out=1,
+                )
+            return LlmReply(content="The price is 2.", tool_calls=[], tokens_in=1, tokens_out=1)
+
+    agent = build_agent(
+        llm=AsyncAnswer(),
+        search=_search,
+        clock=_Clock(),
+        environ={},
+        prompt_version="v1",
+        use_critic=False,
+    )
+    trace = asyncio.run(agent.arun("What is the price?"))
+    assert trace.stop == "answer"
+    assert trace.answer == "The price is 2."
+    assert trace.tool_calls[0].status == "ok"

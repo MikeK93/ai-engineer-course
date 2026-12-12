@@ -35,6 +35,7 @@ from src.agent.adapters.json_memory_store import JsonMemoryStore
 from src.agent.adapters.jsonl_ledger import ListingsRequestJsonStore
 from src.agent.adapters.mcp_client import McpTools
 from src.agent.app.config import load_agent_config
+from src.agent.core.critic import load_critic_messages
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
 from src.agent.core.loop import AgentLoop, Session
@@ -176,6 +177,11 @@ class _Routed:
             return self._mcp.call(name, args, deadline)
         return self._local.call(name, args, deadline)
 
+    async def acall(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        if self._mcp is not None and name in {spec.name for spec in self._mcp_specs}:
+            return await self._mcp.acall(name, args, deadline)
+        return self._local.call(name, args, deadline)
+
 
 def _warm_mcp(client: McpTools) -> McpTools:
     try:
@@ -298,6 +304,33 @@ class AgentSession:
             raise RuntimeError("no run to resume")
         return self._sync(self._loop.resume(allowed))
 
+    async def arun(self, question: str, session: Session | None = None) -> Trace:
+        """Async `run`. `start` builds the executor; the loop awaits it."""
+        extra: str | None = None
+        if self._fixed_rag is not None:
+            docs = self._fixed_rag(question)
+            extra = f"Documents for the answer:\n{wrap_untrusted(docs)}"
+        self._loop = self._start()
+        return self._sync(await self._loop.arun(question, session=session, extra_context=extra))
+
+    async def aresume(self, allowed: bool) -> Trace:
+        """Async `resume`."""
+        if self._loop is None:
+            raise RuntimeError("no run to resume")
+        return self._sync(await self._loop.aresume(allowed))
+
+    def export_checkpoint(self):
+        """Loop pause snapshot. Raises when there is no run."""
+        if self._loop is None:
+            raise RuntimeError("no run to export")
+        return self._loop.export_checkpoint()
+
+    async def aresume_checkpoint(self, checkpoint, allowed: bool) -> Trace:
+        """New loop from a stored pause, then async resume."""
+        self._loop = self._start()
+        self._loop.restore(checkpoint)
+        return self._sync(await self._loop.aresume(allowed))
+
     def _sync(self, trace: Trace) -> Trace:
         self.pending = None if self._loop is None else self._loop.pending
         return trace
@@ -392,6 +425,7 @@ def build_agent(
         mcp_function_specs = [s for s in (mcp.function_specs() if mcp else []) if s["function"]["name"] in shown]
         specs = [*mcp_function_specs, *build_specs(local_visible, load_descriptions(version))]
         system = _system(version)
+        critic_messages = load_critic_messages() if use_critic else None
         model = llm or _live_llm()
         prices = load_agent_config(env)
         guard = Guard(
@@ -431,6 +465,7 @@ def build_agent(
             transports={name: "mcp" for name in remote},
             bind_arg_defaults=bind_search_defaults({"search_corpus"}),
             use_critic=use_critic,
+            critic_messages=critic_messages,
             budget=budget,
         )
 
@@ -480,6 +515,12 @@ class _EphemeralMemoryStore:
 
     def save(self, data: Mapping[str, object]) -> None:
         self._data = dict(data)
+
+    async def aload(self) -> dict:
+        return self.load()
+
+    async def asave(self, data: Mapping[str, object]) -> None:
+        self.save(data)
 
 
 def _known_local_specs() -> list[ToolSpec]:

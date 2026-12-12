@@ -4,6 +4,7 @@ import pytest
 
 from src.agent.adapters.corpus_search import CorpusIndex
 from src.agent.domain.ports import CorpusIndex as CorpusPort
+from src.agent.domain.trace import ToolCallRecord
 from src.agent.tools.search_corpus import SearchHit, search_corpus
 from src.rag.index import Filters
 
@@ -116,13 +117,53 @@ def test_hw02_retriever_is_adapted_and_close_is_explicit():
     hits = search_corpus(index, "rent", k=3)
     assert raw.closes == 0
     assert raw.query == "rent"
-    assert raw.config == "hybrid"
+    assert raw.config == "rerank"
     assert raw.filters == Filters()
     assert raw.k == 3
     assert hits == [_hit()]
     index.close()
     index.close()
     assert raw.closes == 1
+
+
+def test_fake_retriever_populates_search_and_rerank_ms():
+    class _Reranker:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def rerank(self, query, hits, top=5):
+            self.calls += 1
+            return hits
+
+    raw = _RawRetriever()
+    raw.reranker = _Reranker()
+
+    def search(query, config="hybrid", *, filters=None, k=5):
+        raw.query = query
+        raw.config = config
+        raw.filters = filters
+        raw.k = k
+        if config == "rerank":
+            return raw.reranker.rerank(query, raw.hits, top=k)
+        return raw.hits
+
+    raw.search = search
+    index = CorpusIndex(raw)
+    search_corpus(index, "rent", k=3)
+    record = ToolCallRecord(
+        step=1,
+        name="search_corpus",
+        args={"query": "rent"},
+        status="ok",
+        ms=index.search_ms + index.rerank_ms,
+        result="[]",
+        search_ms=index.search_ms,
+        rerank_ms=index.rerank_ms,
+    )
+    assert raw.config == "rerank"
+    assert raw.reranker.calls == 1
+    assert record.search_ms >= 0
+    assert record.rerank_ms >= 0
 
 
 def test_adapted_search_error_does_not_close_the_hw02_retriever():

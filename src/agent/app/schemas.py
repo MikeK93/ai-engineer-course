@@ -1,0 +1,45 @@
+"""Gateway JSON bodies. Public API: `AskRequest`, `AskResponse`, `SessionIn`.
+
+`question` is required. Session fields are optional and named; unknown keys are rejected.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class SessionTurn(BaseModel):
+    """One prior turn the client sends back with the next question."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class SessionIn(BaseModel):
+    """Optional conversation. Every field is declared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str | None = None
+    history: list[SessionTurn] = Field(default_factory=list)
+
+
+class AskRequest(BaseModel):
+    """One question. `autonomy` defaults to confirm when the client omits it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str
+    session: SessionIn | None = None
+    autonomy: Literal["confirm", "read_only", "auto"] = "confirm"
+
+
+class AskResponse(BaseModel):
+    """JSON answer for `POST /ask`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str | None = None
+    stop: str

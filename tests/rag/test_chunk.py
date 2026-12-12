@@ -4,6 +4,7 @@ import json
 import re
 
 from src.rag.chunk import chunk_corpus, chunk_document, chunk_document_with_report
+from src.rag.chunk_clean import chunk_id_for
 from measurements.chunking.fixed import fixed_chunks
 from src.rag.config import ChunkPaths
 from src.rag.store import write_markdown
@@ -138,11 +139,24 @@ def test_ocr_flag_follows_the_pages_in_the_chunk():
     assert [(c.section, c.ocr, c.page_start) for c in chunks] == [("A", False, 1), ("B", True, 2)]
 
 
+def test_chunk_id_keeps_the_same_text_when_an_earlier_chunk_is_inserted():
+    fees = f"# Fees\n\n{sentence(80, 'z')}\n"
+    sizes = {"target": 100, "cap": 120, "min_tokens": 5, "tiny": 5}
+    alone = chunk_document(front(doc_id="pdfs__om"), fees, words, **sizes)
+    with_intro = chunk_document(
+        front(doc_id="pdfs__om"), f"# Intro\n\n{sentence(80, 'a')}\n\n{fees}", words, **sizes)
+    assert len(alone) == 1 and len(with_intro) == 2
+    assert alone[0].text == with_intro[-1].text
+    assert alone[0].chunk_id == with_intro[-1].chunk_id
+    assert alone[0].chunk_id != "pdfs__om#0"
+
+
 def test_version_fields_and_stable_ids():
     body = f"# Fees\n\n{sentence(30, 'z')}\n"
     first = chunk_document(front(doc_id="pdfs__om@addendum-1", version_of="pdfs__om", replaces="fees", as_of="2021-12-23"), body, words)
     second = chunk_document(front(doc_id="pdfs__om@addendum-1", version_of="pdfs__om", replaces="fees", as_of="2021-12-23"), body, words)
-    assert first == second and first[0].chunk_id == "pdfs__om@addendum-1#0"
+    assert first == second
+    assert first[0].chunk_id == chunk_id_for("pdfs__om@addendum-1", first[0].text)
     assert (first[0].version_of, first[0].replaces, first[0].as_of) == ("pdfs__om", "fees", "2021-12-23")
 
 
@@ -154,7 +168,8 @@ def test_chunk_corpus_writes_jsonl_and_summary(tmp_path):
     summary = chunk_corpus(paths=paths, count=words, log=lambda _: None)
     rows = [json.loads(line) for line in paths.chunks.read_text(encoding="utf-8").splitlines()]
     assert summary["n_chunks"] == len(rows) == 1 and summary["over_cap"] == []
-    assert rows[0]["section"] == "Heading" and rows[0]["chunk_id"] == "pdfs__x#0"
+    assert rows[0]["section"] == "Heading"
+    assert rows[0]["chunk_id"] == chunk_id_for("pdfs__x", rows[0]["text"])
     assert json.loads(paths.summary.read_text())["docs"]["pdfs__x"]["chunks"] == 1
 
 
@@ -249,7 +264,9 @@ def test_tiny_chunk_is_squashed_into_the_previous_one_and_keeps_its_heading():
     chunks, report = chunk_document_with_report(front(), body, words, target=200, cap=300, min_tokens=5, tiny=10)
     assert [c.section for c in chunks] == ["Pricing", "Location"]
     assert chunks[0].text.endswith("Terms\nclosing in thirty days subject to terms")
-    assert report["squashed"] == 1 and [c.chunk_id for c in chunks] == ["pdfs__x#0", "pdfs__x#1"]
+    assert report["squashed"] == 1
+    assert [c.chunk_id for c in chunks] == [chunk_id_for("pdfs__x", c.text) for c in chunks]
+    assert chunks[0].chunk_id != chunks[1].chunk_id
 
 
 def test_tiny_chunk_goes_to_the_next_one_when_the_previous_is_full():

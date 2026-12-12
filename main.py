@@ -225,6 +225,48 @@ def cmd_mcp_server(args):
     serve()
 
 
+def cmd_trace(args):
+    from src.agent.app.cli import trace_last
+
+    if not args.last:
+        print("pass --last to print the newest request", file=sys.stderr)
+        raise SystemExit(2)
+    code = trace_last()
+    if code:
+        raise SystemExit(code)
+
+
+def cmd_api(args):
+    from src.agent.app.cli import serve_api
+
+    serve_api(host=args.host, port=args.port)
+
+
+def cmd_job_worker(args):
+    from src.agent.app.job_worker import serve_job_worker
+
+    serve_job_worker()
+
+
+def cmd_api_bench(args):
+    from pathlib import Path
+
+    from src.agent.adapters.llm_litellm import LiteLlm
+    from src.agent.app.api_bench import QUESTIONS, default_tag, run_api_bench
+    from src.agent.app.config import load_agent_config
+
+    cfg = load_agent_config()
+    run_api_bench(
+        questions=QUESTIONS,
+        llm=LiteLlm(model=cfg.model, api_key=cfg.api_key),
+        tag=args.tag or default_tag(),
+        runs_dir=Path("evals/runs"),
+        results_dir=Path("results"),
+        repo_report=Path("REPORT.md"),
+        repeat=args.repeat,
+    )
+
+
 def _apply_mcp_url(args) -> None:
     import os
 
@@ -624,6 +666,22 @@ def main():
     p.add_argument("--host", default=None, help="HTTP bind host (default 127.0.0.1 / CORPUS_MCP_HOST)")
     p.add_argument("--port", type=int, default=None, help="HTTP bind port (default 8000 / CORPUS_MCP_PORT)")
     p.set_defaults(fn=cmd_mcp_server)
+
+    p = sub.add_parser("trace", help="Pretty-print a gateway request log entry")
+    p.add_argument("--last", action="store_true", help="Print the newest log_<UTC timestamp>.json entry")
+    p.set_defaults(fn=cmd_trace)
+
+    p = sub.add_parser("api", help="Run the HTTP gateway")
+    p.add_argument("--host", default="127.0.0.1", help="Bind host")
+    p.add_argument("--port", type=int, default=8000, help="Bind port")
+    p.set_defaults(fn=cmd_api)
+
+    sub.add_parser("job-worker", help="Run the durable job worker (arq)").set_defaults(fn=cmd_job_worker)
+
+    p = sub.add_parser("api-bench", help="Bench POST /ask with the response cache off, then on")
+    p.add_argument("--tag", default=None, help="Run tag (default api-bench-<UTC timestamp>)")
+    p.add_argument("--repeat", type=int, default=1, help="Run the question set this many times per cache mode")
+    p.set_defaults(fn=cmd_api_bench)
 
     p = sub.add_parser(
         "agent",

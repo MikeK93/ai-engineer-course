@@ -1,6 +1,16 @@
 """Fakes for the ports. The real adapters arrive in later tasks."""
 
-from src.agent.domain.ports import Clock, CorpusIndex, LedgerPort, LlmPort, ToolPort
+import asyncio
+
+from src.agent.domain.ports import (
+    AsyncLlmPort,
+    AsyncToolPort,
+    Clock,
+    CorpusIndex,
+    LedgerPort,
+    LlmPort,
+    ToolPort,
+)
 from src.agent.domain.types import LlmReply, Message, ToolOutcome
 
 
@@ -64,6 +74,35 @@ class FakeLedger:
             if item.get("key") == key:
                 return dict(item)
         return None
+
+
+class FakeAsyncLlm:
+    async def achat(self, messages: list[Message], specs: list[dict]) -> LlmReply:
+        return LlmReply(content="ok", tool_calls=[], tokens_in=1, tokens_out=1)
+
+    async def astream(self, messages: list[Message], specs: list[dict]):
+        yield "ok"
+        yield LlmReply(content="ok", tool_calls=[], tokens_in=1, tokens_out=1)
+
+
+class FakeAsyncTools:
+    async def acall(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        return ToolOutcome(text=name, status="ok")
+
+
+def test_async_fakes_are_a_second_protocol():
+    llm = FakeAsyncLlm()
+    tools = FakeAsyncTools()
+    assert isinstance(llm, AsyncLlmPort)
+    assert isinstance(tools, AsyncToolPort)
+    assert not isinstance(llm, LlmPort)
+    assert not isinstance(tools, ToolPort)
+    assert not isinstance(FakeLlm(), AsyncLlmPort)
+    assert not isinstance(FakeTools(), AsyncToolPort)
+    reply = asyncio.run(llm.achat([], []))
+    assert reply.content == "ok"
+    outcome = asyncio.run(tools.acall("calculate", {}, 0.0))
+    assert outcome.text == "calculate"
 
 
 def test_fake_ledger_satisfies_the_port():

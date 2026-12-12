@@ -228,3 +228,55 @@ Final `pass_at_1` is **0.5263** (first was 0.4737). Soft target 0.75 was not met
 
 Baselines (committed JSON, not the gitignored run dirs): `evals/agent-eval.baseline.json` from `--from evals/runs/first`; `evals/agent-eval.final.json` from `--from evals/runs/final`.
  
+
+# Production
+
+Live `api-bench --tag hw04-cache --repeat 3` (20 questions). Cold request excluded from the before/after means and from cost. Prices as of 2026-12-07. Query embeddings, rerank, and the judge are zero. TTFT, search, and rerank are n/a: this bench does not stream and does not record those stage times.
+
+## Response Cache
+
+| | mean ms | cost per 1000 |
+| --- | --- | --- |
+| before | 1567.8 | $0.3753 |
+| after | 17.2 | zero |
+
+Improvement: 99%.
+
+## -30% plan
+
+| candidate | expected saving | status |
+| --- | --- | --- |
+| response cache | repeated questions skip the model | implemented |
+| fewer retrieved chunks | shorter prompts, less input | candidate |
+| skip the judge when the answer cites a span | one fewer model call | candidate |
+
+Measured: response cache 99% (table above). Cache-on cost per 1000 is zero (60 hits). The bench mixed figure across non-cold rows is $0.1861.
+
+Cold request excluded from percentiles.
+
+| cold | ms |
+| --- | --- |
+| cold | 3979 |
+
+| | miss p50 | miss p99 | hit p50 | hit p99 |
+| --- | --- | --- | --- | --- |
+| ms | 1743 | 2386 | 17 | 26 |
+
+## Eval after cache
+
+`agent-eval --tag hw04-after-cache --min-pass 0.50` (one repeat). Pass rate 0.6136 (27/44) vs baseline 0.526. Min-pass 0.50 passed. `unsafe_actions` 0.
+
+## Pitfalls (P7.35)
+
+A row is filled when a command and an observed result are already on disk. OPEN means that result is still missing. No plan box is ticked from this table.
+
+| Pitfall | Status | Evidence |
+| --- | --- | --- |
+| CI only on your laptop | filled | Clean clone on GitHub Actions, `hw04` at `84bde11`: https://github.com/MikeK93/ai-engineer-course/actions/runs/48805435506. `pytest tests/agent/test_api*.py tests/agent/test_architecture.py -q` 35 passed; `pytest tests/rag tests/rag_eval -q` 129 passed. No missing file. [`results/hw04-audit/clean-clone.md`](results/hw04-audit/clean-clone.md). That run is not the unpushed local HEAD. |
+| Floors far below current | filled | `src/rag_eval/gate.py` `FLOORS`: recall@5 0.95, pass 0.85, abstain 1.0, grounded 0.95. `evals/baseline.json` (`eval-v5-20261211T151830Z`): recall@5 0.956, pass 0.862, abstain 1.0, grounded 1.0. |
+| Internal data in a public repo | OPEN | `git ls-files data/chunks.jsonl` prints `data/chunks.jsonl`. The GitHub repo is public. Per-document bodies under `results/` stay untracked; tracked there are `REPORT.md` files and `results/hw04-audit/*.md`. README `# Production` → Corpus exposure already says the chunk file is the full document text. Still exposed. |
+| Masking only before the model | OPEN | Partial API run in [`results/hw04-audit/pii.md`](results/hw04-audit/pii.md): one ask stored `[PHONE]`; that Redis check had no `+380`. Still missing: CLI ask, eval task, ІПН, and a grep of `evals/runs/`. The same note lists write paths that skip `mask_pii` (CLI, session SQLite answer, job body, bench, feedback). |
+| Sync client in async | OPEN | [`results/hw04-audit/concurrency.md`](results/hw04-audit/concurrency.md): one `GET /metrics` after 20 concurrent asks (e2e p50 60014 ms, p99 60631 ms, ttft null, 21 requests). No before/after pair (no `semantic_embed` on that server). That snapshot does not prove the embed left the event loop. Still missing: `pytest tests/agent/test_api_concurrency.py -q`. |
+| Cache key from text only | OPEN | [`results/hw04-audit/cache-key.md`](results/hw04-audit/cache-key.md) is PENDING. Still missing: ask, same ask is a hit, `make poisoned`, restart the API, same ask is a miss. |
+| Optimization without evals | filled | This section: cache mean 1567.8 ms and $0.3753 per 1000 before, 17.2 ms and zero after. `hw04-after-cache` pass 0.6136 (27/44) vs baseline 0.526; min-pass 0.50 passed; `unsafe_actions` 0. |
+| Alert on everything or nothing | filled | [`results/hw04-audit/alert.md`](results/hw04-audit/alert.md): one `key_budget_warning` for trace `abcc1ea6e3144fdc8f26e6b51c2f7e00`, spent 0.00055335, cap 0.0001. README `# Production` → Key budget alert names who acts and what to do. |

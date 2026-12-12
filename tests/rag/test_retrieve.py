@@ -2,6 +2,7 @@
 downloaded; Qdrant runs in memory."""
 
 import re
+import threading
 import zlib
 
 import numpy as np
@@ -145,6 +146,23 @@ def test_embedding_cache_is_keyed_by_model_and_text_and_skips_known_texts(tmp_pa
     other_model = Embedder(counting, cache=db, model="m2", log=lambda _: None)
     other_model.embed_documents(["gamma"])
     assert calls[-1] == ["gamma"]                                              # a different model never reuses vectors
+
+
+def test_embedding_cache_is_usable_from_another_thread(tmp_path):
+    embedder = Embedder(encode, cache=tmp_path / "cache.sqlite", log=lambda _: None)
+    embedder.embed_documents(["alpha"])
+    errors = []
+
+    def work():
+        try:
+            embedder.embed_query("warm up")
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+    assert errors == []
 
 
 def test_embed_query_reuses_the_cache_and_matches_an_uncached_encode(tmp_path):

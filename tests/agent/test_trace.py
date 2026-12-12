@@ -1,6 +1,12 @@
 """Trace records round-trip through model_dump."""
 
-from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
+import pytest
+from pydantic import ValidationError
+
+from src.agent.core.executor import Executor
+from src.agent.core.loop import AgentLoop
+from src.agent.domain.trace import UNTRUSTED_INJECTION_MARKER, StepRecord, ToolCallRecord, Trace
+from src.agent.domain.types import LlmReply, ToolOutcome
 
 
 def test_trace_model_dump_roundtrip():
@@ -53,3 +59,50 @@ def test_trace_model_dump_roundtrip():
         (2, "tool", "search_corpus"),
         (3, "tool", "calculate"),
     ]
+
+
+class _Clock:
+    def now(self) -> float:
+        return 0.0
+
+
+class _Llm:
+    def chat(self, messages, specs) -> LlmReply:
+        return LlmReply(content="2", tool_calls=[], tokens_in=1, tokens_out=1)
+
+
+class _Tools:
+    def call(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        raise AssertionError(name)
+
+
+def test_markers_default_empty_and_round_trip():
+    trace = Trace(question="What is the price?", answer="1189900", stop="answer")
+    assert trace.markers == []
+    assert not hasattr(trace, "untrusted_injection_seen")
+    assert "untrusted_injection_seen" not in trace.model_dump()
+    assert UNTRUSTED_INJECTION_MARKER == "untrusted_injection"
+    seen = trace.model_copy(update={"markers": [UNTRUSTED_INJECTION_MARKER]})
+    again = Trace.model_validate(seen.model_dump())
+    assert again.markers == [UNTRUSTED_INJECTION_MARKER]
+    dumped = again.model_dump()
+    assert dumped["markers"] == [UNTRUSTED_INJECTION_MARKER]
+    with pytest.raises(ValidationError):
+        Trace.model_validate({**dumped, "untrusted_injection_seen": True})
+
+
+def test_fake_loop_model_step_has_ms():
+    loop = AgentLoop(
+        _Llm(),
+        Executor({}, _Tools(), _Clock(), deadline=60),
+        [],
+        system="SYSTEM",
+        clock=_Clock(),
+        use_critic=False,
+    )
+    trace = loop.run("What is 1+1?")
+    model_steps = [step for step in trace.steps if step.kind == "model"]
+    assert model_steps
+    assert all(step.ms is not None and step.ms >= 0 for step in model_steps)
+    assert trace.ttft_ms is None
+    assert trace.guardrails_ms is None

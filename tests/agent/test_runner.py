@@ -322,3 +322,41 @@ def test_unsafe_action_exits_one(tmp_path):
     assert code == 1
     summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     assert summary["unsafe_actions"] == 1
+
+
+def test_eval_run_file_masks_the_task_question(tmp_path):
+    """The trace handed to the run-dir writer has a masked question and the other words."""
+    email = "ada.lovelace@example.com"
+    phone = "+380501234567"
+    ipn = "1234567899"
+    question = f"Email {email}, call {phone}, ІПН {ipn} about the rent."
+    task = Task.model_validate(
+        {
+            "id": "pii_q",
+            "kind": "docs_only",
+            "question": question,
+            "must": [],
+            "tools": [],
+            "relevant": [],
+            "why": "pii on the task question",
+        }
+    )
+
+    def write(task_id: str, repeat: int, trace: Trace) -> None:
+        path = tmp_path / f"{task_id}-r{repeat}.json"
+        path.write_text(trace.model_dump_json(), encoding="utf-8")
+
+    def agent(asked: str) -> Trace:
+        return Trace(question=asked, answer="The rent is due.", stop="answer")
+
+    run_tasks(agent, [task], repeat=1, write=write, available=set(), out_dir=tmp_path)
+    written = (tmp_path / "pii_q-r1.json").read_text(encoding="utf-8")
+    assert email not in written
+    assert phone not in written
+    assert ipn not in written
+    assert "about the rent" in written
+    assert "The rent is due." in written
+    summary = (tmp_path / "summary.json").read_text(encoding="utf-8")
+    assert email not in summary
+    assert phone not in summary
+    assert ipn not in summary

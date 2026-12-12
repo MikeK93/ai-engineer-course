@@ -6,6 +6,12 @@ Entry: `## date | phase | title (commit)`, then **What**, **Why** (including wha
 
 ---
 
+## 2026-12-10 | HW04 | Chunk ids from the text
+
+What: after cleanup, `chunk_id` is `{doc_id}#{sha256(text)}` instead of `{doc_id}#{index}`. `PIPELINE_VERSION` is `rag-v4`. `agent-lint` prints `{path} is absent. Build it with: make poisoned` when `data/poisoned/chunks.jsonl` is missing, and returns 1.
+Why: an inserted chunk shifted every later index, so eval `relevant` ids went stale. A clean clone also died on a raw `FileNotFoundError` for the gitignored poisoned file.
+Effect: rebuilt with `python main.py chunk`, then index, then `make poisoned`. `data/chunks.jsonl` is 4629 chunks on `rag-v4` (`data/chunks_manifest.json` says the same). `relevant` ids in `evals/agent_tasks.json` and the stub ids in `tests/agent/fixtures/poisoned_chunks.jsonl` use `{doc_id}#{sha256(text)}`. `data/poisoned/chunks.jsonl` is on `rag-v4` too. `index/`, `index_hw03/`, and `data/poisoned/` stay gitignored.
+
 ## 2026-12-03 | RAG | Semantic answer cache
 
 What: `ask` and `rag-eval` reuse a successful answer from `.cache/answers.sqlite` when the model, system prompt, and packed sources match and the question embedding is within cosine 0.95 of a stored one. TTL is `ANSWER_CACHE_TTL_MINUTES` (default 1440). Query vectors now reuse `.cache/embeddings.sqlite` the same way document vectors do. Retrieval still runs; only the LiteLLM call is skipped. Hits report `cached: true` and `cost_usd: 0`. Citation checks still run on a hit. CI restores embeddings only, so Actions `rag-eval` stays a cold model run.

@@ -10,6 +10,7 @@ A tool-specific item wins over a bare name. Several bare names stay in order; th
 call still goes through the tool, so a ticket's idempotency key still applies.
 """
 
+import asyncio
 import json
 import os
 import time
@@ -123,6 +124,25 @@ class FaultyTools:
         if fault == "dupe":
             self._inner.call(name, args, deadline)
             return self._inner.call(name, args, deadline)
+        raise ValueError(f"fault {fault!r} is not injected here")
+
+    async def acall(self, name: str, args: dict, deadline: float) -> ToolOutcome:
+        """Async `call`. A timeout fault awaits `asyncio.sleep`, then later calls delegate."""
+        fault = self._plan.fault_for(name)
+        if fault is None or not self._budget_open():
+            return await self._inner.acall(name, args, deadline)
+        self._fired += 1
+        if fault == "timeout":
+            remaining = deadline - self._clock.now()
+            await asyncio.sleep(max(remaining, 0.0) + 0.001)
+            raise TimeoutError("timed out")
+        if fault in ("503", "429"):
+            raise ServiceUnavailable(int(fault))
+        if fault == "schema":
+            return _rename_as_of(await self._inner.acall(name, args, deadline))
+        if fault == "dupe":
+            await self._inner.acall(name, args, deadline)
+            return await self._inner.acall(name, args, deadline)
         raise ValueError(f"fault {fault!r} is not injected here")
 
     def _budget_open(self) -> bool:
