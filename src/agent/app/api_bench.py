@@ -302,13 +302,18 @@ def summarize(traces: list[Trace]) -> dict:
             "rerank": _percentile(rerank, 50),
         },
         "stage_rows": [
-            (name, _percentile(values, 50) or 0)
+            (name, _percentile(values, 50))
             for name, values in (("search", search), ("rerank", rerank), ("model", model), ("tool", tool))
         ],
         "usage_missing": missing,
         "cost_per_1000": None if missing else ((spent / len(traces) * 1000) if traces else 0.0),
         "embed_rerank_usd": 0,
     }
+
+
+def _stage_cell(ms: int | None) -> str:
+    """Absent timings stay n/a. A measured 0 stays 0."""
+    return "n/a" if ms is None else str(ms)
 
 
 def format_summary(summary: dict) -> str:
@@ -325,10 +330,20 @@ def format_summary(summary: dict) -> str:
         judge=0.0,
         missing=summary["usage_missing"],
     )
-    stages = ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
+    stages = ", ".join(f"{name} {_stage_cell(ms)}" for name, ms in summary["stage_rows"])
+    live_gap = summary["ttft_p50"] is None or any(
+        name in ("search", "rerank") and ms is None for name, ms in summary["stage_rows"]
+    )
+    limit = ""
+    if live_gap:
+        limit = (
+            "TTFT and search/rerank are n/a: this bench does not stream "
+            "and does not record those stage times. "
+        )
     return (
         f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
         + ttft
         + f"Stages p50 ms: {stages}. "
+        + limit
         + cost
     )

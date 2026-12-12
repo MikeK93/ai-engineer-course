@@ -203,6 +203,27 @@ def test_missing_ttft_is_n_a_not_none():
     assert "None" not in format_summary(summarize([trace]))
 
 
+def test_absent_ttft_search_and_rerank_are_n_a_not_zero():
+    """The live bench does not stream, so those rows stay n/a instead of 0."""
+    trace = Trace(
+        question="q",
+        answer="a",
+        stop="answer",
+        seconds=0.2,
+        tokens_in=10,
+        tokens_out=1,
+        steps=[StepRecord(index=1, kind="model", name="llm", ms=50)],
+    )
+    text = format_summary(summarize([trace]))
+    assert "TTFT n/a" in text
+    assert "search n/a" in text
+    assert "rerank n/a" in text
+    assert "search 0" not in text
+    assert "rerank 0" not in text
+    assert "TTFT p50 0" not in text
+    assert "does not stream" in text
+
+
 class _StreamLLM(_FakeLLM):
     """Yields one content delta, then the same reply `achat` would return."""
 
