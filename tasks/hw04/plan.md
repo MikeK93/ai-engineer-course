@@ -491,6 +491,51 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 ---
 
+### Phase 7 speedrun (after 7D is committed)
+
+Goal: finish the rest of P7 (7E–7J) with the least wall-clock time. Agent tasks run in parallel; the `(HUMAN)` experiments are batched into one sitting.
+
+#### Phase A. Agent tasks (about 1–1.5 h, three parallel workers)
+
+Each worker uses its own git worktree and branch off the 7D commit. Rules for every worker: test first, one commit per task with the task ID, do not tick boxes, run `pytest tests/agent -q` before handing off.
+
+| Worker | Tasks | Files touched | Notes |
+| --- | --- | --- | --- |
+| W1 (chain) | P7.15 (7E) → P7.19, 20, 21 (7G) → P7.23, 24, 25, 26 (7H) | `ask.py`, `sessions.py`, `structured_log.py`, `llm_litellm.py`, `job_store.py`, `cli.py`, `main.py`, `README.md` | Sequential: shares `structured_log.py` and `test_golden_signals.py`. |
+| W2 | P7.17 (7F) | `response_cache.py`, `semantic_cache.py` | Independent. |
+| W3 | P7.29 → 30 → 31 → 32 → 33 (7I) | `api_bench.py`, `api_bench_report.py`, `config.py` | Independent. Offline fixtures only. |
+
+Merge order: W2, then W3, then W1 (largest; resolve `README.md` conflicts last).
+
+Cut candidates if time runs short: P7.31, P7.32, P7.24, P7.20. Keep P7.12–13 (PII), P7.17 (cache key), P7.23 and P7.28 (alert), P7.29 (real cost), P7.35.
+
+#### Phase B. One human sitting (about 1.5–2 h)
+
+After the merge, start `python main.py api` (or compose) once with the poisoned index built, and do all of these in one pass. Answer each task's `explain:` line out loud first.
+
+1. P7.14 PII grep: API ask, CLI ask, one eval task; grep `evals/runs/`, Redis, `requests.jsonl`.
+2. P7.16 load test: 20 concurrent asks, cache off, before and after P7.15 (use `git stash` or an earlier checkout for "before").
+3. P7.18 reindex: ask twice and confirm the hit, run `make poisoned`, ask again and confirm the miss.
+4. P7.22 read one trace with `trace --last`.
+5. P7.27 signals: `/metrics` snapshot, then burst past the rate limit, send an injection, force a provider failure, queue two jobs, ask out of corpus; second snapshot.
+6. P7.28 alert: lower `API_KEY_BUDGET_USD`, capture the `alert=key_budget_warning` line.
+
+Write each result to its own file under `results/hw04-audit/` (`pii.md`, `concurrency.md`, `cache-key.md`, `trace.md`, `metrics.md`, alert snippet). Commands plus output only; no polish. These files double as evidence for P7.35. Then sign gates P7.G4–P7.G8 and add one `REFLECTION_NOTES.md` line each.
+
+#### Phase C. Paid run and handoff (about 45 min)
+
+1. P7.34: live `api-bench` with repeats, then `agent-eval --tag hw04-after-cache --min-pass 0.50`; paste the before/after table with the cost column into `REPORT.md` `# Production`. Run once.
+2. P7.35: pitfall table. Reuse evidence from Phase B, the clean-clone dry run and the raised floors; do not re-run.
+3. P7.36: push, confirm the Agent API workflow is green, grant access, check the link in a private window. Then sign P7.G.
+
+#### Learning without slowing down
+
+- Ask each worker for a three-line "what changed and why" note per task.
+- Read one diff per block: `ask.py` (7E, 7G), `response_cache.py` (7F), `llm_litellm.py` (7H), `api_bench.py` (7I).
+- Do not skip the Phase B experiments; they are where the system is learned.
+
+---
+
 ### Phase 9. Stretch (after P5.G)
 
 Redis **Semantic Cache** on the existing client, injected vectors, after P5.G. Exact **Response Cache** stays first. Default off until an embedder is attached. No domain port.
