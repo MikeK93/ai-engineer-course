@@ -15,6 +15,7 @@ def scope_key(
     prompt_version: str,
     autonomy: str,
     tool_fingerprint: str,
+    index_version: str,
     session_id: str = "",
     history_fingerprint: str = "",
 ) -> str:
@@ -28,6 +29,7 @@ def scope_key(
             prompt_version,
             autonomy,
             tool_fingerprint,
+            index_version,
             session_id,
             history_fingerprint,
         )

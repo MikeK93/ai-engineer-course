@@ -1,14 +1,29 @@
-"""Exact response cache. Public API: `normalize_question`, `cache_key`, `fetch`, `store`.
+"""Exact response cache. Public API: `normalize_question`, `cache_key`, `fetch`, `store`, `index_version`.
 
-Errors are not written. The key changes when the prompt version changes.
+Errors are not written. The key changes when the prompt version or the index version changes.
 """
 
 import hashlib
+from pathlib import Path
 
 
 def normalize_question(question: str) -> str:
     """Lowercase and collapse whitespace so equal questions share a key."""
     return " ".join(question.lower().split())
+
+
+def index_version(env) -> str:
+    """Corpus index stamp. Call once at startup and pass the string into `cache_key`.
+
+    `CORPUS_INDEX_VERSION` wins when set. Otherwise the newest file mtime in
+    `CORPUS_INDEX_DIR` (default `index_hw03`). A rebuild changes that mtime.
+    """
+    pinned = str(env.get("CORPUS_INDEX_VERSION", "")).strip()
+    if pinned:
+        return pinned
+    root = Path(str(env.get("CORPUS_INDEX_DIR", "")).strip() or "index_hw03")
+    newest = max((path.stat().st_mtime_ns for path in root.rglob("*") if path.is_file()), default=0)
+    return str(newest)
 
 
 def cache_key(
@@ -18,6 +33,7 @@ def cache_key(
     prompt_version: str,
     autonomy: str,
     tool_fingerprint: str,
+    index_version: str,
 ) -> str:
     """sha256 of every input that changes the answer."""
     material = "\n".join(
@@ -27,6 +43,7 @@ def cache_key(
             prompt_version,
             autonomy,
             tool_fingerprint,
+            index_version,
         )
     )
     return hashlib.sha256(material.encode()).hexdigest()

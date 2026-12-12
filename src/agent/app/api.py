@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 from fastapi import FastAPI
 
+from src.agent.adapters.response_cache import index_version
 from src.agent.adapters.session_store import SessionStore
 from src.agent.adapters.structured_log import metrics_snapshot
 from src.agent.app.http.endpoints.api_keys import router as api_keys_router
@@ -22,6 +23,7 @@ def create_app(environ: Mapping[str, str] | None = None) -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     app.state.env = dict(os.environ if environ is None else environ)
     app.state.env_is_process = environ is None
+    app.state.index_version = index_version(app.state.env)
     app.state.session_store = SessionStore(app.state.env.get("SESSION_DB", "output/sessions.sqlite"))
 
     @app.get("/health")
