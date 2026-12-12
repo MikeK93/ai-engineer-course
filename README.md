@@ -393,20 +393,20 @@ Request logs are appended as JSONL to `log_<UTC timestamp>.json` (name fixed at 
 
 ## Where to look
 
-Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `trace --last` reads the newest `requests.jsonl` or `log_*.json` there.
+Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `trace --last` reads the newest `log_<UTC timestamp>.json` there.
 
 | Question | Where |
 | --- | --- |
-| What did this request do? | `requests.jsonl` (or `log_<UTC timestamp>.json`): stages, tokens, cost, stop |
+| What did this request do? | `log_<UTC timestamp>.json`: stages, tokens, cost, stop |
 | Did a key-budget warning fire? | `alerts.jsonl` |
 | Show the newest request on one screen | `python main.py trace --last` |
 | Are latency, traffic, and errors moving? | `GET /metrics` |
 
 ## Golden signals
 
-`GET /metrics` returns four groups. Each request line in `requests.jsonl` (or `log_<UTC timestamp>.json`) repeats them under `golden_signals`.
+`GET /metrics` returns four groups. Each request line in `log_<UTC timestamp>.json` repeats them under `golden_signals`.
 
-| Signal | `GET /metrics` | `requests.jsonl` | Alert |
+| Signal | `GET /metrics` | `log_<UTC timestamp>.json` | Alert |
 | --- | --- | --- | --- |
 | Latency | `latency.e2e_ms_p99` | `golden_signals.latency.e2e_ms` | — |
 | Traffic | `traffic.requests` | `golden_signals.traffic` | — |

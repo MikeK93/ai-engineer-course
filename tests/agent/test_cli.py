@@ -421,7 +421,13 @@ def test_trace_help_shows_last(monkeypatch, capsys):
     with pytest.raises(SystemExit) as caught:
         main()
     assert caught.value.code == 0
-    assert "--last" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "--last" in out
+    assert "log_" in out
+    assert "requests.jsonl" not in out
+    production = (ROOT / "README.md").read_text(encoding="utf-8").split("# Production", 1)[1]
+    assert "requests.jsonl" not in production
+    assert "log_<UTC timestamp>.json" in production
 
 
 def test_api_bench_repeat_reaches_the_runner(monkeypatch):

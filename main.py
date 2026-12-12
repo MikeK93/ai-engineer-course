@@ -668,7 +668,7 @@ def main():
     p.set_defaults(fn=cmd_mcp_server)
 
     p = sub.add_parser("trace", help="Pretty-print a gateway request log entry")
-    p.add_argument("--last", action="store_true", help="Print the newest requests.jsonl entry")
+    p.add_argument("--last", action="store_true", help="Print the newest log_<UTC timestamp>.json entry")
     p.set_defaults(fn=cmd_trace)
 
     p = sub.add_parser("api", help="Run the HTTP gateway")
