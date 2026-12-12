@@ -403,7 +403,7 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7E. No sync call on the event loop
 
-- [ ] P7.15 [R2] `embed(question)` runs synchronously on the loop in the ask and session routes. Move it off the loop (`asyncio.to_thread` inside the adapter boundary) and add a concurrency test that fails while the call blocks. — `src/agent/app/http/endpoints/ask.py`, `src/agent/app/http/endpoints/sessions.py`, `tests/agent/test_api_semantic_cache.py` or a new `tests/agent/test_api_concurrency.py`. depends: P7.G1
+- [x] P7.15 [R2] `embed(question)` runs synchronously on the loop in the ask and session routes. Move it off the loop (`asyncio.to_thread` inside the adapter boundary) and add a concurrency test that fails while the call blocks. — `src/agent/app/http/endpoints/ask.py`, `src/agent/app/http/endpoints/sessions.py`, `tests/agent/test_api_semantic_cache.py` or a new `tests/agent/test_api_concurrency.py`. depends: P7.G1
   check: two overlapping requests finish in well under the sum of their embed times; the test fails if `to_thread` is removed | commit: `P7.15: embed off the event loop` | review: no whole-turn `to_thread`, layer rule intact
 - [ ] P7.16 (HUMAN) Load experiment: 20 concurrent asks against the local API before and after the change; compare p50 and p99 from `GET /metrics`. — none. depends: P7.15
   do: same question set both times, cache off | record: the two number pairs in `results/hw04-audit/concurrency.md` | agent: do not tick
@@ -413,7 +413,7 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7F. Cache key completeness
 
-- [ ] P7.17 [R3] The response-cache key has no corpus or index version, so a rebuilt index serves old answers. Add the index version to `cache_key` (and the semantic-cache scope) with a test that a changed index version misses. — `src/agent/adapters/response_cache.py`, `src/agent/adapters/semantic_cache.py`, `tests/agent/test_response_cache.py`. depends: P7.G1
+- [x] P7.17 [R3] The response-cache key has no corpus or index version, so a rebuilt index serves old answers. Add the index version to `cache_key` (and the semantic-cache scope) with a test that a changed index version misses. — `src/agent/adapters/response_cache.py`, `src/agent/adapters/semantic_cache.py`, `tests/agent/test_response_cache.py`. depends: P7.G1
   check: same question + new index version → miss; the test fails if the field is dropped from the key | commit: `P7.17: index version in cache key` | review: version read once at startup, not per request
 - [ ] P7.18 (HUMAN) Reindex experiment: ask, confirm a cache hit, rebuild the poisoned index (`make poisoned`), ask again and watch it miss. — none. depends: P7.17
   do: show the cache hit/miss evidence from the log line both times | record: `results/hw04-audit/cache-key.md` | agent: do not tick
@@ -423,13 +423,13 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7G. A trace you can actually read
 
-- [ ] P7.19 [R12] Guardrails are invisible: set `Trace.guardrails_ms` around the PII and injection checks, and log blocked requests (injection 4xx) as their own line with `stop=blocked`. — `src/agent/app/http/endpoints/ask.py`, `src/agent/adapters/structured_log.py`, `tests/agent/test_structured_log.py`. depends: P7.G1
+- [x] P7.19 [R12] Guardrails are invisible: set `Trace.guardrails_ms` around the PII and injection checks, and log blocked requests (injection 4xx) as their own line with `stop=blocked`. — `src/agent/app/http/endpoints/ask.py`, `src/agent/adapters/structured_log.py`, `tests/agent/test_structured_log.py`. depends: P7.G1
   check: a blocked ask appends one line with `stop=blocked`; a normal ask has non-null `guardrails_ms` | commit: `P7.19: log guardrail stage and blocked requests` | review: masked question only
-- [ ] P7.20 [R12] `python main.py trace --last` pretty-prints the newest `requests.jsonl` entry: stages with ms, tokens, cost, stop, flags. Read-only, no new store. — `main.py`, `src/agent/app/cli.py`, `tests/agent/test_cli.py`. depends: P7.19
+- [x] P7.20 [R12] `python main.py trace --last` pretty-prints the newest `requests.jsonl` entry: stages with ms, tokens, cost, stop, flags. Read-only, no new store. — `main.py`, `src/agent/app/cli.py`, `tests/agent/test_cli.py`. depends: P7.19
   check: `python main.py trace --last` on a fixture log prints the stage table; `--help` shows the flag | commit: `P7.20: trace viewer command` | review: one screen of output, no new dependency
-- [ ] P7.21 [R16] README `# Production`: short "Where to look" block — log files, `trace --last`, `GET /metrics`, and which question each answers. — `README.md`. depends: P7.20
+- [x] P7.21 [R16] README `# Production`: short "Where to look" block — log files, `trace --last`, `GET /metrics`, and which question each answers. — `README.md`. depends: P7.20
   check: the block names `requests.jsonl`, `alerts.jsonl`, `trace --last`, `/metrics` | commit: `P7.21: readme where to look` | review: paths match `GATEWAY_LOG_DIR`
-- [ ] P7.22 (HUMAN) Read one trace end to end: run a question that searches, reranks, calls a tool and answers, then explain each stage's ms out loud before looking at the code. — none. depends: P7.21
+- [x] P7.22 (HUMAN) Read one trace end to end: run a question that searches, reranks, calls a tool and answers, then explain each stage's ms out loud before looking at the code. — none. depends: P7.21
   do: use `trace --last` | record: the trace id and your stage-by-stage reading in `results/hw04-audit/trace.md` | agent: do not tick
   explain: where the time actually goes in one request, and which stage you would attack first.
   **REVIEW STOP**
@@ -437,17 +437,17 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7H. Four signals that are really collected, and the alert
 
-- [ ] P7.23 [R12] `errors.provider` is always 0 and an LLM outage returns 503 without a log line. Count provider 429 and 5xx (including the fallback attempt) and log the failed request. — `src/agent/adapters/llm_litellm.py` (count hook only), `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P7.G1
+- [x] P7.23 [R12] `errors.provider` is always 0 and an LLM outage returns 503 without a log line. Count provider 429 and 5xx (including the fallback attempt) and log the failed request. — `src/agent/adapters/llm_litellm.py` (count hook only), `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P7.G1
   check: forced primary 429 then fallback failure → `errors.provider` ≥ 1 and one log line with `stop=provider_error` | commit: `P7.23: count provider errors` | review: adapter still imports no app code
-- [ ] P7.24 [R12] Increment the guardrail block counter on every 4xx guard decision, and add the "I don't know" share (answers with no citation / abstain stop) to the snapshot. — `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P7.23
+- [x] P7.24 [R12] Increment the guardrail block counter on every 4xx guard decision, and add the "I don't know" share (answers with no citation / abstain stop) to the snapshot. — `src/agent/adapters/structured_log.py`, `tests/agent/test_golden_signals.py`. depends: P7.23
   check: one blocked and one abstaining request move both numbers | commit: `P7.24: guard blocks and dont-know share` | review: abstain definition stated in the docstring
-- [ ] P7.25 [R12] Saturation: job queue depth (pending + running from `job_store`) and the budget/limit numbers in `GET /metrics`, not only on each log line. — `src/agent/app/http/endpoints/` metrics route, `src/agent/adapters/job_store.py`, `tests/agent/test_api_metrics.py`. depends: P7.24
+- [x] P7.25 [R12] Saturation: job queue depth (pending + running from `job_store`) and the budget/limit numbers in `GET /metrics`, not only on each log line. — `src/agent/app/http/endpoints/` metrics route, `src/agent/adapters/job_store.py`, `tests/agent/test_api_metrics.py`. depends: P7.24
   check: `/metrics` returns four groups with queue depth and budget used; two queued jobs raise the depth | commit: `P7.25: queue depth and budget in metrics` | review: YAGNI — one snapshot handler, no dashboard
-- [ ] P7.26 [R16] README `# Production`: table of signal → where to see it (`/metrics` field, log field, alert). Mentions `GET /metrics` for the first time. — `README.md`. depends: P7.25
+- [x] P7.26 [R16] README `# Production`: table of signal → where to see it (`/metrics` field, log field, alert). Mentions `GET /metrics` for the first time. — `README.md`. depends: P7.25
   check: every row names a field that `/metrics` or `requests.jsonl` really has | commit: `P7.26: readme golden signals table` | review: four signals, no invented metric
-- [ ] P7.27 (HUMAN) Provoke each signal and watch it move: `curl /metrics`, then burst past the rate limit, send an injection, force a provider failure, queue two jobs, ask something out of corpus; `curl /metrics` again. — none. depends: P7.26
+- [x] P7.27 (HUMAN) Provoke each signal and watch it move: `curl /metrics`, then burst past the rate limit, send an injection, force a provider failure, queue two jobs, ask something out of corpus; `curl /metrics` again. — none. depends: P7.26
   do: keep both snapshots side by side | record: `results/hw04-audit/metrics.md` | agent: do not tick
-- [ ] P7.28 (HUMAN) Fire the key-budget alert by hand (code and test exist from P4.3/P4.4): drive one key to 80% of its daily budget and capture the `alert=key_budget_warning` line. — none. depends: P7.26
+- [x] P7.28 (HUMAN) Fire the key-budget alert by hand (code and test exist from P4.3/P4.4): drive one key to 80% of its daily budget and capture the `alert=key_budget_warning` line. — none. depends: P7.26
   do: lower `API_KEY_BUDGET_USD` locally rather than spending the real cap | record: log snippet or screenshot under `results/hw04-audit/` and linked from the README alert section | agent: do not tick
   explain: for each of the four signals, which number you would look at at 3 a.m., and what action the alert asks for.
   **REVIEW STOP**
@@ -455,17 +455,17 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 #### 7I. Bench on real numbers
 
-- [ ] P7.29 [R7] The bench trace is synthetic: `tokens_in=0`, cost $0. Take usage from the real trace (litellm usage on the reply) so tokens and cost are non-zero on a live run, and fail the aggregation when usage is missing instead of reporting $0. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P7.G1
+- [x] P7.29 [R7] The bench trace is synthetic: `tokens_in=0`, cost $0. Take usage from the real trace (litellm usage on the reply) so tokens and cost are non-zero on a live run, and fail the aggregation when usage is missing instead of reporting $0. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P7.G1
   check: fixture with usage → non-zero cost; fixture without usage → explicit `usage missing` in the report, not 0 | commit: `P7.29: bench cost from real usage` | review: FakeLLM path still offline
-- [ ] P7.30 [R7] Real TTFT and per-stage latency: measure first token on the streaming path and read search / rerank / model / tool ms from the trace instead of leaving them None. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P7.29
+- [x] P7.30 [R7] Real TTFT and per-stage latency: measure first token on the streaming path and read search / rerank / model / tool ms from the trace instead of leaving them None. — `src/agent/app/api_bench.py`, `tests/agent/test_api_bench.py`. depends: P7.29
   check: fixture traces produce a TTFT number and four stage rows that sum to ≤ e2e | commit: `P7.30: bench ttft and stage breakdown` | review: TTFT = first content delta, as in P2.3
-- [ ] P7.31 [R7] Several runs, not one: repeat the question set N times per cache mode, report the cold first request as its own row, and split p50/p99 for cache hits and misses. — `src/agent/app/api_bench.py`, `src/agent/app/api_bench_report.py`, tests beside them. depends: P7.30
+- [x] P7.31 [R7] Several runs, not one: repeat the question set N times per cache mode, report the cold first request as its own row, and split p50/p99 for cache hits and misses. — `src/agent/app/api_bench.py`, `src/agent/app/api_bench_report.py`, tests beside them. depends: P7.30
   check: `--repeat 3` produces a cold row plus hit and miss percentile columns | commit: `P7.31: bench repeats, cold row, hit/miss split` | review: cold request shown, never averaged in
-- [ ] P7.32 [R8] Cost per 1000 requests including query embeddings, rerank, and the judge, with the price-check date read from config (not a hardcoded string in the report). — `src/agent/app/config.py`, `src/agent/app/api_bench_report.py`, tests. depends: P7.31
+- [x] P7.32 [R8] Cost per 1000 requests including query embeddings, rerank, and the judge, with the price-check date read from config (not a hardcoded string in the report). — `src/agent/app/config.py`, `src/agent/app/api_bench_report.py`, tests. depends: P7.31
   check: the report lists each cost component and a price date equal to the config value | commit: `P7.32: full cost per 1000 with price date` | review: zero components labelled zero, not hidden
-- [ ] P7.33 [R8] Write the −30% plan: `REPORT.md` `# Production` lists the candidate steps with expected saving, which one was implemented (response cache), and the measured result. — `src/agent/app/api_bench_report.py` section or `REPORT.md`. depends: P7.32
+- [x] P7.33 [R8] Write the −30% plan: `REPORT.md` `# Production` lists the candidate steps with expected saving, which one was implemented (response cache), and the measured result. — `src/agent/app/api_bench_report.py` section or `REPORT.md`. depends: P7.32
   check: the plan names at least three candidates and marks the implemented one | commit: `P7.33: minus thirty percent plan` | review: claim backed by the bench table
-- [ ] P7.34 (HUMAN, paid) Live run: `python main.py api-bench` on the ≥20-question set with repeats, then `python main.py agent-eval --tag hw04-after-cache --min-pass 0.50`; paste the before/after table with a cost column into `REPORT.md` `# Production`. — `REPORT.md`, `results/<tag>/`. depends: P7.33
+- [x] P7.34 (HUMAN, paid) Live run: `python main.py api-bench` on the ≥20-question set with repeats, then `python main.py agent-eval --tag hw04-after-cache --min-pass 0.50`; paste the before/after table with a cost column into `REPORT.md` `# Production`. — `REPORT.md`, `results/<tag>/`. depends: P7.33
   do: the cache-on and cache-off tags, then the eval after the cache change | record: tags, pass rate vs the 0.526 baseline, and cost per 1000 | agent: do not tick
   explain: the before/after numbers in your own words, and why the optimization is only accepted when the eval stayed green.
   **REVIEW STOP**
