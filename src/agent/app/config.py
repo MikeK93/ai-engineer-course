@@ -1,7 +1,8 @@
-"""Model name and token prices. Public API: `PRICE_IN`, `PRICE_OUT`, `load_agent_config`.
+"""Model name and token prices. Public API: `PRICE_IN`, `PRICE_OUT`, `PRICE_AS_OF`, `load_agent_config`.
 
 Prices are USD per million tokens. The litellm adapter and the loop both use
-`tokens * price / 1_000_000`. This module does not call the model.
+`tokens * price / 1_000_000`. `PRICE_AS_OF` is the day those prices were checked.
+This module does not call the model.
 """
 
 import os
@@ -10,12 +11,7 @@ from dataclasses import dataclass
 
 PRICE_IN = 0.15
 PRICE_OUT = 0.60
-# Date the prices below were last checked against the provider page.
 PRICE_AS_OF = "2026-12-07"
-# USD per 1000 requests. Embeddings and rerank run locally, and the bench runs no judge.
-EMBED_USD_PER_1000 = 0.0
-RERANK_USD_PER_1000 = 0.0
-JUDGE_USD_PER_1000 = 0.0
 _DEFAULT_MODEL = "openrouter/openai/gpt-4o-mini"
 _PLACEHOLDER = "<REPLACE_ME>"
 

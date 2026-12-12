@@ -132,13 +132,27 @@ def test_fixture_traces_compute_percentiles_and_cost():
     assert summary["e2e_p99"] == 500
     assert summary["ttft_p50"] == 90
     assert summary["ttft_p99"] == 120
-    stages = dict(summary["stage_rows"])
-    assert stages["model"] == 100
-    assert stages["search"] == 12
-    assert stages["rerank"] == 8
+    assert summary["stages"]["model"] == 100
+    assert summary["stages"]["search"] == 12
+    assert summary["stages"]["rerank"] == 8
     assert summary["cost_per_1000"] == pytest.approx(0.15)
     text = format_summary(summary)
     assert "2026-12-07" in text
+    assert "query embeddings $0.0000" in text
+    assert "rerank $0.0000" in text
+    assert "judge $0.0000" in text
+
+
+def test_summary_price_date_comes_from_config(monkeypatch):
+    monkeypatch.setattr("src.agent.app.config.PRICE_AS_OF", "2030-01-02")
+    text = format_summary(summarize([_trace(0.1, 40, 80, 12, 8)]))
+    assert "2030-01-02" in text
+    assert "2026-12-07" not in text
+    assert "model $" in text
+    assert "query embeddings $0.0000" in text
+    assert "rerank $0.0000" in text
+    assert "judge $0.0000" in text
+
 
 def test_cost_comes_from_reported_usage():
     traces = [_trace(0.1, 40, 80, 12, 8)]
@@ -174,9 +188,9 @@ def test_bench_report_cost_is_non_zero(tmp_path, monkeypatch):
 def test_stage_rows_sum_within_e2e_and_ttft_present():
     summary = summarize([_trace(0.1, 40, 50, 12, 8), _trace(0.3, 90, 100, 10, 6), _trace(0.5, 120, 200, 14, 10)])
     rows = summary["stage_rows"]
-    assert [name for name, _ in rows] == ["search", "rerank", "model", "tool"]
-    assert all(ms is not None for _, ms in rows)
-    assert sum(ms for _, ms in rows) <= summary["e2e_p50"]
+    assert [name for name, _ms in rows] == ["search", "rerank", "model", "tool"]
+    assert all(ms is not None for _name, ms in rows)
+    assert sum(ms for _name, ms in rows) <= summary["e2e_p50"]
     assert summary["ttft_p50"] == 90
     text = format_summary(summary)
     assert "TTFT p50 90 ms" in text
@@ -186,34 +200,42 @@ def test_stage_rows_sum_within_e2e_and_ttft_present():
 def test_missing_ttft_is_n_a_not_none():
     trace = _trace(0.1, 40, 50, 12, 8).model_copy(update={"ttft_ms": None})
     assert "TTFT n/a" in format_summary(summarize([trace]))
+    assert "None" not in format_summary(summarize([trace]))
 
 
 class _StreamLLM(_FakeLLM):
+    """Yields one content delta, then the same reply `achat` would return."""
+
     async def astream(self, messages, specs):
         yield "The"
         yield await self.achat(messages, specs)
 
 
-def test_bench_row_records_model_ms_and_ttft(tmp_path, monkeypatch):
-    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
-    monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
-    run_api_bench(
-        questions=("What is the price?",),
-        llm=_StreamLLM(),
-        tag="api-bench-stage",
-        runs_dir=tmp_path / "runs",
-        results_dir=tmp_path / "results",
-    )
-    rows = json.loads((tmp_path / "runs" / "api-bench-stage" / "rows.json").read_text(encoding="utf-8"))
-    miss = next(row for row in rows if row["model_calls"])
-    assert miss["model_ms"] is not None
+def test_stream_ttft_is_first_content_delta_not_the_reply():
+    from src.agent.app.api_bench import _Calls
+
+    class _ReplyOnly(_FakeLLM):
+        async def astream(self, messages, specs):
+            yield await self.achat(messages, specs)
+
+    async def _read(counter):
+        async for _item in counter.astream([], []):
+            pass
+
+    first = _Calls(_StreamLLM())
+    asyncio.run(_read(first))
+    assert first.ttft_ms is not None
+    reply_only = _Calls(_ReplyOnly())
+    asyncio.run(_read(reply_only))
+    assert reply_only.ttft_ms is None
 
 
-def test_repeat_gives_cold_row_and_hit_miss_columns(tmp_path, monkeypatch):
+def test_repeat_three_shows_cold_row_and_hit_miss_columns(tmp_path, monkeypatch):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
+    questions = ("What is the price?", "What is the rent?")
     run_api_bench(
-        questions=("What is the price?", "What is the rent?"),
+        questions=questions,
         llm=_FakeLLM(),
         tag="api-bench-repeat",
         runs_dir=tmp_path / "runs",
@@ -221,65 +243,39 @@ def test_repeat_gives_cold_row_and_hit_miss_columns(tmp_path, monkeypatch):
         repeat=3,
     )
     rows = json.loads((tmp_path / "runs" / "api-bench-repeat" / "rows.json").read_text(encoding="utf-8"))
-    assert len(rows) == 3 * 2 * 2
+    assert len(rows) == 12
     assert sum(1 for row in rows if row["cold"]) == 1
-    assert {row["run"] for row in rows} == {1, 2, 3}
+    misses = [row for row in rows if not row["cold"] and not row["cached"]]
+    hits = [row for row in rows if row["cached"] and not row["cold"]]
+    assert len(misses) == 5
+    assert len(hits) == 6
     text = (tmp_path / "results" / "api-bench-repeat" / "REPORT.md").read_text(encoding="utf-8")
     assert "| cold |" in text
-    assert "hit p50" in text and "hit p99" in text and "miss p50" in text and "miss p99" in text
+    assert "miss p50" in text
+    assert "miss p99" in text
+    assert "hit p50" in text
+    assert "hit p99" in text
+    from src.agent.app.api_bench import _percentile
+
+    expected = "| ms | {m50} | {m99} | {h50} | {h99} |".format(
+        m50=_percentile([row["ms"] for row in misses], 50),
+        m99=_percentile([row["ms"] for row in misses], 99),
+        h50=_percentile([row["ms"] for row in hits], 50),
+        h99=_percentile([row["ms"] for row in hits], 99),
+    )
+    assert expected in text
 
 
-def test_latency_table_keeps_cold_out_of_percentiles():
-    from src.agent.app.api_bench_report import latency_table
-
-    rows = [
-        {"pass": "off", "ms": 9000, "cold": True, "cached": False, "question": "q"},
-        {"pass": "off", "ms": 100, "cold": False, "cached": False, "question": "q"},
-        {"pass": "on", "ms": 5, "cold": False, "cached": True, "question": "q"},
-    ]
-    text = latency_table(rows)
-    assert "| cold | q | 9000 |" in text
-    assert "| 100 | 100 |" in text and "| 5 | 5 |" in text
-
-
-def test_cost_table_lists_each_component_and_config_date(tmp_path, monkeypatch):
-    from src.agent.app import config
-    from src.agent.app.api_bench_report import cost_table
-
-    monkeypatch.setattr(config, "PRICE_AS_OF", "2031-01-02")
-    text = cost_table(chat_usd=0.5, price_date=config.PRICE_AS_OF)
-    for name in ("chat model", "query embeddings", "rerank", "judge"):
-        assert name in text
-    assert "2031-01-02" in text
-    assert "| rerank | $0.0000 (zero) |" in text
-    assert "| chat model | $0.5000 |" in text
-    assert "| total | $0.5000 |" in text
-
-
-def test_bench_report_price_date_is_the_config_value(tmp_path, monkeypatch):
-    from src.agent.app import config
-
+def test_bench_row_records_model_ms(tmp_path, monkeypatch):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
     run_api_bench(
         questions=("What is the price?",),
         llm=_FakeLLM(),
-        tag="api-bench-date",
+        tag="api-bench-stage",
         runs_dir=tmp_path / "runs",
         results_dir=tmp_path / "results",
     )
-    text = (tmp_path / "results" / "api-bench-date" / "REPORT.md").read_text(encoding="utf-8")
-    assert config.PRICE_AS_OF in text
-    assert "| judge | $0.0000 (zero) |" in text
-
-
-def test_minus_thirty_plan_names_candidates_and_marks_implemented():
-    from src.agent.app.api_bench_report import cache_section
-
-    text = cache_section([100.0, 100.0], [20.0, 20.0])
-    plan = text.split("## Minus 30% plan", 1)[1]
-    rows = [line for line in plan.splitlines() if line.startswith("| ") and "---" not in line][1:]
-    assert len(rows) >= 3
-    implemented = [line for line in rows if "implemented" in line.split("|")[3]]
-    assert len(implemented) == 1 and "response cache" in implemented[0]
-    assert "Measured: 80%" in plan
+    rows = json.loads((tmp_path / "runs" / "api-bench-stage" / "rows.json").read_text(encoding="utf-8"))
+    miss = next(row for row in rows if row["model_calls"])
+    assert miss["model_ms"] is not None

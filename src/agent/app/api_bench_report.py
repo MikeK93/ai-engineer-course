@@ -1,11 +1,7 @@
-"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `percentile`, `latency_table`, `cost_table`.
+"""Before/after response-cache section. Public API: `improvement`, `cache_section`, `hit_miss_section`, `cost_section`.
 
 The bench appends this under `# Production`. Eval runs do not read it.
 """
-
-import math
-
-from src.agent.app.config import EMBED_USD_PER_1000, JUDGE_USD_PER_1000, RERANK_USD_PER_1000
 
 
 def improvement(before: list[float], after: list[float]) -> float:
@@ -14,6 +10,19 @@ def improvement(before: list[float], after: list[float]) -> float:
     if base == 0:
         return 0.0
     return (base - (sum(after) / len(after))) / base
+
+
+def _savings_plan(measured: float) -> str:
+    """Candidate steps and the one measured result. `measured` is the cache table's improvement."""
+    return (
+        "## -30% plan\n\n"
+        "| candidate | expected saving | status |\n"
+        "| --- | --- | --- |\n"
+        "| response cache | repeated questions skip the model | implemented |\n"
+        "| fewer retrieved chunks | shorter prompts, less input | candidate |\n"
+        "| skip the judge when the answer cites a span | one fewer model call | candidate |\n\n"
+        f"Measured: response cache {measured:.0%} (table above).\n"
+    )
 
 
 def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
@@ -27,16 +36,55 @@ def cache_section(before_ms: list[float], after_ms: list[float]) -> str:
         f"| before | {sum(before_ms) / len(before_ms):.1f} |\n"
         f"| after | {sum(after_ms) / len(after_ms):.1f} |\n\n"
         f"Improvement: {gain:.0%}.\n\n"
-        "## Minus 30% plan\n\n"
-        "Target: cut mean latency and model spend per request by 30%. Savings are estimates until measured.\n\n"
-        "| candidate | expected saving | status |\n"
-        "| --- | --- | --- |\n"
-        "| response cache for stateless repeats | 30-60% on repeated questions | implemented |\n"
-        "| lower search top_k and skip rerank on easy queries | 5-10% latency | not done |\n"
-        "| shorter system prompt and tool descriptions | 5-10% input tokens | not done |\n"
-        "| cheaper model for simple lookups | 20-40% cost | not done |\n\n"
-        f"Measured: {gain:.0%} lower mean latency with the response cache on (table above).\n"
+        + _savings_plan(gain)
     )
+
+
+def hit_miss_section(
+    cold_ms: int,
+    miss_p50: int | None,
+    miss_p99: int | None,
+    hit_p50: int | None,
+    hit_p99: int | None,
+) -> str:
+    """Cold request on its own row. Hit and miss percentiles do not include it."""
+
+    def cell(value: int | None) -> str:
+        return "n/a" if value is None else str(value)
+
+    return (
+        "Cold request excluded from percentiles.\n\n"
+        "| cold | ms |\n"
+        "| --- | --- |\n"
+        f"| cold | {cold_ms} |\n\n"
+        "| | miss p50 | miss p99 | hit p50 | hit p99 |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        f"| ms | {cell(miss_p50)} | {cell(miss_p99)} | {cell(hit_p50)} | {cell(hit_p99)} |\n"
+    )
+
+
+def cost_section(
+    *,
+    model: float | None,
+    embeddings: float,
+    rerank: float,
+    judge: float,
+    missing: int = 0,
+) -> str:
+    """Cost per 1000 by component. The price date is `config.PRICE_AS_OF` at call time.
+
+    A missing model usage is not reported as $0. Zero embeddings, rerank, and judge stay visible.
+    """
+    import src.agent.app.config as config
+
+    parts = f"query embeddings ${embeddings:.4f}, rerank ${rerank:.4f}, judge ${judge:.4f}"
+    if model is None:
+        return (
+            f"Cost per 1000: usage missing on {missing} model run(s), no cost reported. "
+            f"{parts}. as of {config.PRICE_AS_OF}."
+        )
+    total = model + embeddings + rerank + judge
+    return f"Cost per 1000: ${total:.4f} as of {config.PRICE_AS_OF}. model ${model:.4f}, {parts}."
 
 
 def merge_production_section(existing: str, production: str) -> str:
@@ -47,48 +95,3 @@ def merge_production_section(existing: str, production: str) -> str:
         return existing.rstrip() + "\n\n" + production
     prefix = existing[:idx].rstrip()
     return prefix + "\n\n" + production
-
-
-def percentile(values: list[int], pct: float) -> int | None:
-    """Nearest-rank percentile. None for an empty list."""
-    if not values:
-        return None
-    ordered = sorted(values)
-    return ordered[max(0, math.ceil(pct / 100 * len(ordered)) - 1)]
-
-
-def latency_table(rows: list[dict]) -> str:
-    """The cold request on its own row, then hit and miss percentiles over the other rows."""
-    lines = ["| cold | question | ms |", "| --- | --- | --- |"]
-    lines.extend(f"| cold | {row['question']} | {row['ms']} |" for row in rows if row["cold"])
-    warm = [row for row in rows if not row["cold"]]
-    hit = [int(row["ms"]) for row in warm if row["cached"]]
-    miss = [int(row["ms"]) for row in warm if not row["cached"]]
-
-    def cell(values: list[int], pct: float) -> str:
-        value = percentile(values, pct)
-        return "n/a" if value is None else str(value)
-
-    lines.extend(
-        [
-            "",
-            "| hit p50 | hit p99 | miss p50 | miss p99 |",
-            "| --- | --- | --- | --- |",
-            f"| {cell(hit, 50)} | {cell(hit, 99)} | {cell(miss, 50)} | {cell(miss, 99)} |",
-        ]
-    )
-    return "\n".join(lines)
-
-
-def cost_table(*, chat_usd: float, price_date: str) -> str:
-    """Cost per 1000 requests by component. Zero components stay in the table, labelled zero."""
-    parts = (
-        ("chat model", chat_usd),
-        ("query embeddings", EMBED_USD_PER_1000),
-        ("rerank", RERANK_USD_PER_1000),
-        ("judge", JUDGE_USD_PER_1000),
-    )
-    lines = [f"Cost per 1000 requests, prices checked {price_date}.", "", "| component | USD |", "| --- | --- |"]
-    lines.extend(f"| {name} | ${usd:.4f}{' (zero)' if usd == 0 else ''} |" for name, usd in parts)
-    lines.append(f"| total | ${sum(usd for _, usd in parts):.4f} |")
-    return "\n".join(lines)

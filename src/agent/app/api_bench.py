@@ -6,6 +6,7 @@ cold start and stays out of the main table. Writes `runs/<tag>/rows.json` and
 """
 
 import json
+import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,9 +16,9 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.adapters.llm_litellm import usd_cost
 from src.agent.app.api import create_app, get_llm
-from src.agent.app.api_bench_report import cache_section, cost_table, latency_table, merge_production_section, percentile
-from src.agent.app.config import PRICE_AS_OF, PRICE_IN, PRICE_OUT
-from src.agent.domain.trace import StepRecord, Trace
+from src.agent.app.api_bench_report import cache_section, cost_section, hit_miss_section, merge_production_section
+from src.agent.app.config import PRICE_IN, PRICE_OUT
+from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
 
 QUESTIONS = (
     "What is the asking price?",
@@ -49,7 +50,10 @@ def default_tag() -> str:
 
 
 class _Calls:
-    """Counts model calls and keeps the usage each reply reported."""
+    """Counts model calls and keeps the usage each reply reported.
+
+    `ttft_ms` is the first content delta on `astream`, same definition as the loop.
+    """
 
     def __init__(self, inner) -> None:
         self._inner = inner
@@ -64,9 +68,15 @@ class _Calls:
     async def _astream(self, messages, specs):
         started = time.perf_counter()
         async for item in self._inner.astream(messages, specs):
-            if isinstance(item, str) and self.ttft_ms is None:
-                self.ttft_ms = int((time.perf_counter() - started) * 1000)
+            if isinstance(item, str):
+                if self.ttft_ms is None:
+                    self.ttft_ms = int((time.perf_counter() - started) * 1000)
+            else:
+                self.calls += 1
+                self.tokens_in += getattr(item, "tokens_in", 0)
+                self.tokens_out += getattr(item, "tokens_out", 0)
             yield item
+        self.model_ms += int((time.perf_counter() - started) * 1000)
 
     async def achat(self, messages, specs):
         self.calls += 1
@@ -88,51 +98,80 @@ def run_api_bench(
     repo_report: Path | None = None,
     repeat: int = 1,
 ) -> None:
-    """Ask each question `repeat` times with the cache cold (flushed before each run), then warm."""
+    """Ask each question with the cache cold, then again with it warm.
+
+    `repeat` runs the question set that many times in each mode. The first
+    request is the cold row and stays out of the hit and miss percentiles.
+    """
+    if repeat < 1:
+        raise ValueError("repeat must be at least 1")
     app = create_app(
         environ={
             "REDIS_URL": "redis://127.0.0.1:6379/0",
             "API_KEY_BUDGET_USD": "10",
-            "API_RATE_LIMIT": "60",
+            "API_RATE_LIMIT": str(max(60, len(questions) * 2 * repeat + 5)),
             "API_RATE_WINDOW_SECONDS": "60",
         }
     )
     counter = _Calls(llm)
     app.dependency_overrides[get_llm] = lambda: counter
     rows: list[dict] = []
-    with TestClient(app) as client:
-        assert client.portal is not None
-        client.portal.call(load_keys, app.state.redis, ["bench"])
-        headers = {"Authorization": "Bearer bench"}
-        passes = [(label, run) for label in ("off", "on") for run in range(1, repeat + 1)]
-        for label, run in passes:
-            if label == "off" and run > 1:
-                client.portal.call(app.state.redis.flushall)
-                client.portal.call(load_keys, app.state.redis, ["bench"])
-            for index, question in enumerate(questions):
-                before = counter.calls
-                tokens_before = (counter.tokens_in, counter.tokens_out)
-                model_before = counter.model_ms
-                counter.ttft_ms = None
-                started = time.perf_counter()
-                response = client.post("/ask", json={"question": question}, headers=headers)
-                rows.append(
-                    {
-                        "pass": label,
-                        "run": run,
-                        "question": question,
-                        "ms": int((time.perf_counter() - started) * 1000),
-                        "cold": label == "off" and run == 1 and index == 0,
-                        "cached": counter.calls == before,
-                        "model_calls": counter.calls - before,
-                        "tokens_in": counter.tokens_in - tokens_before[0],
-                        "tokens_out": counter.tokens_out - tokens_before[1],
-                        "model_ms": (counter.model_ms - model_before) if counter.calls > before else None,
-                        "ttft_ms": counter.ttft_ms,
-                        "stop": response.json().get("stop"),
-                        "status": response.status_code,
-                    }
-                )
+    captured: list[Trace] = []
+    from src.agent.app.http.endpoints import ask as ask_endpoint
+
+    original_log = ask_endpoint.log_request
+
+    def _spy(trace: Trace, **kwargs):
+        captured.append(trace)
+        return original_log(trace, **kwargs)
+
+    ask_endpoint.log_request = _spy
+    try:
+        with TestClient(app) as client:
+            assert client.portal is not None
+            client.portal.call(load_keys, app.state.redis, ["bench"])
+            headers = {"Authorization": "Bearer bench"}
+            for label in ("off", "on"):
+                for rep in range(repeat):
+                    if label == "off" and rep:
+                        client.portal.call(_clear_response_cache, app.state.redis)
+                    for index, question in enumerate(questions):
+                        before = counter.calls
+                        tokens_before = (counter.tokens_in, counter.tokens_out)
+                        model_before = counter.model_ms
+                        seen = len(captured)
+                        counter.ttft_ms = None
+                        started = time.perf_counter()
+                        response = client.post("/ask", json={"question": question}, headers=headers)
+                        logged = captured[-1] if len(captured) > seen else None
+                        model_ms = None if counter.calls == before else counter.model_ms - model_before
+                        tool_stages: list[dict] = []
+                        ttft_ms = counter.ttft_ms
+                        if logged is not None and counter.calls > before:
+                            traced_model, traced_ttft, tool_stages = _logged_stages(logged)
+                            if traced_model is not None:
+                                model_ms = traced_model
+                            if ttft_ms is None:
+                                ttft_ms = traced_ttft
+                        rows.append(
+                            {
+                                "pass": label,
+                                "question": question,
+                                "ms": int((time.perf_counter() - started) * 1000),
+                                "cold": label == "off" and rep == 0 and index == 0,
+                                "cached": counter.calls == before,
+                                "model_calls": counter.calls - before,
+                                "tokens_in": counter.tokens_in - tokens_before[0],
+                                "tokens_out": counter.tokens_out - tokens_before[1],
+                                "model_ms": model_ms,
+                                "ttft_ms": ttft_ms,
+                                "tool_stages": tool_stages,
+                                "stop": response.json().get("stop"),
+                                "status": response.status_code,
+                            }
+                        )
+    finally:
+        ask_endpoint.log_request = original_log
     run_dir = runs_dir / tag
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
@@ -148,10 +187,18 @@ def run_api_bench(
         f"| {row['pass']} | {row['question']} | {row['ms']} |" for row in rows if not row["cold"]
     )
     kept = [_row_trace(row) for row in rows if not row["cold"]]
-    summary = summarize(kept)
-    lines.extend(["", latency_table(rows), "", format_summary(summary)])
-    if summary["cost_per_1000"] is not None:
-        lines.extend(["", cost_table(chat_usd=summary["cost_per_1000"], price_date=PRICE_AS_OF)])
+    lines.extend(["", format_summary(summarize(kept))])
+    cold_ms = next((int(row["ms"]) for row in rows if row["cold"]), 0)
+    miss_ms = [int(row["ms"]) for row in rows if not row["cold"] and not row["cached"]]
+    hit_ms = [int(row["ms"]) for row in rows if not row["cold"] and row["cached"]]
+    split = hit_miss_section(
+        cold_ms,
+        _percentile(miss_ms, 50),
+        _percentile(miss_ms, 99),
+        _percentile(hit_ms, 50),
+        _percentile(hit_ms, 99),
+    )
+    lines.extend(["", split])
     off = [float(row["ms"]) for row in rows if row["pass"] == "off" and not row["cold"]]
     on = [float(row["ms"]) for row in rows if row["pass"] == "on"]
     section = ""
@@ -163,15 +210,46 @@ def run_api_bench(
     (out / "REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if section and repo_report is not None:
         prior = repo_report.read_text(encoding="utf-8") if repo_report.is_file() else ""
-        repo_report.write_text(merge_production_section(prior, section), encoding="utf-8")
+        repo_report.write_text(merge_production_section(prior, section + "\n" + split), encoding="utf-8")
+
+
+async def _clear_response_cache(redis) -> None:
+    """Drop cached answers so another cache-off pass measures misses again."""
+    keys = [key async for key in redis.scan_iter(match="resp:*")]
+    if keys:
+        await redis.delete(*keys)
+
+
+def _logged_stages(trace: Trace) -> tuple[int | None, int | None, list[dict]]:
+    """Model total, TTFT, and tool timings copied off the trace the ask handler logged."""
+    model = [step.ms for step in trace.steps if step.kind == "model" and step.ms is not None]
+    tools = [
+        {"name": call.name, "ms": call.ms, "search_ms": call.search_ms, "rerank_ms": call.rerank_ms}
+        for call in trace.tool_calls
+    ]
+    return (sum(model) if model else None, trace.ttft_ms, tools)
 
 
 def _row_trace(row: dict) -> Trace:
-    """A trace with the usage the model reported. Each model call adds one model step."""
+    """A trace with the usage and stage timings the run recorded."""
     calls = row.get("model_calls", 0)
+    model_ms = row.get("model_ms")
     steps = [
-        StepRecord(index=i + 1, kind="model", name="llm", ms=row.get("model_ms") if i == 0 else None)
+        StepRecord(index=i + 1, kind="model", name="llm", ms=model_ms if i == 0 else None)
         for i in range(calls)
+    ]
+    tool_calls = [
+        ToolCallRecord(
+            step=index,
+            name=str(call.get("name") or "tool"),
+            args={},
+            status="ok",
+            ms=int(call.get("ms") or 0),
+            result="",
+            search_ms=call.get("search_ms"),
+            rerank_ms=call.get("rerank_ms"),
+        )
+        for index, call in enumerate(row.get("tool_stages") or [], start=1)
     ]
     return Trace(
         question=row["question"],
@@ -179,10 +257,19 @@ def _row_trace(row: dict) -> Trace:
         stop=row.get("stop") or "answer",
         seconds=row["ms"] / 1000,
         steps=steps,
+        tool_calls=tool_calls,
         tokens_in=row.get("tokens_in", 0),
         tokens_out=row.get("tokens_out", 0),
         ttft_ms=row.get("ttft_ms"),
     )
+
+
+def _percentile(values: list[int], pct: float) -> int | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = math.ceil(pct / 100 * len(ordered)) - 1
+    return ordered[max(0, index)]
 
 
 def summarize(traces: list[Trace]) -> dict:
@@ -192,24 +279,30 @@ def summarize(traces: list[Trace]) -> dict:
     model = [step.ms for trace in traces for step in trace.steps if step.kind == "model" and step.ms is not None]
     search = [call.search_ms for trace in traces for call in trace.tool_calls if call.search_ms is not None]
     rerank = [call.rerank_ms for trace in traces for call in trace.tool_calls if call.rerank_ms is not None]
+    # shortcut: search_ms/rerank_ms are only present when the trace stored them, copy them in the loop when a live stage split is required
+    tool = [
+        max(0, call.ms - (call.search_ms or 0) - (call.rerank_ms or 0))
+        for trace in traces
+        for call in trace.tool_calls
+    ]
     missing = sum(
         1
         for trace in traces
         if any(step.kind == "model" for step in trace.steps) and trace.tokens_in + trace.tokens_out == 0
     )
-    tool = [
-        call.ms - (call.search_ms or 0) - (call.rerank_ms or 0)
-        for trace in traces
-        for call in trace.tool_calls
-    ]
     spent = sum(usd_cost(trace.tokens_in, trace.tokens_out, PRICE_IN, PRICE_OUT) for trace in traces)
     return {
-        "e2e_p50": percentile(e2e, 50),
-        "e2e_p99": percentile(e2e, 99),
-        "ttft_p50": percentile(ttft, 50),
-        "ttft_p99": percentile(ttft, 99),
+        "e2e_p50": _percentile(e2e, 50),
+        "e2e_p99": _percentile(e2e, 99),
+        "ttft_p50": _percentile(ttft, 50),
+        "ttft_p99": _percentile(ttft, 99),
+        "stages": {
+            "model": _percentile(model, 50),
+            "search": _percentile(search, 50),
+            "rerank": _percentile(rerank, 50),
+        },
         "stage_rows": [
-            (name, percentile(values, 50) or 0)
+            (name, _percentile(values, 50) or 0)
             for name, values in (("search", search), ("rerank", rerank), ("model", model), ("tool", tool))
         ],
         "usage_missing": missing,
@@ -219,24 +312,23 @@ def summarize(traces: list[Trace]) -> dict:
 
 
 def format_summary(summary: dict) -> str:
-    """One report paragraph. Components other than chat are in `cost_table`."""
+    """One report paragraph. Each cost component is labelled, including zeros."""
     if summary["ttft_p50"] is None:
         ttft = "TTFT n/a. "
     else:
         ttft = f"TTFT p50 {summary['ttft_p50']} ms, p99 {summary['ttft_p99']} ms. "
-    if summary["cost_per_1000"] is None:
-        cost = f"Cost per 1000: usage missing on {summary['usage_missing']} model run(s), no cost reported. "
-    else:
-        cost = (
-            f"Cost per 1000: ${summary['cost_per_1000']:.4f} "
-            f"at ${PRICE_IN}/${PRICE_OUT} per million tokens as of {PRICE_AS_OF}. "
-        )
+    # shortcut: embed, rerank, and judge spend are not on the trace, pass measured USD when a run records it
+    cost = cost_section(
+        model=summary["cost_per_1000"],
+        embeddings=0.0,
+        rerank=0.0,
+        judge=0.0,
+        missing=summary["usage_missing"],
+    )
+    stages = ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
     return (
         f"e2e p50 {summary['e2e_p50']} ms, p99 {summary['e2e_p99']} ms; "
         + ttft
-        + "Stages p50 ms: "
-        + ", ".join(f"{name} {ms}" for name, ms in summary["stage_rows"])
-        + ". "
+        + f"Stages p50 ms: {stages}. "
         + cost
-        .rstrip()
     )
