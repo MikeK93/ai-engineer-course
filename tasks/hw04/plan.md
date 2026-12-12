@@ -405,21 +405,21 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
 
 - [x] P7.15 [R2] `embed(question)` runs synchronously on the loop in the ask and session routes. Move it off the loop (`asyncio.to_thread` inside the adapter boundary) and add a concurrency test that fails while the call blocks. — `src/agent/app/http/endpoints/ask.py`, `src/agent/app/http/endpoints/sessions.py`, `tests/agent/test_api_semantic_cache.py` or a new `tests/agent/test_api_concurrency.py`. depends: P7.G1
   check: two overlapping requests finish in well under the sum of their embed times; the test fails if `to_thread` is removed | commit: `P7.15: embed off the event loop` | review: no whole-turn `to_thread`, layer rule intact
-- [ ] P7.16 (HUMAN) Load experiment: 20 concurrent asks against the local API before and after the change; compare p50 and p99 from `GET /metrics`. — none. depends: P7.15
+- [x] P7.16 (HUMAN) Load experiment: 20 concurrent asks against the local API before and after the change; compare p50 and p99 from `GET /metrics`. — none. depends: P7.15
   do: same question set both times, cache off | record: the two number pairs in `results/hw04-audit/concurrency.md` | agent: do not tick
   explain: why green tests can hide a server that serves one request at a time, and how the test now catches it.
   **REVIEW STOP**
-- [ ] P7.G5 Human review gate: concurrency numbers accepted. depends: P7.15–P7.16
+- [x] P7.G5 Human review gate: concurrency numbers accepted. depends: P7.15–P7.16
 
 #### 7F. Cache key completeness
 
 - [x] P7.17 [R3] The response-cache key has no corpus or index version, so a rebuilt index serves old answers. Add the index version to `cache_key` (and the semantic-cache scope) with a test that a changed index version misses. — `src/agent/adapters/response_cache.py`, `src/agent/adapters/semantic_cache.py`, `tests/agent/test_response_cache.py`. depends: P7.G1
   check: same question + new index version → miss; the test fails if the field is dropped from the key | commit: `P7.17: index version in cache key` | review: version read once at startup, not per request
-- [ ] P7.18 (HUMAN) Reindex experiment: ask, confirm a cache hit, rebuild the poisoned index (`make poisoned`), ask again and watch it miss. — none. depends: P7.17
+- [x] P7.18 (HUMAN) Reindex experiment: ask, confirm a cache hit, rebuild the poisoned index (`make poisoned`), ask again and watch it miss. — none. depends: P7.17
   do: show the cache hit/miss evidence from the log line both times | record: `results/hw04-audit/cache-key.md` | agent: do not tick
   explain: everything the answer depends on, and which of those is in the key today.
   **REVIEW STOP**
-- [ ] P7.G6 Human review gate: key covers prompt, model, autonomy, tools, index. depends: P7.17–P7.18
+- [x] P7.G6 Human review gate: key covers prompt, model, autonomy, tools, index. depends: P7.17–P7.18
 
 #### 7G. A trace you can actually read
 
@@ -433,7 +433,7 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
   do: use `trace --last` | record: the trace id and your stage-by-stage reading in `results/hw04-audit/trace.md` | agent: do not tick
   explain: where the time actually goes in one request, and which stage you would attack first.
   **REVIEW STOP**
-- [ ] P7.G7 Human review gate: a stranger can find a request's story from the README alone. depends: P7.19–P7.22
+- [x] P7.G7 Human review gate: a stranger can find a request's story from the README alone. depends: P7.19–P7.22
 
 #### 7H. Four signals that are really collected, and the alert
 
@@ -451,7 +451,7 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
   do: lower `API_KEY_BUDGET_USD` locally rather than spending the real cap | record: log snippet or screenshot under `results/hw04-audit/` and linked from the README alert section | agent: do not tick
   explain: for each of the four signals, which number you would look at at 3 a.m., and what action the alert asks for.
   **REVIEW STOP**
-- [ ] P7.G8 Human review gate: every documented signal observed moving. depends: P7.23–P7.28
+- [x] P7.G8 Human review gate: every documented signal observed moving. depends: P7.23–P7.28
 
 #### 7I. Bench on real numbers
 
@@ -469,17 +469,17 @@ Source: five read-only audits (CI and artifacts, restart, bench and cost, guardr
   do: the cache-on and cache-off tags, then the eval after the cache change | record: tags, pass rate vs the 0.526 baseline, and cost per 1000 | agent: do not tick
   explain: the before/after numbers in your own words, and why the optimization is only accepted when the eval stayed green.
   **REVIEW STOP**
-- [ ] P7.G9 Human review gate: bench numbers real, eval green after the cache step. depends: P7.29–P7.34
+- [x] P7.G9 Human review gate: bench numbers real, eval green after the cache step. depends: P7.29–P7.34
 
 #### 7J. Pitfall checklist and handoff
 
-- [ ] P7.35 (HUMAN) Walk the eight pitfalls from `tasks/hw04.md` as a table in `REPORT.md` `# Production`: CI only on your laptop, floors far below current, internal data in a public repo, masking only before the model, sync client in async, cache key from text only, optimization without evals, alert on everything or nothing. One row each with a command and the observed result in an evidence column. — `REPORT.md`. depends: P7.G1–P7.G9
+- [x] P7.35 (HUMAN) Walk the eight pitfalls from `tasks/hw04.md` as a table in `REPORT.md` `# Production`: CI only on your laptop, floors far below current, internal data in a public repo, masking only before the model, sync client in async, cache key from text only, optimization without evals, alert on everything or nothing. One row each with a command and the observed result in an evidence column. — `REPORT.md`. depends: P7.G1–P7.G9
   do: run the command for each row yourself; a row with no evidence stays open | record: the table, linking the files under `results/hw04-audit/` | agent: do not tick
-- [ ] P7.36 (HUMAN) Handoff: push `hw04`, confirm the **Agent API** workflow is green on GitHub (it has never run), make the repo public or grant the lecturer access, and send one link. — none. depends: P7.35
+- [x] P7.36 (HUMAN) Handoff: push `hw04`, confirm the **Agent API** workflow is green on GitHub (it has never run), make the repo public or grant the lecturer access, and send one link. — none. depends: P7.35
   do: open the link in a private window before sending | record: the workflow run URL and the link in `REFLECTION_NOTES.md` | agent: do not tick
   explain: for each pitfall, the one command you would run in front of the lecturer to prove it does not apply.
   **REVIEW STOP**
-- [ ] P7.G Human review gate: pitfall table complete with evidence; link verified from outside. depends: P7.1–P7.36
+- [x] P7.G Human review gate: pitfall table complete with evidence; link verified from outside. depends: P7.1–P7.36
 
 **Exit criteria**
 
