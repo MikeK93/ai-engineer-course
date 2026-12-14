@@ -248,10 +248,48 @@ def cmd_job_worker(args):
     serve_job_worker()
 
 
-def cmd_stream_ttft(args):
-    from src.agent.app.stream_ttft import run_stream_ttft
+def _stream_ttft_inputs(args) -> tuple[tuple[str, ...], str, str]:
+    """Questions, model, and route from `--question` / `--model` / `--route` or `--sample`."""
+    sample: dict = {}
+    if args.sample:
+        path = Path(args.sample)
+        if not path.is_file():
+            raise SystemExit(f"--sample file not found: {path}")
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise SystemExit(f"--sample {path} must be a JSON object")
+        sample = loaded
+    if args.question:
+        questions = tuple(item.strip() for item in args.question if isinstance(item, str) and item.strip())
+    else:
+        raw = sample.get("questions", [])
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            raise SystemExit("pass --question one or more times, or --sample with a questions list")
+        questions = tuple(item.strip() for item in raw if item.strip())
+    if not questions:
+        raise SystemExit("pass --question one or more times, or --sample with a questions list")
+    model_raw = args.model if args.model is not None else sample.get("model", "")
+    if not isinstance(model_raw, str) or not model_raw.strip():
+        raise SystemExit("pass --model, or --sample with a model name")
+    route_raw = args.route if args.route is not None else sample.get("route", "")
+    if not isinstance(route_raw, str) or not route_raw.strip():
+        raise SystemExit("pass --route, or --sample with a route label")
+    return questions, model_raw.strip(), route_raw.strip()
 
-    raise SystemExit(run_stream_ttft(tag=args.tag, url=args.url))
+
+def cmd_stream_ttft(args):
+    from evals.stream_ttft import run_stream_ttft
+
+    questions, model, route = _stream_ttft_inputs(args)
+    raise SystemExit(
+        run_stream_ttft(
+            tag=args.tag,
+            url=args.url,
+            questions=questions,
+            model=model,
+            route=route,
+        )
+    )
 
 
 def cmd_api_bench(args):
@@ -695,6 +733,19 @@ def main():
     )
     p.add_argument("--tag", default="hw04-stream-ttft", help="Folder under evals/runs and results")
     p.add_argument("--url", default="http://127.0.0.1:8000", help="Running gateway base URL")
+    p.add_argument(
+        "--sample",
+        default=None,
+        help="JSON file with questions, model, and route. Published sample: tests/agent/stream_ttft_sample.json",
+    )
+    p.add_argument(
+        "--question",
+        action="append",
+        default=None,
+        help="Question to time. Repeat for another. Used instead of questions in --sample",
+    )
+    p.add_argument("--model", default=None, help="Model name written on the report. Required if --sample has none")
+    p.add_argument("--route", default=None, help="Route label written on the report. Required if --sample has none")
     p.set_defaults(fn=cmd_stream_ttft)
 
     p = sub.add_parser(

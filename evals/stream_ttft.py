@@ -1,8 +1,9 @@
 """Client timings for live `POST /ask/stream`.
 
-Public API: `QUESTIONS`, `parse_frame`, `observe`, `live_ttft_ms`, `provider_ttft_ms`,
+Public API: `parse_frame`, `observe`, `live_ttft_ms`, `provider_ttft_ms`,
 `format_report`, `run_stream_ttft`.
 
+The caller supplies the questions, the model name, and the route label.
 Gateway TTFT is the client clock from the HTTP request to the first `draft_delta`.
 First tool progress is the same clock to the first `tool_start`. A cache hit is one
 `done` with `cached: true` and no `draft_delta`; it is not a TTFT sample.
@@ -20,14 +21,6 @@ import time
 from pathlib import Path
 
 import httpx
-
-QUESTIONS = (
-    "What monthly lease rate does the industrial brochure state as Lease Rate/Mo for the 2,702 SF space?",
-    "What building size in square feet is listed for 5301 E 39th Ave in Denver?",
-    "What lease rate per square foot per month is listed for 600 Coolidge Dr in Folsom?",
-)
-_ROUTE = "POST /ask/stream"
-_DEFAULT_MODEL = "openrouter/openai/gpt-4o-mini"
 
 
 def parse_frame(block: str) -> tuple[str, dict] | None:
@@ -127,7 +120,7 @@ def gateway_log_dir() -> Path:
     raw = os.environ.get("GATEWAY_LOG_DIR", "").strip()
     if raw:
         return Path(raw)
-    return Path(__file__).resolve().parents[3] / "evals" / "runs" / "gateway"
+    return Path(__file__).resolve().parents[1] / "evals" / "runs" / "gateway"
 
 
 def log_sizes(directory: Path) -> dict[str, int]:
@@ -179,7 +172,7 @@ def _cell(value: object) -> str:
     return str(value).replace("|", "\\|")
 
 
-def format_report(*, tag: str, url: str, model: str, rows: list[dict]) -> str:
+def format_report(*, tag: str, url: str, model: str, route: str, rows: list[dict]) -> str:
     """Markdown for one measurement. Live TTFT omits cache hits."""
     ttft = live_ttft_ms(rows)
     tools = _samples(rows, "tool_start_ms")
@@ -188,7 +181,7 @@ def format_report(*, tag: str, url: str, model: str, rows: list[dict]) -> str:
     lines = [
         f"# stream-ttft {tag}",
         "",
-        f"Client timings for live `{_ROUTE}` at `{url}`.",
+        f"Client timings for live `{route}` at `{url}`.",
         f"Model: `{model}`.",
         "",
         "Gateway TTFT is milliseconds from sending the HTTP request to the first client-visible `draft_delta`.",
@@ -343,35 +336,50 @@ def _refuse_existing(tag: str, runs_dir: Path, results_dir: Path) -> None:
         raise SystemExit(f"tag {tag} already has {listed}")
 
 
+def _caller_questions(questions: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(item.strip() for item in questions if item and item.strip())
+
+
 def run_stream_ttft(
     *,
     tag: str,
     url: str,
+    questions: tuple[str, ...],
+    model: str,
+    route: str,
     runs_dir: Path | None = None,
     results_dir: Path | None = None,
-    questions: tuple[str, ...] = QUESTIONS,
     timeout: float = 180.0,
 ) -> int:
-    """Ask `questions`, then repeat the first one. Write the run report. Returns 0 when a live TTFT was observed."""
+    """Ask `questions`, then repeat the first one. Write the run report.
+
+    `model` and `route` are labels from the caller. Returns 0 when a live TTFT was observed.
+    """
     from dotenv import load_dotenv
 
     from src.agent.app.config import load_agent_config
     from src.config import ROOT
 
+    asked = _caller_questions(questions)
+    if not asked:
+        raise SystemExit("no questions")
+    model = model.strip()
+    route = route.strip()
+    if not model:
+        raise SystemExit("model is missing")
+    if not route:
+        raise SystemExit("route is missing")
     load_dotenv(ROOT / ".env")
     token = os.environ.get("API_ADMIN_TOKEN", "").strip()
     if not token or token == "<REPLACE_ME>":
         raise SystemExit("API_ADMIN_TOKEN is missing")
     if load_agent_config().api_key is None:
         raise SystemExit("OPENROUTER_API_KEY is missing")
-    model = load_agent_config().model or _DEFAULT_MODEL
     runs = runs_dir or Path("evals/runs")
     results = results_dir or Path("results")
     _refuse_existing(tag, runs, results)
-    if not questions:
-        raise SystemExit("no questions")
-    plan = [("cold", question) for question in questions]
-    plan.append(("repeat", questions[0]))
+    plan = [("cold", question) for question in asked]
+    plan.append(("repeat", asked[0]))
     log_dir = gateway_log_dir()
     rows = [
         _measure_one(
@@ -384,13 +392,13 @@ def run_stream_ttft(
         )
         for role, question in plan
     ]
-    report = format_report(tag=tag, url=url, model=model, rows=rows)
+    report = format_report(tag=tag, url=url, model=model, route=route, rows=rows)
     run_dir = runs / tag
     run_dir.mkdir(parents=True, exist_ok=True)
     (results / tag).mkdir(parents=True, exist_ok=True)
     (run_dir / "rows.json").write_text(
         json.dumps(
-            {"tag": tag, "route": _ROUTE, "url": url, "model": model, "rows": rows},
+            {"tag": tag, "route": route, "url": url, "model": model, "rows": rows},
             indent=2,
         ),
         encoding="utf-8",

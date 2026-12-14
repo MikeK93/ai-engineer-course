@@ -32,7 +32,7 @@ Written by `python main.py api-bench`. JSON `/ask`, so TTFT is None or n/a.
 
 ### Live stream measurement
 
-New, uncommitted command: `python main.py stream-ttft`.
+New, uncommitted command: `python main.py stream-ttft --sample tests/agent/stream_ttft_sample.json`.
 
 - [results/hw04-stream-ttft-live/REPORT.md](results/hw04-stream-ttft-live/REPORT.md) — the live TTFT report. Median first draft_delta 5015 ms, first tool_start 1352 ms, model first chunk 842 ms. Cache hit excluded. This does not fill older blank TTFT cells.
 - [results/hw04-stream-ttft/REPORT.md](results/hw04-stream-ttft/REPORT.md) — an earlier bad client timing. This is not the live measurement.
