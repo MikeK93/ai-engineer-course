@@ -248,6 +248,12 @@ def cmd_job_worker(args):
     serve_job_worker()
 
 
+def cmd_stream_ttft(args):
+    from src.agent.app.stream_ttft import run_stream_ttft
+
+    raise SystemExit(run_stream_ttft(tag=args.tag, url=args.url))
+
+
 def cmd_api_bench(args):
     from pathlib import Path
 
@@ -682,6 +688,14 @@ def main():
     p.add_argument("--tag", default=None, help="Run tag (default api-bench-<UTC timestamp>)")
     p.add_argument("--repeat", type=int, default=1, help="Run the question set this many times per cache mode")
     p.set_defaults(fn=cmd_api_bench)
+
+    p = sub.add_parser(
+        "stream-ttft",
+        help="Time live POST /ask/stream (client TTFT, first tool_start, logged model first-delta)",
+    )
+    p.add_argument("--tag", default="hw04-stream-ttft", help="Folder under evals/runs and results")
+    p.add_argument("--url", default="http://127.0.0.1:8000", help="Running gateway base URL")
+    p.set_defaults(fn=cmd_stream_ttft)
 
     p = sub.add_parser(
         "agent",

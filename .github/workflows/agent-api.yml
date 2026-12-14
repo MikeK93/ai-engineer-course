@@ -26,4 +26,4 @@ jobs:
 
       # Offline. fakeredis comes from requirements. No model API keys.
       - name: API and architecture
-        run: python -m pytest tests/agent/test_api*.py tests/agent/test_architecture.py -q
+        run: python -m pytest tests/agent/test_api*.py tests/agent/test_stream_ttft.py tests/agent/test_architecture.py -q
