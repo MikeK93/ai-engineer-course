@@ -17,7 +17,7 @@ The admin bearer is `API_ADMIN_TOKEN`. Startup stores only its sha256 in `API_KE
 | Listing batch | `POST /jobs/listing-batch` | user | `{"questions":["..."]}` | 202; `GET /jobs/{job_id}` reaches `done` |
 | Confirm job | `POST /jobs/{job_id}/confirm` | user | `{"allow":true}` or `{"allow":false}` | paused job finishes; the field is `allow` |
 | LLM unavailable | `POST /ask` | user | the model cannot answer | 503 `{"error":"llm unavailable"}` |
-| LLM stream | `POST /ask/stream` | user | the model cannot answer | 503 SSE `event: error`, `stop` `unavailable` |
+| LLM stream | `POST /ask/stream` | user | the model cannot answer | 200, one SSE `event: error`, `stop` `unavailable`, no provider text. Omitted `autonomy` is `read_only`; `confirm` and `auto` are HTTP 422 before the stream |
 | Open session | `POST /sessions` | user | user bearer | 200 `session_id` |
 | Create key | `POST /api-keys` | admin | `Authorization: Bearer <API_ADMIN_TOKEN>` | 200 `id` and `key`; a later `GET /api-keys` does not repeat the raw key |
 | List keys | `GET /api-keys` | admin | admin bearer | 200 ids only; a user bearer is 403 |

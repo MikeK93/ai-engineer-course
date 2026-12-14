@@ -26,7 +26,7 @@ import shlex
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
 from src.agent.adapters.corpus_search import open_index
@@ -44,6 +44,7 @@ from src.agent.core.retry import RetryPolicy
 from src.agent.core.search_defaults import bind_search_defaults
 from src.agent.core.untrusted import wrap_untrusted
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort, MemoryStorePort
+from src.agent.domain.stream import StreamEvent
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits, PendingCall, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
@@ -288,6 +289,7 @@ class AgentSession:
         self._fixed_rag = fixed_rag
         self._loop: AgentLoop | None = None
         self.pending: PendingCall | None = None
+        self.trace: Trace | None = None
 
     def run(self, question: str, session: Session | None = None) -> Trace:
         """One user question. The tool deadline is this call's `max_seconds`."""
@@ -319,6 +321,29 @@ class AgentSession:
             raise RuntimeError("no run to resume")
         return self._sync(await self._loop.aresume(allowed))
 
+    async def astream(
+        self,
+        question: str,
+        session: Session | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """Live progress for one question. The finished `Trace` is `trace`, not an event."""
+        extra: str | None = None
+        if self._fixed_rag is not None:
+            docs = self._fixed_rag(question)
+            extra = f"Documents for the answer:\n{wrap_untrusted(docs)}"
+        self._loop = self._start()
+        self.trace = None
+        self.pending = None
+        try:
+            async for event in self._loop.astream(question, session=session, extra_context=extra):
+                yield event
+        finally:
+            if self._loop.trace is not None:
+                self._sync(self._loop.trace)
+            else:
+                self.pending = self._loop.pending
+                self.trace = None
+
     def export_checkpoint(self):
         """Loop pause snapshot. Raises when there is no run."""
         if self._loop is None:
@@ -333,6 +358,7 @@ class AgentSession:
 
     def _sync(self, trace: Trace) -> Trace:
         self.pending = None if self._loop is None else self._loop.pending
+        self.trace = trace
         return trace
 
     def close(self) -> None:

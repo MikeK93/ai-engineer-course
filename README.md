@@ -516,5 +516,13 @@ Exact **Response Cache** is checked first. A miss then runs a linear scan of sto
 
 `POST /sessions/{session_id}/ask` can hit when the session id and the history fingerprint match; a different session or a longer history misses; jobs and eval stay uncached; exact **Response Cache** still skips sessions.
 
+## Live stream
+
+`POST /ask/stream` and `POST /sessions/{session_id}/ask` stream the live run. Omitted `autonomy` is `read_only`. Explicit `confirm` or `auto` is HTTP 422 before any event. JSON `POST /ask` still defaults to `confirm`.
+
+Events are `draft_delta` (`text`), `draft_clear`, `tool_start` (`id`, `name`), `tool_result` (`id`, `name`, `status`), then one `done` (`stop`, `answer`, `unverified`, `cached`) or `error` (`stop`, `answer`). `done` is the answer and replaces the draft. A cache hit is `done` with `cached: true` and no draft events. `: heartbeat` comments are keepalives. Admission failures and a busy session (`409`, `session busy`) are HTTP responses before the stream. A failure after the stream is open is one SSE `error` and does not include provider text.
+
+Stream cache rows live under `sresp:v1:` and `ssem:v1:`. JSON readers stay on `resp:` and `sem:` and never see the new rows. A legacy string is not treated as a verified stream hit. Only a completed, unflagged answer is stored. Disconnect cancels the run, charges usage (one token per character at `PRICE_IN` / `PRICE_OUT` when the provider sent no usage), and does not write a partial session row or cache record.
+
 Route checks for a human are the table in [`EXCERCISES.md`](EXCERCISES.md).
 

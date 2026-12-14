@@ -1,6 +1,7 @@
-"""Gateway JSON bodies. Public API: `AskRequest`, `AskResponse`, `SessionIn`.
+"""Gateway JSON bodies. Public API: `AskRequest`, `AskResponse`, `SessionIn`, `StreamAskRequest`.
 
 `question` is required. Session fields are optional and named; unknown keys are rejected.
+`AskRequest` is `POST /ask`. `StreamAskRequest` is the two SSE routes.
 """
 
 from typing import Literal
@@ -34,6 +35,16 @@ class AskRequest(BaseModel):
     question: str
     session: SessionIn | None = None
     autonomy: Literal["confirm", "read_only", "auto"] = "confirm"
+
+
+class StreamAskRequest(BaseModel):
+    """SSE question. Omitted autonomy is read_only. `confirm` and `auto` are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str
+    session: SessionIn | None = None
+    autonomy: Literal["read_only"] = "read_only"
 
 
 class AskResponse(BaseModel):

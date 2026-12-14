@@ -11,13 +11,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from src.agent.adapters import semantic_cache
 from src.agent.adapters.key_budget import charge, maybe_alert_key_budget
 from src.agent.adapters.llm_litellm import LlmUnavailable
-from src.agent.adapters.response_cache import cache_key, fetch, store
+from src.agent.adapters.response_cache import cache_key, fetch, fetch_stream, store, store_stream
 from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.config import load_agent_config
+from src.agent.app.http.live import Spend, live_events
 from src.agent.app.http.utils.deps import _admit, _agent, get_llm
 from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question, unavailable
-from src.agent.app.http.utils.sse import _playback, _sse
-from src.agent.app.schemas import AskRequest, AskResponse
+from src.agent.app.http.utils.sse import SSE_HEADERS
+from src.agent.app.schemas import AskRequest, AskResponse, StreamAskRequest
 from src.agent.app.wiring import _latest_prompt
 from src.agent.core.pii_mask import mask_pii
 from src.agent.core.loop import Session
@@ -26,12 +27,12 @@ from src.agent.domain.types import Message
 router = APIRouter()
 
 
-def _stateless(body: AskRequest) -> bool:
+def _stateless(body: AskRequest | StreamAskRequest) -> bool:
     session = body.session
     return session is None or (session.session_id is None and not session.history)
 
 
-def _run_session(body: AskRequest) -> Session | None:
+def _run_session(body: AskRequest | StreamAskRequest) -> Session | None:
     if _stateless(body) or body.session is None:
         return None
     history = [Message(role=turn.role, content=turn.content) for turn in body.session.history]
@@ -120,18 +121,89 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
 
 
 @router.post("/ask/stream")
-async def ask_stream(body: AskRequest, request: Request, llm=Depends(get_llm)):
-    result = await ask(body, request, llm)
-    if isinstance(result, JSONResponse):
-        if result.status_code == 503:
-            async def error_chunks():
-                yield _sse("error", {"stop": "unavailable", "answer": None})
+async def ask_stream(body: StreamAskRequest, request: Request, llm=Depends(get_llm)):
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    question, guardrails_ms, blocked = guarded_question(body.question)
+    if blocked:
+        return blocked_injection(question, guardrails_ms, admitted.context)
+    digest = admitted.digest
+    env = request.app.state.env
+    redis = request.app.state.redis
+    cap = float(env.get("API_KEY_BUDGET_USD", "10"))
+    day = datetime.now(timezone.utc).date().isoformat()
+    agent = _agent(llm, env, request.app.state.mcp, body.autonomy)
+    version = env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
+    model = load_agent_config(env).model
+    fingerprint = ",".join(sorted(agent.tool_names))
+    stateless = _stateless(body)
+    key = None
+    scope = None
+    vector = None
+    cached = None
+    if stateless:
+        key = cache_key(
+            question=question,
+            model=model,
+            prompt_version=version,
+            autonomy=body.autonomy,
+            tool_fingerprint=fingerprint,
+            index_version=request.app.state.index_version,
+        )
+        scope = semantic_cache.scope_key(
+            model=model,
+            prompt_version=version,
+            autonomy=body.autonomy,
+            tool_fingerprint=fingerprint,
+            index_version=request.app.state.index_version,
+        )
+        cached = await fetch_stream(redis, key)
+        embed = getattr(request.app.state, "semantic_embed", None)
+        if cached is None and embed is not None:
+            vector = await asyncio.to_thread(embed, question)
+            cached = await semantic_cache.lookup_stream(
+                redis, scope, vector, min_cosine=semantic_cache.min_cosine(env)
+            )
+    spend = Spend(admitted.context)
+    prices = load_agent_config(env)
 
-            return StreamingResponse(error_chunks(), media_type="text/event-stream", status_code=503)
-        return result
+    async def bill(usd: float) -> None:
+        budget = await charge(redis, digest, usd, cap_usd=cap, day=day)
+        spend.admit = AdmitContext(
+            admitted.context.rate_limit_remaining,
+            budget.spent_usd if budget.spent_usd is not None else admitted.context.budget_spent_usd,
+            cap,
+        )
+        maybe_alert_key_budget(
+            spent_usd=spend.admit.budget_spent_usd,
+            cap_usd=cap,
+            trace_id=uuid.uuid4().hex,
+        )
 
-    async def chunks():
-        for line in _playback(result.stop, result.answer):
-            yield line
+    async def remember(answer: str) -> None:
+        masked = mask_pii(answer)
+        ttl = int(env.get("RESPONSE_CACHE_TTL_SECONDS", "86400"))
+        if key is not None:
+            await store_stream(redis, key, masked, ttl=ttl, error=False, unverified=False)
+        if scope is not None and vector is not None:
+            await semantic_cache.remember_stream(
+                redis, scope, vector, masked, ttl=ttl, error=False, unverified=False
+            )
 
-    return StreamingResponse(chunks(), media_type="text/event-stream")
+    return StreamingResponse(
+        live_events(
+            agent,
+            question,
+            _run_session(body),
+            guardrails_ms=guardrails_ms,
+            spend=spend,
+            cached_answer=cached,
+            remember=remember if stateless else None,
+            bill=bill,
+            price_in=prices.price_in,
+            price_out=prices.price_out,
+        ),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
+    )

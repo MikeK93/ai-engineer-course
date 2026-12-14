@@ -70,7 +70,19 @@ The combination of private data, untrusted content, and an outbound channel. The
 What the **Gateway** or LLM adapter does when the primary model provider times out or returns 5xx: switch provider/model or degrade honestly, without a bare 500.
 
 **TTFT**:
-Time to first token on a streaming response. Separate from end-to-end latency.
+Time from a **Gateway** request to the first live **Draft Answer** fragment received by the client. Distinct from time to first **Turn Progress**, model-side first-delta latency, and end-to-end latency.
+
+**Draft Answer**:
+Provisional answer text visible during a live turn. A later tool call or citation check may invalidate it; it is not part of committed **Session** history.
+
+**Final Answer**:
+The committed answer at the end of a successful turn. It can still be **Unverified**.
+
+**Unverified**:
+A **Final Answer** the citation critic still flags after its retry. This is a citation outcome, not a lifecycle state like **Draft Answer**.
+
+**Turn Progress**:
+A client-visible update about work in flight, such as a tool starting or finishing. It is not answer text.
 
 **Golden Signals**:
 The four ops metrics the **Gateway** exposes: latency, traffic, errors, and saturation (limits, queue, **Key Budget** used).

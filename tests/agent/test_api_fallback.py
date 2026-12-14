@@ -1,13 +1,16 @@
 """Gateway maps LLM outage to 503 JSON or SSE error."""
 
 import json
+from datetime import datetime, timezone
 
 import fakeredis
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
 from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.app.api import create_app, get_llm
+from src.agent.app.config import PRICE_IN, PRICE_OUT
+from src.agent.app.http.utils.abort_cost import abort_usd
 from src.agent.domain.types import LlmReply
 
 
@@ -18,7 +21,11 @@ class _OkLLM:
 
 class _FailLLM:
     async def achat(self, messages, specs) -> LlmReply:
-        raise LlmUnavailable("down")
+        raise LlmUnavailable("provider secret down")
+
+    async def astream(self, messages, specs):
+        raise LlmUnavailable("provider secret down")
+        yield ""
 
 
 def _events(body: str) -> list[tuple[str, dict]]:
@@ -63,9 +70,17 @@ def test_stream_returns_sse_error_on_llm_unavailable(monkeypatch):
             json={"question": "What is NOI?"},
             headers=headers,
         )
-    assert response.status_code == 503
-    events = _events(response.text)
-    assert events == [("error", {"stop": "unavailable", "answer": None})]
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        events = _events(response.text)
+        assert events == [("error", {"stop": "unavailable", "answer": None})]
+        assert "provider secret" not in response.text
+        assert client.portal.call(redis.keys, "sresp:v1:*") == []
+        assert client.portal.call(redis.keys, "ssem:v1:*") == []
+        day = datetime.now(timezone.utc).date().isoformat()
+        spent = float(client.portal.call(redis.get, f"budget:{key_hash('secret')}:{day}"))
+        question = "What is NOI?"
+        assert abs(spent - abort_usd(question, "", price_in=PRICE_IN, price_out=PRICE_OUT)) < 1e-12
 
 
 def test_cached_answer_skips_llm_when_primary_would_fail(monkeypatch):

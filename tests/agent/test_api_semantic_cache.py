@@ -18,6 +18,12 @@ class FakeLLM:
         self.calls += 1
         return LlmReply(content="The price is 2.", tokens_in=1, tokens_out=1)
 
+    async def astream(self, messages, specs):
+        reply = await self.achat(messages, specs)
+        if reply.content:
+            yield reply.content
+        yield reply
+
 
 class Embed:
     def __init__(self) -> None:
@@ -148,6 +154,8 @@ def test_session_paraphrase_is_scoped_to_that_history(tmp_path, monkeypatch):
         assert embed.calls == 1
         paraphrase = ask(first_id, "How much is the price?")
         assert _done_answer(paraphrase) == "The price is 2."
+        assert "event: draft_delta" not in paraphrase.text
+        assert '"cached": true' in paraphrase.text
         assert fake.calls == 1
         assert charges["n"] == 1
         other = ask(other_id, "How much is the price?")

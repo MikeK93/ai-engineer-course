@@ -15,6 +15,12 @@ class FakeLLM:
     async def achat(self, messages, specs) -> LlmReply:
         return LlmReply(content="answer", tokens_in=1, tokens_out=1)
 
+    async def astream(self, messages, specs):
+        reply = await self.achat(messages, specs)
+        if reply.content:
+            yield reply.content
+        yield reply
+
 
 def _app(tmp_path, monkeypatch, name: str):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
