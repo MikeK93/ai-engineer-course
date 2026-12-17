@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from src.agent.adapters.job_store import get, update
 from src.agent.adapters.listing_store import DEFAULT_LISTING_DB, SqliteListingStore
 from src.agent.app.http.utils.deps import _agent, _guard_question
-from src.agent.core.listings import extract_listings
+from src.agent.core.listings import corpus_listing, extract_listings, missing_place
 from src.agent.domain.checkpoint import LoopCheckpoint
 from src.agent.domain.listing import Listing
 from src.corpus_mcp.index_backend import OcrRequired, ingest_file, ocr_and_index
@@ -227,6 +227,48 @@ def _save_listings(store, source, body: str) -> None:
         )
 
 
+def _save_one(store, source, draft: dict) -> str:
+    listing_id = uuid.uuid4().hex
+    store.save_listing(
+        Listing(
+            id=listing_id,
+            broker_id=source.broker_id,
+            source_id=source.id,
+            published=False,
+            **draft,
+        )
+    )
+    return listing_id
+
+
+def _owned_source(store, source, existing_doc: str | None):
+    """This account's earlier copy of the corpus document, when one exists."""
+    marker = "upload__"
+    if not existing_doc or not existing_doc.startswith(marker):
+        return None
+    if existing_doc == f"{marker}{source.id}":
+        return None
+    earlier = store.source(existing_doc[len(marker) :])
+    if earlier is None or earlier.broker_id != source.broker_id:
+        return None
+    return earlier
+
+
+def _blank_place(store, listing_ids: list[str]) -> list[str]:
+    if not listing_ids:
+        return []
+    row = store.listing(listing_ids[0])
+    if row is None:
+        return []
+    return missing_place({"address": row.address, "city": row.city})
+
+
+def _listings_from_text(store, source, text: str) -> None:
+    """Card fields in a PDF live in the indexed text. The upload body is the file bytes."""
+    if text.strip() and not _drafts(store, source):
+        _save_listings(store, source, text)
+
+
 def _drafts(store, source) -> list:
     return [row for row in store.for_broker(source.broker_id) if row.source_id == source.id]
 
@@ -242,6 +284,22 @@ def _listings_on_doc(store, source, existing_doc: str | None) -> list:
     if earlier is None or earlier.broker_id != source.broker_id:
         return []
     return [row for row in store.for_broker(source.broker_id) if row.source_id == earlier.id]
+
+
+def _held_by_other(store, source, existing_doc: str | None) -> bool:
+    """Another account already has a listing for this document.
+
+    shortcut: only an upload__ id names that account. A pipeline doc id has no owner; upgrade when listings store the corpus doc id.
+    """
+    marker = "upload__"
+    if not existing_doc or not existing_doc.startswith(marker):
+        return False
+    if existing_doc == f"{marker}{source.id}":
+        return False
+    earlier = store.source(existing_doc[len(marker) :])
+    if earlier is None or earlier.broker_id == source.broker_id:
+        return False
+    return any(row.source_id == earlier.id for row in store.for_broker(earlier.broker_id))
 
 
 def _listings_for_same_body(store, source) -> list:
@@ -282,16 +340,19 @@ def _resolve_duplicate(store, source, existing_doc: str | None, text: str) -> tu
     prior = _listings_on_doc(store, source, existing_doc) or _listings_for_same_body(store, source)
     if prior:
         return [row.id for row in prior], False
+    _listings_from_text(store, source, text)
     drafts = _drafts(store, source)
-    if not drafts and text.strip():
-        _save_listings(store, source, text)
-        drafts = _drafts(store, source)
     same = _listings_for_same_card(store, source, drafts)
     if same:
         return [row.id for row in same], False
     if drafts:
         return [row.id for row in drafts], True
-    return [], False
+    draft = corpus_listing(text)
+    if draft is None:
+        return [], False
+    home = _owned_source(store, source, existing_doc) or source
+    saved = _save_one(store, home, draft)
+    return [saved], home.id == source.id
 
 
 async def _already_stored(
@@ -309,12 +370,18 @@ async def _already_stored(
     be opened. A dropped link's fetched copy is removed.
     """
     listing_ids, keep = _resolve_duplicate(store, source, existing_doc, text)
+    blank = _blank_place(store, listing_ids)
+    other = _held_by_other(store, source, existing_doc)
     snap = {"kind": source.kind, "locator": source.locator}
     if not keep:
         store.delete_source(source.id)
         if document is not None and source.kind == "link":
             document.unlink(missing_ok=True)
     result = {"already_stored": True, "listing_ids": listing_ids}
+    if blank:
+        result["missing"] = blank
+    if other:
+        result["held_by_other"] = True
     await update(
         redis,
         job_id,
@@ -350,7 +417,8 @@ async def _ingest(redis, env, job_id: str, record: dict) -> None:
         source = source.model_copy(update={"body": body})
         store.save_source(source)
     document = _write_document(source, body, raw)
-    _save_listings(store, source, body)
+    if not _drafts(store, source):
+        _save_listings(store, source, body)
     if document is None:
         await update(redis, job_id, status="done", processed=1)
         return
@@ -381,6 +449,7 @@ async def _ingest(redis, env, job_id: str, record: dict) -> None:
     if added == 0:
         await _already_stored(redis, store, job_id, source, document, existing_doc, text)
         return
+    _listings_from_text(store, source, text)
     await update(redis, job_id, status="done", processed=1)
 
 
@@ -434,6 +503,7 @@ async def _ocr(redis, env, job_id: str, record: dict) -> None:
             except KeyError:
                 return
         return
+    _listings_from_text(store, source, text)
     await update(redis, job_id, status="done", processed=1)
     parent = record.get("ingest_job_id")
     if parent:
@@ -453,6 +523,8 @@ async def run_job(redis, env, llm, mcp, job_id: str) -> None:
         return
     if record.get("kind") == "ocr":
         await _ocr(redis, env, job_id, record)
+        return
+    if record.get("status") == "done":
         return
     if record.get("status") == "needs_confirm":
         record = await _resume_paused(redis, env, llm, mcp, job_id, record)

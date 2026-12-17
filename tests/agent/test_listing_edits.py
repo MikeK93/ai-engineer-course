@@ -7,8 +7,10 @@ import pytest
 from src.agent.adapters.listing_store import SqliteListingStore
 from src.agent.core.listings import (
     ListingFrozen,
+    corpus_listing,
     edit_card,
     extract_listings,
+    missing_place,
     publish,
     unpublish,
 )
@@ -100,6 +102,34 @@ def _edit_cycle(store) -> None:
 
 def test_memory_unpublish_reopens_edits_and_delete_source_drops_listings():
     _edit_cycle(MemoryListingStore())
+
+
+def test_corpus_listing_reads_a_head_office_when_labels_are_absent():
+    table = (
+        "|**Date:**|April 11, 2025|\n"
+        "|Head office:|PO Box 39009 RPO James Bay, Victoria, British Columbia V8V 4X8|\n"
+        "Minimum Subscription: First time Subscribers must make a minimum investment of $10,000\n"
+    )
+    split = (
+        "Date:\nApril 11, 2025\n"
+        "Head office:\nPO Box 39009 RPO James Bay, Victoria, British Columbia V8V 4X8\n"
+    )
+    flat = (
+        "Date: April 11, 2025 Head office: PO Box 39009 RPO James Bay, "
+        "Victoria, British Columbia V8V 4X8 Price per security: set by the Trustee."
+    )
+    blank = corpus_listing("Riverside warehouse asking price is 880000 dollars on Dock Street")
+    for text in (table, split, flat):
+        draft = corpus_listing(text)
+        assert draft["address"] == "PO Box 39009 RPO James Bay, Victoria, British Columbia V8V 4X8"
+        assert draft["city"] == "Victoria"
+        assert draft["as_of"] == "April 11, 2025"
+        assert draft["price"] is None
+        assert missing_place(draft) == []
+    assert blank["address"] == "" and blank["city"] == ""
+    assert blank["price"] is None
+    assert missing_place(blank) == ["address", "city"]
+    assert corpus_listing("   ") is None
 
 
 def test_extract_listings_reads_separate_lines_and_one_flattened_line():

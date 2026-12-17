@@ -1,4 +1,4 @@
-"""Listing card edits and source submission. Public API: `ListingFrozen`, `open_owned`, `edit_card`, `publish`, `unpublish`, `accept_submission`, `extract_listings`.
+"""Listing card edits and source submission. Public API: `ListingFrozen`, `open_owned`, `edit_card`, `publish`, `unpublish`, `accept_submission`, `extract_listings`, `corpus_listing`, `missing_place`.
 
 Address, city, and source text are not card fields. Publish freezes the five
 card fields. Unpublish makes them editable again and does not delete the source.
@@ -133,6 +133,100 @@ def extract_listings(text: str) -> list[dict]:
             "as_of": raw.get("as_of") or None,
         }
     ]
+
+
+_PROVINCES = (
+    "Newfoundland and Labrador",
+    "Prince Edward Island",
+    "British Columbia",
+    "Nova Scotia",
+    "New Brunswick",
+    "Saskatchewan",
+    "Manitoba",
+    "Alberta",
+    "Ontario",
+    "Quebec",
+    "Québec",
+    "Nunavut",
+    "Northwest Territories",
+    "Yukon",
+)
+_AS_OF = re.compile(r"^[A-Za-z]+ \d{1,2}, \d{4}$")
+
+
+def corpus_listing(text: str) -> dict | None:
+    """One listing from indexed text. None when `text` is blank.
+
+    Labeled `address:` / `city:` fields win. Otherwise the head-office line is
+    the address, and the city is the place named before a province in that line.
+    Price, NOI, cap rate, and size stay empty unless a labeled field states them.
+    """
+    if not text.strip():
+        return None
+    found = extract_listings(text)
+    if found:
+        return found[0]
+    address = _labeled_value(text, "head office")
+    dated = _labeled_value(text, "date")
+    return {
+        "address": address,
+        "city": _city_before_province(address),
+        "price": None,
+        "noi": None,
+        "cap_rate": None,
+        "size": None,
+        "as_of": dated if _AS_OF.match(dated) else None,
+    }
+
+
+def missing_place(draft: dict) -> list[str]:
+    """Address and city the desk shows, when the text did not state them."""
+    missing = []
+    if not str(draft.get("address") or "").strip():
+        missing.append("address")
+    if not str(draft.get("city") or "").strip():
+        missing.append("city")
+    return missing
+
+
+def _labeled_value(text: str, label: str) -> str:
+    pattern = re.compile(rf"(?i)(?<![\w]){re.escape(label)}\s*:\s*")
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        match = pattern.search(line)
+        if not match:
+            continue
+        value = _plain(line[match.end() :])
+        if value:
+            return value
+        for follow in lines[index + 1 : index + 3]:
+            value = _plain(follow)
+            if value:
+                return value
+    return ""
+
+
+_NEXT_LABEL = re.compile(r"\s+(?=[A-Z][A-Za-z]*(?: [A-Za-z]+){0,5}:)")
+
+
+def _plain(value: str) -> str:
+    value = " ".join(value.replace("*", "").strip().strip("|").split())
+    cut = _NEXT_LABEL.search(value)
+    if cut:
+        value = value[: cut.start()].strip()
+    return value
+
+
+def _city_before_province(address: str) -> str:
+    for province in _PROVINCES:
+        marker = ", " + province
+        at = address.find(marker)
+        if at == -1:
+            continue
+        city = address[:at].split(",")[-1].strip()
+        if city:
+            return city
+    return ""
 
 
 def _number(value: str | None) -> float | None:

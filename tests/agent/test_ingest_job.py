@@ -442,7 +442,7 @@ def _doc_ids(path: Path) -> set[str]:
 
 
 def test_the_same_normalized_text_is_a_noop(tmp_path, monkeypatch):
-    """A second drop of the same text writes no chunks and keeps no source."""
+    """A second drop writes no chunks. It still confirms a listing for this account."""
     phrase = "Riverside warehouse asking price is 880000 dollars on Dock Street"
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     app = _app_for_index(tmp_path, monkeypatch, redis)
@@ -472,7 +472,6 @@ def test_the_same_normalized_text_is_a_noop(tmp_path, monkeypatch):
         second_id = second.json()["source_id"]
         job = client.get(f"/jobs/{second.json()['job_id']}").json()
         assert job["result"]["already_stored"] is True
-        assert job["result"]["listing_ids"] == []
         assert job["source"]["kind"] == "file"
         assert job["source"]["locator"] == "copy.pdf"
         assert job["source"]["viewable"] is True
@@ -489,6 +488,14 @@ def test_the_same_normalized_text_is_a_noop(tmp_path, monkeypatch):
         assert app.state.listing_store.source(second_id) is None
         assert app.state.listing_store.source(first_id) is not None
         broker_id = app.state.listing_store.source(first_id).broker_id
+        ids = job["result"]["listing_ids"]
+        assert len(ids) == 1
+        confirmed = app.state.listing_store.listing(ids[0])
+        assert confirmed.broker_id == broker_id
+        assert confirmed.source_id == first_id
+        assert confirmed.published is False
+        assert (confirmed.address, confirmed.city) == ("", "")
+        assert job["result"]["missing"] == ["address", "city"]
         assert all(
             item.source_id != second_id
             for item in app.state.listing_store.for_broker(broker_id)
@@ -579,26 +586,131 @@ def test_a_duplicate_keeps_this_brokers_listing_when_they_had_none(tmp_path, mon
 
         uploaded = client.post("/sources", json={"filename": "card.pdf", "body": pdf})
         assert uploaded.status_code == 202
-        assert store.source(uploaded.json()["source_id"]) is not None
-        assert [row.id for row in store.for_broker(kept_owner)] == [kept[0].id]
-        copy = client.post("/sources", json={"filename": "card-copy.pdf", "body": pdf})
-        copied = client.get(f"/jobs/{copy.json()['job_id']}").json()
-        assert copied["result"]["already_stored"] is True
-        card_owner = store.source(copy.json()["source_id"])
-        assert card_owner is not None
-        cards = [
-            row
-            for row in store.for_broker(card_owner.broker_id)
-            if row.source_id == copy.json()["source_id"]
-        ]
+        card_source = uploaded.json()["source_id"]
+        assert store.source(card_source) is not None
+        cards = [row for row in store.for_broker(kept_owner) if row.source_id == card_source]
         assert len(cards) == 1
         assert cards[0].published is False
         assert (cards[0].address, cards[0].city, cards[0].price) == ("1 Main St", "Austin", 7.0)
+        assert {row.id for row in store.for_broker(kept_owner)} == {kept[0].id, cards[0].id}
+        copy = client.post("/sources", json={"filename": "card-copy.pdf", "body": pdf})
+        copied = client.get(f"/jobs/{copy.json()['job_id']}").json()
+        assert copied["result"]["already_stored"] is True
         assert copied["result"]["listing_ids"] == [cards[0].id]
+        assert store.source(copy.json()["source_id"]) is None
         third = client.post("/sources", json={"filename": "card-again.pdf", "body": pdf})
         third_job = client.get(f"/jobs/{third.json()['job_id']}").json()
         assert third_job["result"]["listing_ids"] == [cards[0].id]
         assert store.source(third.json()["source_id"]) is None
+
+
+def test_a_new_pdf_keeps_the_listing_from_its_text(tmp_path, monkeypatch):
+    """Card fields live in the text layer. The upload bytes are not the card."""
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    app = _app_for_index(tmp_path, monkeypatch, redis)
+    pdf = base64.b64encode(_pdf_bytes(_CARD, tmp_path / "card.pdf")).decode("ascii")
+
+    with TestClient(app) as client:
+        broker = _sign_in(app, client, "Broker")
+        created = client.post("/sources", json={"filename": "card.pdf", "body": pdf})
+        assert created.status_code == 202
+        source_id = created.json()["source_id"]
+        job = client.get(f"/jobs/{created.json()['job_id']}").json()
+        assert job["status"] == "done", job.get("error")
+        assert not (job.get("result") or {}).get("already_stored")
+        rows = [
+            row
+            for row in app.state.listing_store.for_broker(broker)
+            if row.source_id == source_id
+        ]
+        assert len(rows) == 1
+        assert rows[0].published is False
+        assert (rows[0].address, rows[0].city, rows[0].price) == ("1 Main St", "Austin", 7.0)
+
+
+def test_already_stored_reports_another_accounts_listing(tmp_path, monkeypatch):
+    """The same text does not take a listing another account already holds."""
+    phrase = "Riverside warehouse asking price is 880000 dollars on Dock Street"
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    app = _app_for_index(tmp_path, monkeypatch, redis)
+    pdf = base64.b64encode(_pdf_bytes(phrase, tmp_path / "note.pdf")).decode("ascii")
+
+    with TestClient(app) as client:
+        owner = _sign_in(app, client, "Broker")
+        first = client.post("/sources", json={"filename": "note.pdf", "body": pdf})
+        assert first.status_code == 202
+        source_id = first.json()["source_id"]
+        store = app.state.listing_store
+        store.save_listing(
+            Listing(
+                id="held-1",
+                broker_id=owner,
+                address="9 Pier St",
+                city="Austin",
+                source_id=source_id,
+            )
+        )
+
+        other = _sign_in(app, client, "Admin")
+        second = client.post("/sources", json={"filename": "note-copy.pdf", "body": pdf})
+        assert second.status_code == 202
+        job = client.get(f"/jobs/{second.json()['job_id']}").json()
+        assert job["result"]["already_stored"] is True
+        assert job["result"]["held_by_other"] is True
+        ids = job["result"]["listing_ids"]
+        assert len(ids) == 1 and ids != ["held-1"]
+        own = store.listing(ids[0])
+        assert own.broker_id == other
+        assert (own.address, own.city) == ("", "")
+        assert store.listing("held-1").broker_id == owner
+        assert store.listing("held-1").address == "9 Pier St"
+        assert store.source(source_id) is not None
+
+
+def test_already_stored_keeps_the_head_office_without_reindexing(tmp_path, monkeypatch):
+    """Corpus text names the head office. A second drop does not embed again."""
+    text = (
+        "Date: April 11, 2025\n"
+        "Head office: PO Box 39009 RPO James Bay, Victoria, British Columbia V8V 4X8\n"
+        "Price per security: The price per security is determined by the Trustee.\n"
+    )
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    app = _app_for_index(tmp_path, monkeypatch, redis)
+    pdf = base64.b64encode(_pdf_bytes(text, tmp_path / "om.pdf")).decode("ascii")
+
+    with TestClient(app) as client:
+        broker = _sign_in(app, client, "Admin")
+        first = client.post("/sources", json={"filename": "om.pdf", "body": pdf})
+        assert first.status_code == 202
+        first_id = first.json()["source_id"]
+        chunks = tmp_path / "chunks.jsonl"
+        assert _doc_ids(chunks) == {f"upload__{first_id}"}
+        assert app.state.listing_store.for_broker(broker) == []
+
+        second = client.post("/sources", json={"filename": "om-copy.pdf", "body": pdf})
+        assert second.status_code == 202
+        job = client.get(f"/jobs/{second.json()['job_id']}").json()
+        assert job["result"]["already_stored"] is True
+        assert _doc_ids(chunks) == {f"upload__{first_id}"}
+        ids = job["result"]["listing_ids"]
+        assert len(ids) == 1
+        row = app.state.listing_store.listing(ids[0])
+        assert row.broker_id == broker
+        assert row.published is False
+        assert row.address == "PO Box 39009 RPO James Bay, Victoria, British Columbia V8V 4X8"
+        assert row.city == "Victoria"
+        assert row.as_of == "April 11, 2025"
+        assert row.price is None
+        assert "missing" not in job["result"]
+        published = client.post(f"/desk/listings/{row.id}/publish")
+        assert published.status_code == 200
+        assert published.json()["published"] is True
+
+        third = client.post("/sources", json={"filename": "om-again.pdf", "body": pdf})
+        repeat = client.get(f"/jobs/{third.json()['job_id']}").json()
+        assert repeat["result"]["listing_ids"] == [row.id]
+        assert _doc_ids(chunks) == {f"upload__{first_id}"}
+        assert [item.id for item in app.state.listing_store.for_broker(broker)] == [row.id]
 
 
 def test_changed_text_for_the_same_locator_is_a_new_version(tmp_path, monkeypatch):
