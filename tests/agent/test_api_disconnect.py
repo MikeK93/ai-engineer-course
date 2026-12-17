@@ -59,7 +59,7 @@ def test_cancelled_request_records_cancel(monkeypatch):
             await load_keys(app.state.redis, ["secret"])
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                attach_investor(app, client, digest=key_hash("secret"))
+                user_id = attach_investor(app, client, digest=key_hash("secret"))
                 task = asyncio.create_task(
                     client.post(
                         "/ask/stream",
@@ -78,7 +78,7 @@ def test_cancelled_request_records_cancel(monkeypatch):
                     pass
                 await asyncio.sleep(0.05)
                 day = datetime.now(timezone.utc).date().isoformat()
-                spent = float(await app.state.redis.get(f"budget:{key_hash('secret')}:{day}"))
+                spent = float(await app.state.redis.get(f"budget:browser:{user_id}:{day}"))
                 question = "What is the price?"
                 assert abs(spent - abort_usd(question, "", price_in=PRICE_IN, price_out=PRICE_OUT)) < 1e-12
                 assert await app.state.redis.keys("sresp:v1:*") == []

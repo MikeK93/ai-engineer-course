@@ -80,7 +80,7 @@ def test_owner_lists_and_deletes_only_its_sessions(tmp_path, monkeypatch):
         assert listed_a.status_code == 200
         payload = listed_a.json()
         assert payload["sessions"][0]["session_id"] == session_id
-        assert "owned question" not in listed_a.text
+        assert payload["sessions"][0]["name"] == "owned question"
         with sqlite3.connect(db) as conn:
             stored = conn.execute(
                 "SELECT owner FROM sessions WHERE id = ?",

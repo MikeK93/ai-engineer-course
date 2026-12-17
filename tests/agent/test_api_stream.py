@@ -396,7 +396,7 @@ def test_limit_stop_charges_known_usage_and_skips_the_cache(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
-        attach_investor(app, client, digest=key_hash("secret"))
+        user_id = attach_investor(app, client, digest=key_hash("secret"))
         response = client.post(
             "/ask/stream", json={"question": "What is the price?"}, headers=headers
         )
@@ -407,7 +407,7 @@ def test_limit_stop_charges_known_usage_and_skips_the_cache(monkeypatch):
         assert fake.calls == 1
         assert client.portal.call(redis.keys, "sresp:v1:*") == []
         day = datetime.now(timezone.utc).date().isoformat()
-        spent = float(client.portal.call(redis.get, f"budget:{key_hash('secret')}:{day}"))
+        spent = float(client.portal.call(redis.get, f"budget:browser:{user_id}:{day}"))
         assert abs(spent - usd_cost(1, 1, PRICE_IN, PRICE_OUT)) < 1e-12
 
 

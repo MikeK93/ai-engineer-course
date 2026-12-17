@@ -382,7 +382,7 @@ async def ask_session(
             return True
         if not await slot.renew():
             return False
-        store.append_assistant(session_id, trace.answer, unverified=trace.unverified)
+        store.append_exchange(session_id, question, trace.answer, unverified=trace.unverified)
         return True
 
     async def remember(answer: str) -> None:
@@ -400,7 +400,6 @@ async def ask_session(
     async def renew() -> bool:
         return await slot.renew()
 
-    store.append_user(session_id, question)
     return StreamingResponse(
         live_events(
             agent,

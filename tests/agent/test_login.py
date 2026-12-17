@@ -92,7 +92,7 @@ def test_admin_and_broker_sign_in_without_a_raw_key(tmp_path, monkeypatch):
         assert "bea-secret" not in broker_cookie
         assert bea.key_hash not in broker_in.text
         day = datetime.now(timezone.utc).date().isoformat()
-        budget_key = f"budget:{bea.key_hash}:{day}"
+        budget_key = f"budget:browser:{bea.id}:{day}"
         assert budget_key not in client.portal.call(keys)
         assert client.get("/sessions").status_code == 200
         stored = client.portal.call(keys)

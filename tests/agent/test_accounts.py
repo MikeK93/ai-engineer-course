@@ -129,7 +129,7 @@ def test_admin_create_hides_the_key_and_meters_the_stored_digest(tmp_path, monke
         assert denied.status_code == 403
         assert app.state.user_store.by_username("cy") is None
         day = datetime.now(timezone.utc).date().isoformat()
-        budget_key = f"budget:{ada.key_hash}:{day}"
+        budget_key = f"budget:browser:{ada.id}:{day}"
         assert budget_key not in client.portal.call(keys)
         client.cookies.set(ACCOUNT_COOKIE, seal(ada.id, app.state.account_secret))
         seen = client.get("/sessions")

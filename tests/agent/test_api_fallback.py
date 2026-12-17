@@ -67,7 +67,7 @@ def test_stream_returns_sse_error_on_llm_unavailable(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
-        attach_investor(app, client, digest=key_hash("secret"))
+        user_id = attach_investor(app, client, digest=key_hash("secret"))
         response = client.post(
             "/ask/stream",
             json={"question": "What is NOI?"},
@@ -81,7 +81,7 @@ def test_stream_returns_sse_error_on_llm_unavailable(monkeypatch):
         assert client.portal.call(redis.keys, "sresp:v1:*") == []
         assert client.portal.call(redis.keys, "ssem:v1:*") == []
         day = datetime.now(timezone.utc).date().isoformat()
-        spent = float(client.portal.call(redis.get, f"budget:{key_hash('secret')}:{day}"))
+        spent = float(client.portal.call(redis.get, f"budget:browser:{user_id}:{day}"))
         question = "What is NOI?"
         assert abs(spent - abort_usd(question, "", price_in=PRICE_IN, price_out=PRICE_OUT)) < 1e-12
 
