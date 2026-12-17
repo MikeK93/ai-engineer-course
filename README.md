@@ -480,7 +480,7 @@ Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, MC
 docker compose up --build
 ```
 
-The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Local dev without Docker: `make api` plus Redis on `REDIS_URL`, and `make job-worker` (or `python main.py job-worker`) so listing-batch / shortlist-compare / confirm run outside the API process. Prefer `MCP_URL` so the API and worker share the HTTP MCP server.
+The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Compose Redis appends each write to the `redis_data` volume, so jobs, the response cache, rate limits, and key budgets load again when the container is recreated. Local dev without Docker: `make api` plus Redis on `REDIS_URL`, and `make job-worker` (or `python main.py job-worker`) so listing-batch / shortlist-compare / confirm run outside the API process. Prefer `MCP_URL` so the API and worker share the HTTP MCP server.
 
 ## Job restart
 

@@ -5,8 +5,12 @@
 services:
   redis:
     image: redis:7-alpine
+    # AOF on the volume. A new container reloads jobs, cache, and counters.
+    command: ["redis-server", "--appendonly", "yes", "--dir", "/data"]
     ports:
       - "6379:6379"
+    volumes:
+      - redis_data:/data
 
   mcp:
     build: .
@@ -48,3 +52,4 @@ services:
 
 volumes:
   api_keys:
+  redis_data:
