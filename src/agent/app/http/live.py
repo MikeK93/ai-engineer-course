@@ -104,6 +104,7 @@ async def live_events(
     price_out: float = 0.0,
     heartbeat_s: float = _HEARTBEAT_S,
     renew_s: float = 15.0,
+    extra_context: str | None = None,
 ) -> AsyncIterator[str]:
     """Yield SSE frames for one run. One `done` or `error` ends a connected stream."""
     shown: list[str] = []
@@ -162,7 +163,8 @@ async def live_events(
             return
 
         started = time.perf_counter()
-        iterator = agent.astream(question, session).__aiter__()
+        stream_kwargs = {"extra_context": extra_context} if extra_context else {}
+        iterator = agent.astream(question, session, **stream_kwargs).__aiter__()
         pending: asyncio.Task[object] | None = asyncio.create_task(iterator.__anext__())
         lost_wait: asyncio.Task[bool] | None = asyncio.create_task(lost.wait())
         try:

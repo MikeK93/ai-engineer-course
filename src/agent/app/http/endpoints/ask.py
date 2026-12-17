@@ -116,7 +116,15 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
         return unavailable()
     e2e_ms = (time.perf_counter() - started) * 1000
     trace.guardrails_ms = guardrails_ms
-    budget = await charge(redis, digest, trace.usd, cap_usd=cap, day=day)
+    budget = await charge(
+        redis,
+        digest,
+        trace.usd,
+        cap_usd=cap,
+        day=day,
+        user_id=admitted.user_id,
+        bucket=admitted.budget_bucket,
+    )
     trace_id = uuid.uuid4().hex
     maybe_alert_key_budget(
         spent_usd=budget.spent_usd or admit_ctx.budget_spent_usd,
@@ -196,7 +204,15 @@ async def ask_stream(body: StreamAskRequest, request: Request, llm=Depends(get_l
     prices = load_agent_config(env)
 
     async def bill(usd: float) -> None:
-        budget = await charge(redis, digest, usd, cap_usd=cap, day=day)
+        budget = await charge(
+            redis,
+            digest,
+            usd,
+            cap_usd=cap,
+            day=day,
+            user_id=admitted.user_id,
+            bucket=admitted.budget_bucket,
+        )
         spend.admit = AdmitContext(
             admitted.context.rate_limit_remaining,
             budget.spent_usd if budget.spent_usd is not None else admitted.context.budget_spent_usd,

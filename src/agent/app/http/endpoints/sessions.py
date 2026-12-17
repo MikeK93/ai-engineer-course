@@ -25,6 +25,7 @@ from src.agent.app.http.utils.sse import SSE_HEADERS
 from src.agent.app.schemas import ConfirmRequest, SessionRenameRequest, StreamAskRequest
 from src.agent.app.wiring import _latest_prompt
 from src.agent.core.confirm_card import allow_answer
+from src.agent.core.listing_context import listing_context
 from src.agent.core.loop import Session
 from src.agent.core.guardrail_events import note_turn
 from src.agent.core.pii_mask import mask_pii
@@ -275,6 +276,11 @@ async def ask_session(
         await slot.release()
         return JSONResponse({"error": "unknown session"}, status_code=404)
     listing_id = store.listing_for(session_id, admitted.digest)
+    listing_note = None
+    if listing_id is not None:
+        listing = request.app.state.listing_store.listing(listing_id)
+        if listing is not None:
+            listing_note = listing_context(listing)
     question, guardrails_ms, blocked = guarded_question(body.question)
     note_turn(
         request.app.state.event_store,
@@ -323,7 +329,15 @@ async def ask_session(
     prices = load_agent_config(env)
 
     async def bill(usd: float) -> None:
-        budget = await charge(redis, admitted.digest, usd, cap_usd=cap, day=day)
+        budget = await charge(
+            redis,
+            admitted.digest,
+            usd,
+            cap_usd=cap,
+            day=day,
+            user_id=admitted.user_id,
+            bucket=admitted.budget_bucket,
+        )
         spend.admit = AdmitContext(
             admitted.context.rate_limit_remaining,
             budget.spent_usd if budget.spent_usd is not None else admitted.context.budget_spent_usd,
@@ -375,6 +389,7 @@ async def ask_session(
             price_in=prices.price_in,
             price_out=prices.price_out,
             renew_s=slot.ttl / 2,
+            extra_context=listing_note,
         ),
         media_type="text/event-stream",
         headers=SSE_HEADERS,

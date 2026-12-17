@@ -325,12 +325,15 @@ class AgentSession:
         self,
         question: str,
         session: Session | None = None,
+        extra_context: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Live progress for one question. The finished `Trace` is `trace`, not an event."""
-        extra: str | None = None
+        extra = (extra_context or "").strip()
         if self._fixed_rag is not None:
             docs = self._fixed_rag(question)
-            extra = f"Documents for the answer:\n{wrap_untrusted(docs)}"
+            rag = f"Documents for the answer:\n{wrap_untrusted(docs)}"
+            extra = f"{extra}\n\n{rag}" if extra else rag
+        extra = extra or None
         self._loop = self._start()
         self.trace = None
         self.pending = None
