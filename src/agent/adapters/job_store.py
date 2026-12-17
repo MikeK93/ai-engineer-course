@@ -43,13 +43,16 @@ async def create(
     questions: list[str] | None = None,
     ttl: int = _TTL,
     started_by: str | None = None,
+    started_by_name: str | None = None,
     source_id: str | None = None,
     upload: str | None = None,
     ingest_job_id: str | None = None,
     source: dict | None = None,
 ) -> dict[str, Any]:
-    """A new `pending` job. `ttl` defaults to 7 days. `started_by` is the account id.
+    """A new `pending` job. `ttl` defaults to 7 days.
 
+    `started_by` is the account id. `started_by_name` is that account's username at
+    submit time. Both stay empty when the submitter was not recorded.
     `created` is the UTC time this record was written. `finished` stays empty until the job ends.
     `source` is the document kind and locator, kept when the source row is removed.
     """
@@ -69,6 +72,7 @@ async def create(
         "effect_started": False,
         "pending_tool": None,
         "started_by": started_by,
+        "started_by_name": started_by_name,
         "source_id": source_id,
         "upload": upload,
         "ingest_job_id": ingest_job_id,
@@ -78,11 +82,16 @@ async def create(
     return record
 
 
-def _remember(record: dict[str, Any], at: str, status: str) -> None:
+def _remember(
+    record: dict[str, Any], at: str, status: str, trace_id: str | None = None
+) -> None:
     """shortcut: last 32 status changes; raise the cap if one job hops more than that."""
     prior = record.get("events")
     events = list(prior) if isinstance(prior, list) else []
-    events.append({"at": at, "status": status})
+    event: dict[str, Any] = {"at": at, "status": status}
+    if trace_id:
+        event["trace_id"] = trace_id
+    events.append(event)
     record["events"] = events[-_EVENT_CAP:]
 
 
@@ -239,7 +248,11 @@ async def update(
             record["finished"] = None
         if status != previous:
             at = record["finished"] if status in _TERMINAL and previous not in _TERMINAL else _now()
-            _remember(record, at, status)
+            run_trace = uuid.uuid4().hex if status == "running" else None
+            if run_trace:
+                record["trace_id"] = run_trace
+                _log.info("job %s trace_id=%s", job_id, run_trace)
+            _remember(record, at, status, run_trace)
             _log.info("job %s %s -> %s", job_id, previous, status)
     if processed is not None:
         record["processed"] = processed

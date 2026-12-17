@@ -12,7 +12,34 @@ from pathlib import Path
 from src.agent.domain.listing import Listing, Source
 
 DEFAULT_LISTING_DB = "output/listings.sqlite"
-_LISTING = "id, broker_id, address, city, price, noi, cap_rate, size, as_of, source_id, published"
+_SCHEMA_COLUMNS = {
+    "name": "TEXT",
+    "deal_type": "TEXT",
+    "property_type": "TEXT",
+    "type_other": "TEXT",
+    "total_price": "REAL",
+    "size_sqft": "REAL",
+    "condition": "TEXT",
+    "region": "TEXT",
+    "postal_code": "TEXT",
+    "amenities": "TEXT",
+    "seller": "TEXT",
+}
+_COLUMNS = (
+    "id",
+    "broker_id",
+    "address",
+    "city",
+    "price",
+    "noi",
+    "cap_rate",
+    "size",
+    "as_of",
+    "source_id",
+    "published",
+    *_SCHEMA_COLUMNS,
+)
+_LISTING = ", ".join(_COLUMNS)
 _SOURCE = "id, broker_id, kind, locator, body, submitted_at"
 
 
@@ -52,6 +79,7 @@ class SqliteListingStore:
                 )
                 """
             )
+            _ensure_schema_columns(conn)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -69,20 +97,8 @@ class SqliteListingStore:
         """Insert or replace one listing."""
         with self._connect() as conn:
             conn.execute(
-                f"INSERT OR REPLACE INTO listings ({_LISTING}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    listing.id,
-                    listing.broker_id,
-                    listing.address,
-                    listing.city,
-                    listing.price,
-                    listing.noi,
-                    listing.cap_rate,
-                    listing.size,
-                    listing.as_of,
-                    listing.source_id,
-                    int(listing.published),
-                ),
+                f"INSERT OR REPLACE INTO listings ({_LISTING}) VALUES ({', '.join('?' for _ in _COLUMNS)})",
+                _values(listing),
             )
 
     def listing(self, listing_id: str) -> Listing | None:
@@ -148,6 +164,11 @@ class SqliteListingStore:
             ).fetchall()
         return [_source(row) for row in rows]
 
+    def delete_listing(self, listing_id: str) -> None:
+        """Delete one listing. The source document stays."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM listings WHERE id = ?", (listing_id,))
+
     def delete_source(self, source_id: str) -> None:
         """Delete the source and the listings drawn from it."""
         with self._connect() as conn:
@@ -168,19 +189,26 @@ def _source(row: tuple | None) -> Source | None:
     )
 
 
+def _ensure_schema_columns(conn: sqlite3.Connection) -> None:
+    have = {row[1] for row in conn.execute("PRAGMA table_info(listings)")}
+    for name, kind in _SCHEMA_COLUMNS.items():
+        if name not in have:
+            conn.execute(f"ALTER TABLE listings ADD COLUMN {name} {kind}")
+
+
+def _values(listing: Listing) -> tuple:
+    values = []
+    for name in _COLUMNS:
+        value = getattr(listing, name)
+        if name == "published":
+            value = int(value)
+        values.append(value)
+    return tuple(values)
+
+
 def _listing(row: tuple | None) -> Listing | None:
     if row is None:
         return None
-    return Listing(
-        id=row[0],
-        broker_id=row[1],
-        address=row[2],
-        city=row[3],
-        price=row[4],
-        noi=row[5],
-        cap_rate=row[6],
-        size=row[7],
-        as_of=row[8],
-        source_id=row[9],
-        published=bool(row[10]),
-    )
+    data = dict(zip(_COLUMNS, row, strict=True))
+    data["published"] = bool(data["published"])
+    return Listing(**data)

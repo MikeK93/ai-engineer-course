@@ -18,7 +18,7 @@ from src.agent.adapters.job_store import get
 from src.agent.adapters.llm_litellm import LiteLlm
 from src.agent.adapters.redis_pool import close, connect
 from src.agent.app.config import load_agent_config
-from src.agent.app.job_runner import run_job
+from src.agent.app.job_runner import ingest_extract, run_job
 from src.agent.app.wiring import open_mcp
 
 _log = logging.getLogger("job_worker")
@@ -47,7 +47,7 @@ async def process_job(ctx: dict[str, Any], job_id: str) -> None:
     _log.info("job %s start", job_id)
 
     async def work() -> None:
-        await run_job(redis, env, llm, mcp, job_id)
+        await run_job(redis, env, llm, mcp, job_id, ingest_extract(env))
 
     try:
         acquired = await hold_job_lock(redis, job_id, work)
@@ -60,7 +60,13 @@ async def process_job(ctx: dict[str, Any], job_id: str) -> None:
         return
     record = await get(redis, job_id)
     status = record.get("status") if isinstance(record, dict) else "missing"
-    _log.info("job %s finished status=%s %dms", job_id, status, elapsed)
+    trace_id = record.get("trace_id") if isinstance(record, dict) else None
+    if isinstance(trace_id, str) and trace_id:
+        _log.info(
+            "job %s finished status=%s trace_id=%s %dms", job_id, status, trace_id, elapsed
+        )
+    else:
+        _log.info("job %s finished status=%s %dms", job_id, status, elapsed)
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:

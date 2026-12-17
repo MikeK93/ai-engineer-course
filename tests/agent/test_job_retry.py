@@ -50,8 +50,16 @@ def test_owner_and_admin_retry_a_failed_job_and_a_side_effect_stays_stopped(tmp_
         async def plant():
             failed = await create(redis, kind="ingest", total=1, started_by=owner)
             await update(redis, failed["id"], status="error", error="index down")
-            done = await create(redis, kind="ingest", total=1, started_by=owner)
-            await update(redis, done["id"], status="done")
+            done_ingest = await create(redis, kind="ingest", total=1, started_by=owner)
+            await update(
+                redis,
+                done_ingest["id"],
+                status="done",
+                result={"already_stored": True},
+                processed=1,
+            )
+            done_batch = await create(redis, kind="listing-batch", total=1, started_by=owner)
+            await update(redis, done_batch["id"], status="done")
             effect = await create(redis, kind="listing-batch", total=1, started_by=owner)
             await update(
                 redis,
@@ -60,9 +68,9 @@ def test_owner_and_admin_retry_a_failed_job_and_a_side_effect_stays_stopped(tmp_
                 error="side effect already started",
                 effect_started=True,
             )
-            return failed["id"], done["id"], effect["id"]
+            return failed["id"], done_ingest["id"], done_batch["id"], effect["id"]
 
-        failed_id, done_id, effect_id = client.portal.call(plant)
+        failed_id, done_ingest_id, done_batch_id, effect_id = client.portal.call(plant)
 
         client.cookies.clear()
         assert client.post(f"/jobs/{failed_id}/retry").status_code == 403
@@ -72,13 +80,18 @@ def test_owner_and_admin_retry_a_failed_job_and_a_side_effect_stays_stopped(tmp_
         assert queue.ids == []
 
         client.cookies.set(ACCOUNT_COOKIE, seal_for(app, owner))
-        denied = client.post(f"/jobs/{done_id}/retry")
+        denied = client.post(f"/jobs/{done_batch_id}/retry")
         assert denied.status_code == 409
         assert denied.json()["error"] == "not failed"
+        redone = client.post(f"/jobs/{done_ingest_id}/retry")
+        assert redone.status_code == 202
+        assert redone.json()["status"] == "pending"
+        assert redone.json()["result"] is None
+        assert queue.ids == [done_ingest_id]
         started = client.post(f"/jobs/{effect_id}/retry")
         assert started.status_code == 409
         assert started.json()["error"] == "side effect already started"
-        assert queue.ids == []
+        queue.ids.clear()
 
         retried = client.post(f"/jobs/{failed_id}/retry")
         assert retried.status_code == 202

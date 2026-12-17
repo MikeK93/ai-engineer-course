@@ -23,7 +23,7 @@ class Source(BaseModel):
 
 
 class Listing(BaseModel):
-    """A property owned by one broker. `source_id` is the document it was drawn from."""
+    """A property owned by one broker. Card fields sit beside the extracted schema fields."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -38,3 +38,14 @@ class Listing(BaseModel):
     as_of: str | None = None
     source_id: str
     published: bool = False
+    name: str | None = None
+    deal_type: str | None = None
+    property_type: str | None = None
+    type_other: str | None = None
+    total_price: float | None = None
+    size_sqft: float | None = None
+    condition: str | None = None
+    region: str | None = None
+    postal_code: str | None = None
+    amenities: str | None = None
+    seller: str | None = None

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.agent.adapters.job_store import create, delete, get, investor_kind, list_for, update
 from src.agent.app.http.utils.deps import _admit, account_of, investor_account
-from src.agent.app.job_runner import project_job, source_path
+from src.agent.app.job_runner import project_job, requeue_job, source_path
 
 router = APIRouter()
 
@@ -216,7 +216,7 @@ async def drop_job(job_id: str, request: Request):
 
 @router.post("/jobs/{job_id}/retry", status_code=202)
 async def retry_job(job_id: str, request: Request):
-    """Run a failed job again. A side effect that already started stays stopped."""
+    """Run a failed job again, or a finished ingest/ocr job for the same source."""
     account = account_of(request)
     if account is None:
         return JSONResponse({"error": "sign in required"}, status_code=403)
@@ -229,11 +229,12 @@ async def retry_job(job_id: str, request: Request):
         account.role != "Admin" and record.get("started_by") != account.id
     ):
         return JSONResponse({"error": "not found"}, status_code=404)
-    if record.get("status") != "error":
+    try:
+        fresh = await requeue_job(redis, job_id)
+    except ValueError as exc:
+        reason = str(exc)
+        if reason == "side effect already started":
+            return JSONResponse({"error": reason}, status_code=409)
         return JSONResponse({"error": "not failed"}, status_code=409)
-    if record.get("effect_started"):
-        return JSONResponse({"error": "side effect already started"}, status_code=409)
-    await update(redis, job_id, status="pending", error=None)
     await request.app.state.job_queue.enqueue_run(job_id)
-    fresh = await get(redis, job_id)
-    return project_job(fresh or record, _source_row(request, fresh or record))
+    return project_job(fresh, _source_row(request, fresh))

@@ -14,7 +14,7 @@ from src.agent.adapters.llm_litellm import LiteLlm
 from src.agent.adapters.redis_pool import close
 from src.agent.adapters.redis_pool import connect
 from src.agent.app.config import load_agent_config
-from src.agent.app.job_runner import run_job
+from src.agent.app.job_runner import ingest_extract, run_job
 from src.agent.app.wiring import open_mcp_http
 
 
@@ -57,7 +57,14 @@ async def lifespan(app) -> AsyncIterator[None]:
     else:
 
         async def _process(job_id: str) -> None:
-            await run_job(app.state.redis, app.state.env, app.state.llm, app.state.mcp, job_id)
+            await run_job(
+                app.state.redis,
+                app.state.env,
+                app.state.llm,
+                app.state.mcp,
+                job_id,
+                ingest_extract(app.state.env),
+            )
 
         app.state.job_queue = InlineJobQueue(_process)
     try:

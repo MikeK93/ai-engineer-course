@@ -1,12 +1,14 @@
-"""Run one job from its Redis record. Public API: `run_job`, `project_job`.
+"""Run one job from its Redis record. Public API: `run_job`, `project_job`, `ingest_extract`.
 
 `ingest` stores an uploaded file or fetches a link once, extracts listings, and
-indexes a PDF or HTML file into the corpus the running search reads. The same
-normalized text as a stored document does not write chunks again. The job then
-names this broker's listing for that document, or keeps a new one when they
-have none, so they can publish it. Changed text for the same locator is a new
-version. A PDF with no text layer stops as `needs_ocr`. An `ocr` job runs OCR,
-then the same index path.
+indexes a PDF or HTML file into the corpus the running search reads. When
+`extract` is passed, that schema is stored on the listing. The same normalized
+text as a stored document does not write chunks again. It still runs `extract`
+and replaces extracted fields on the existing listing; a null leaves the stored
+value. The job then names this broker's listing for that document, or keeps a
+new one when they have none, so they can publish it.
+Changed text for the same locator is a new version. A PDF with no text layer
+stops as `needs_ocr`. An `ocr` job runs OCR, then the same index path.
 Question jobs keep the confirm path. This is the only runner.
 """
 
@@ -17,7 +19,12 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+from collections.abc import Callable, Mapping
+
 from src.agent.adapters.job_store import get, update
+
+_REQUEUE_KINDS = {"ingest", "ocr"}
+from src.agent.adapters.listing_schema import apply_schema, live_extract, upsert_schema
 from src.agent.adapters.listing_store import DEFAULT_LISTING_DB, SqliteListingStore
 from src.agent.app.http.utils.deps import _agent, _guard_question
 from src.agent.core.listings import corpus_listing, extract_listings, missing_place
@@ -363,20 +370,22 @@ async def _already_stored(
     document: Path | None,
     existing_doc: str | None,
     text: str,
+    extract=None,
 ) -> tuple[dict, dict]:
-    """The normalized text is already in the corpus. Name a listing this broker can publish.
+    """The normalized text is already in the corpus. Refresh this broker's listing.
 
     Kind and locator stay on the job. An uploaded file stays on disk so it can still
-    be opened. A dropped link's fetched copy is removed.
+    be opened. A dropped link's fetched copy is removed. The corpus copy stays one.
     """
     listing_ids, keep = _resolve_duplicate(store, source, existing_doc, text)
-    blank = _blank_place(store, listing_ids)
     other = _held_by_other(store, source, existing_doc)
     snap = {"kind": source.kind, "locator": source.locator}
     if not keep:
         store.delete_source(source.id)
         if document is not None and source.kind == "link":
             document.unlink(missing_ok=True)
+    _refresh_stored(store, listing_ids, text, extract)
+    blank = _blank_place(store, listing_ids)
     result = {"already_stored": True, "listing_ids": listing_ids}
     if blank:
         result["missing"] = blank
@@ -393,7 +402,50 @@ async def _already_stored(
     return snap, result
 
 
-async def _ingest(redis, env, job_id: str, record: dict) -> None:
+def _refresh_stored(store, listing_ids: list[str], text: str, extract) -> None:
+    """Schema extraction replaces values on these listings. Does not insert a row."""
+    if extract is None or not listing_ids or not str(text or "").strip():
+        return
+    try:
+        found = extract(text)
+    except Exception:
+        # shortcut: schema extract errors leave the stored row, upgrade when ingest should retry extraction without reindexing.
+        return
+    if found is None:
+        return
+    for listing_id in listing_ids:
+        row = store.listing(listing_id)
+        if row is None:
+            continue
+        store.save_listing(upsert_schema(row, found))
+
+
+def _stamp_schema(store, source, text: str, extract) -> None:
+    """Schema fields on this source's unpublished listing."""
+    if extract is None or not str(text or "").strip():
+        return
+    try:
+        found = extract(text)
+    except Exception:
+        # shortcut: schema extract errors leave the card row, upgrade when ingest should retry extraction without reindexing.
+        return
+    if found is None:
+        return
+    open_rows = [row for row in _drafts(store, source) if not row.published]
+    if not open_rows:
+        if any(row.published for row in _drafts(store, source)):
+            return
+        store.save_listing(
+            apply_schema(None, found, broker_id=source.broker_id, source_id=source.id)
+        )
+        return
+    for row in open_rows:
+        store.save_listing(
+            apply_schema(row, found, broker_id=row.broker_id, source_id=row.source_id)
+        )
+
+
+async def _ingest(redis, env, job_id: str, record: dict, extract=None) -> None:
     """Store the file or fetch the link, insert listings, and index PDF or HTML."""
     if record.get("status") in {"error", "done"}:
         return
@@ -447,13 +499,16 @@ async def _ingest(redis, env, job_id: str, record: dict) -> None:
         await update(redis, job_id, status="error", error=str(exc))
         return
     if added == 0:
-        await _already_stored(redis, store, job_id, source, document, existing_doc, text)
+        await _already_stored(
+            redis, store, job_id, source, document, existing_doc, text, extract
+        )
         return
     _listings_from_text(store, source, text)
+    _stamp_schema(store, source, text, extract)
     await update(redis, job_id, status="done", processed=1)
 
 
-async def _ocr(redis, env, job_id: str, record: dict) -> None:
+async def _ocr(redis, env, job_id: str, record: dict, extract=None) -> None:
     """OCR the file ingest stored, then chunk and upsert it."""
     if record.get("status") in {"error", "done"}:
         return
@@ -486,7 +541,7 @@ async def _ocr(redis, env, job_id: str, record: dict) -> None:
         return
     if added == 0:
         snap, result = await _already_stored(
-            redis, store, job_id, source, document, existing_doc, text
+            redis, store, job_id, source, document, existing_doc, text, extract
         )
         parent = record.get("ingest_job_id")
         if parent:
@@ -504,6 +559,7 @@ async def _ocr(redis, env, job_id: str, record: dict) -> None:
                 return
         return
     _listings_from_text(store, source, text)
+    _stamp_schema(store, source, text, extract)
     await update(redis, job_id, status="done", processed=1)
     parent = record.get("ingest_job_id")
     if parent:
@@ -513,16 +569,61 @@ async def _ocr(redis, env, job_id: str, record: dict) -> None:
             return
 
 
-async def run_job(redis, env, llm, mcp, job_id: str) -> None:
-    """Ingest stores and extracts. OCR finishes a scanned PDF. Other kinds resume a confirm, then run questions."""
+def ingest_extract(env: Mapping[str, str] | None = None):
+    """`live_extract` when OpenRouter is configured; else skip schema like a failed extract."""
+    from src.agent.app.config import load_agent_config
+
+    if load_agent_config(env).api_key is None:
+        return None
+    return live_extract
+
+
+async def requeue_job(redis, job_id: str) -> dict:
+    """Reset a failed job or a finished ingest/ocr job to `pending` for another queue pass.
+
+    Does not change ingest indexing or listing logic; `run_job` handles the next attempt.
+    """
+    record = await get(redis, job_id)
+    if record is None:
+        raise KeyError(job_id)
+    if record.get("effect_started"):
+        raise ValueError("side effect already started")
+    status = record.get("status")
+    kind = str(record.get("kind") or "")
+    if status == "error":
+        return await update(redis, job_id, status="pending", error=None)
+    if status == "done" and kind in _REQUEUE_KINDS:
+        return await update(
+            redis,
+            job_id,
+            status="pending",
+            error=None,
+            result=None,
+            processed=0,
+        )
+    raise ValueError("not retriable")
+
+
+async def run_job(
+    redis,
+    env,
+    llm,
+    mcp,
+    job_id: str,
+    extract: Callable[[str], object] | None = None,
+) -> None:
+    """Ingest stores and extracts. OCR finishes a scanned PDF. Other kinds resume a confirm, then run questions.
+
+    `extract` is `(text) -> RealEstateListing` from wiring (`live_extract`). Tests pass a fake.
+    """
     record = await get(redis, job_id)
     if record is None:
         return
     if record.get("kind") == "ingest":
-        await _ingest(redis, env, job_id, record)
+        await _ingest(redis, env, job_id, record, extract)
         return
     if record.get("kind") == "ocr":
-        await _ocr(redis, env, job_id, record)
+        await _ocr(redis, env, job_id, record, extract)
         return
     if record.get("status") == "done":
         return

@@ -28,6 +28,8 @@ def test_create_then_progress_then_done(caplog):
         assert running["finished"] is None
         assert [item["status"] for item in running["events"]] == ["running"]
         assert datetime.fromisoformat(running["events"][0]["at"]).tzinfo is not None
+        assert running["trace_id"]
+        assert running["events"][0]["trace_id"] == running["trace_id"]
         mid = await update(client, job["id"], processed=1)
         assert mid["processed"] == 1
         assert mid["events"] == running["events"]

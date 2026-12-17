@@ -34,6 +34,9 @@ class MemoryListingStore:
     def source(self, source_id: str) -> Source | None:
         return self.sources.get(source_id)
 
+    def delete_listing(self, listing_id: str) -> None:
+        self.listings.pop(listing_id, None)
+
     def delete_source(self, source_id: str) -> None:
         self.sources.pop(source_id, None)
         self.listings = {

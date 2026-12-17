@@ -1,8 +1,9 @@
-"""Listing card edits and source submission. Public API: `ListingFrozen`, `open_owned`, `edit_card`, `publish`, `unpublish`, `accept_submission`, `extract_listings`, `corpus_listing`, `missing_place`.
+"""Listing card edits and source submission. Public API: `ListingFrozen`, `open_owned`, `edit_card`, `publish`, `unpublish`, `SUBMISSION_CAP`, `submissions_used`, `accept_submission`, `extract_listings`, `corpus_listing`, `missing_place`.
 
-Address, city, and source text are not card fields. Publish freezes the five
-card fields. Unpublish makes them editable again and does not delete the source.
-A broker may submit ten sources since UTC midnight. This module does not fetch.
+Address, city, and source text are not card fields. Publish freezes the card.
+Unpublish makes it editable again and does not delete the source.
+A broker may submit ten sources since UTC midnight, or since a later floor.
+None are accepted while submissions are blocked. This module does not fetch.
 """
 
 import re
@@ -12,11 +13,30 @@ from typing import Literal
 
 from src.agent.domain.listing import Listing, Source
 
-_CARD = frozenset({"price", "noi", "cap_rate", "size", "as_of"})
+_CARD = frozenset(
+    {
+        "price",
+        "noi",
+        "cap_rate",
+        "size",
+        "as_of",
+        "name",
+        "deal_type",
+        "property_type",
+        "type_other",
+        "total_price",
+        "size_sqft",
+        "condition",
+        "region",
+        "postal_code",
+        "amenities",
+        "seller",
+    }
+)
 
 
 class ListingFrozen(Exception):
-    """Price, NOI, cap rate, size, and as-of stay fixed while the listing is published."""
+    """Card fields stay fixed while the listing is published."""
 
 
 def open_owned(store, broker_id: str, listing_id: str) -> Listing:
@@ -27,8 +47,16 @@ def open_owned(store, broker_id: str, listing_id: str) -> Listing:
     return current
 
 
+def remove_listing(store, account_id: str, listing_id: str, *, admin: bool = False) -> None:
+    """Delete one listing. An admin may drop any broker row; others only their own."""
+    current = store.listing(listing_id)
+    if current is None or (current.broker_id != account_id and not admin):
+        raise KeyError(listing_id)
+    store.delete_listing(listing_id)
+
+
 def edit_card(store, listing_id: str, **fields) -> Listing:
-    """Replace the five card fields while the listing is unpublished."""
+    """Replace card fields while the listing is unpublished."""
     if not fields or not set(fields) <= _CARD:
         raise ValueError("card fields only")
     current = _require(store, listing_id)
@@ -40,7 +68,7 @@ def edit_card(store, listing_id: str, **fields) -> Listing:
 
 
 def publish(store, listing_id: str) -> Listing:
-    """Put the listing in the catalog and freeze its card fields."""
+    """Put the listing in the catalog and freeze the card."""
     current = _require(store, listing_id)
     updated = current.model_copy(update={"published": True})
     store.save_listing(updated)
@@ -55,7 +83,24 @@ def unpublish(store, listing_id: str) -> Listing:
     return updated
 
 
-_CAP = 10
+SUBMISSION_CAP = 10
+
+
+def submissions_used(
+    store,
+    broker_id: str,
+    now: datetime,
+    *,
+    since: datetime | None = None,
+) -> int:
+    """Sources since UTC midnight, or since `since` when that is later the same day."""
+    moment = now.astimezone(timezone.utc)
+    start = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    if since is not None:
+        floor = since.astimezone(timezone.utc)
+        if floor > start:
+            start = floor
+    return sum(1 for row in store.sources_for(broker_id) if row.submitted_at >= start)
 
 
 def accept_submission(
@@ -65,12 +110,14 @@ def accept_submission(
     kind: Literal["file", "link"],
     locator: str,
     now: datetime,
+    since: datetime | None = None,
+    blocked: bool = False,
 ) -> Source | None:
-    """Store one source, or None when this broker is at ten since UTC midnight."""
+    """Store one source, or None when this broker is at the cap or blocked."""
+    if blocked:
+        return None
     moment = now.astimezone(timezone.utc)
-    start = moment.replace(hour=0, minute=0, second=0, microsecond=0)
-    taken = sum(1 for row in store.sources_for(broker_id) if row.submitted_at >= start)
-    if taken >= _CAP:
+    if submissions_used(store, broker_id, moment, since=since) >= SUBMISSION_CAP:
         return None
     source = Source(
         id=uuid.uuid4().hex,
