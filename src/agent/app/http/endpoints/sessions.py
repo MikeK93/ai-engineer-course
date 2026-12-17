@@ -374,9 +374,12 @@ async def ask_session(
 
     async def persist(trace: Trace) -> bool:
         if trace.stop == "confirm":
+            if not await slot.renew():
+                return False
             pending = agent.pending
             if pending is not None and pending.name in _CARD_TOOLS:
                 store.keep_card(session_id, admitted.digest, pending.name, dict(pending.args))
+            store.append_user(session_id, question)
             return True
         if trace.stop != "answer" or not trace.answer:
             return True
