@@ -115,7 +115,7 @@ _Avoid_: Desk
 A **User** role held by a different person from a **Broker**.
 
 **Listing**:
-A property owned by exactly one **Broker** or **Admin** — the account that submitted its **Source Document**. The same street address may exist as two **Listings** under two owners.
+A property owned by exactly one **Broker** or **Admin** — the account that submitted its **Source Document**. It holds the extracted schema (name, deal type, property type, other type, total price, size in square feet, condition, region, postal code, amenities, and seller) and the broker card (address, city, price, NOI, cap rate, size, and as-of) that the owner corrects before the **Listing** is in the **Catalog**; the same street address may exist as two **Listings** under two owners. Submitting that **Source Document** again replaces extracted values on this **Listing**; values the extraction does not state, and whether the **Listing** is in the **Catalog**, stay as they are.
 
 **Source Document**:
 The file or one-time HTML snapshot a **Broker** or **Admin** submitted, from which **Listings** are drawn for that account.
