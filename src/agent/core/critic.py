@@ -14,9 +14,11 @@ from pathlib import Path
 from src.agent.domain.evidence import Evidence
 
 # [S1] labels, or chunk ids that use _, #, or @ (HW02/HW03 shapes).
+# A bracket may wrap the id ("chunk id: pdfs__doc#abc"); the id itself is what must match evidence.
 _BRACKET = re.compile(r"\[([^\]]+)\]")
 _S_LABEL = re.compile(r"^S\d+$", re.IGNORECASE)
 _CHUNKISH = re.compile(r"[_#@]")
+_CHUNK_ID = re.compile(r"[A-Za-z0-9][\w.@-]*[#@][\w.@-]*")
 _PROMPTS = Path(__file__).resolve().parents[3] / "prompts" / "agent" / "critic"
 _VERSION = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -56,6 +58,10 @@ def extract_citations(answer: str, labels: dict[str, str] | None = None) -> list
                 found.append(resolved)
             else:
                 found.append(token)
+            continue
+        ids = _CHUNK_ID.findall(token)
+        if ids:
+            found.extend(ids)
             continue
         if _CHUNKISH.search(token) or "__" in token:
             found.append(token)
