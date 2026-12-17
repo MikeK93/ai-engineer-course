@@ -55,6 +55,21 @@ def test_budget_drops_oldest_whole_pairs_and_adds_note():
     )
 
 
+def test_odd_history_keeps_the_opening_offer():
+    history = [
+        Message(role="user", content="My offer is $5M"),
+        Message(role="assistant", content="What are the terms?"),
+        Message(role="user", content="just send offer"),
+    ]
+    msgs, dropped = build_messages("SYS", "", history, "did you see the price?", 1500)
+    assert dropped == 0
+    assert [m.content for m in msgs if m.role == "user"] == [
+        "My offer is $5M",
+        "just send offer",
+        "did you see the price?",
+    ]
+
+
 def test_system_and_question_always_stay_over_budget():
     history = [
         Message(role="user", content="q0"),

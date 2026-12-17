@@ -5,7 +5,8 @@ from pathlib import Path
 import fakeredis
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.app.api import create_app, get_llm
 from src.agent.app.cli import TASKS, _chunk_ids
 from src.agent.core.injection import reject_prompt_injection
@@ -65,6 +66,7 @@ def test_api_guardrail_tasks_lint_and_stay_offline(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         denied = client.post("/ask", json={"question": blocked.question}, headers=headers)
         assert 400 <= denied.status_code < 500
         assert fake.calls == 0

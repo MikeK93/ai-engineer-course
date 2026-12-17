@@ -9,14 +9,16 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 from collections.abc import Mapping
 from typing import Any
 
 from src.agent.adapters.job_lock import hold_job_lock
+from src.agent.adapters.job_store import get
 from src.agent.adapters.llm_litellm import LiteLlm
 from src.agent.adapters.redis_pool import close, connect
 from src.agent.app.config import load_agent_config
-from src.agent.app.job_runner import run_job
+from src.agent.app.job_runner import ingest_extract, run_job
 from src.agent.app.wiring import open_mcp
 
 _log = logging.getLogger("job_worker")
@@ -32,18 +34,39 @@ def _configure_logging() -> None:
 
 
 async def process_job(ctx: dict[str, Any], job_id: str) -> None:
-    """Re-read Redis and run or resume one job under a lock."""
+    """Re-read Redis and run or resume one job under a lock.
+
+    Stderr shows start, lock skip, and finish. Status hops are logged by the job store.
+    The exception text stays off the log; the type name is enough to find the failure.
+    """
     redis = ctx["redis"]
     env = ctx["env"]
     llm = ctx["llm"]
     mcp = ctx["mcp"]
+    started = time.perf_counter()
+    _log.info("job %s start", job_id)
 
     async def work() -> None:
-        await run_job(redis, env, llm, mcp, job_id)
+        await run_job(redis, env, llm, mcp, job_id, ingest_extract(env))
 
-    acquired = await hold_job_lock(redis, job_id, work)
+    try:
+        acquired = await hold_job_lock(redis, job_id, work)
+    except Exception as exc:
+        _log.error("job %s failed: %s", job_id, type(exc).__name__)
+        raise
+    elapsed = int((time.perf_counter() - started) * 1000)
     if not acquired:
-        _log.info("skip job %s: lock held", job_id)
+        _log.info("job %s skip lock %dms", job_id, elapsed)
+        return
+    record = await get(redis, job_id)
+    status = record.get("status") if isinstance(record, dict) else "missing"
+    trace_id = record.get("trace_id") if isinstance(record, dict) else None
+    if isinstance(trace_id, str) and trace_id:
+        _log.info(
+            "job %s finished status=%s trace_id=%s %dms", job_id, status, trace_id, elapsed
+        )
+    else:
+        _log.info("job %s finished status=%s %dms", job_id, status, elapsed)
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:

@@ -7,7 +7,8 @@ from pathlib import Path
 import fakeredis
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.adapters.structured_log import log_request
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.trace import ToolCallRecord, Trace
@@ -47,6 +48,7 @@ def test_ask_masks_email_before_the_model_and_the_log(monkeypatch, caplog):
     app.dependency_overrides[get_llm] = lambda: fake
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         with caplog.at_level(logging.INFO, logger="agent.request"):
             response = client.post(
                 "/ask",
@@ -112,6 +114,7 @@ def test_cached_answer_stores_masks_only(monkeypatch):
     app.state.semantic_embed = lambda _text: [1.0, 0.0]
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         response = client.post(
             "/ask",
             json={"question": "What is the rent?"},

@@ -8,17 +8,20 @@ cold start and stays out of the main table. Writes `runs/<tag>/rows.json` and
 import json
 import math
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
 from src.agent.adapters.llm_litellm import usd_cost
+from src.agent.app.account_cookie import ACCOUNT_COOKIE, seal
 from src.agent.app.api import create_app, get_llm
 from src.agent.app.api_bench_report import cache_section, cost_section, hit_miss_section, merge_production_section
 from src.agent.app.config import PRICE_IN, PRICE_OUT
 from src.agent.domain.trace import StepRecord, ToolCallRecord, Trace
+from src.agent.domain.user import User
 
 QUESTIONS = (
     "What is the asking price?",
@@ -111,6 +114,7 @@ def run_api_bench(
             "API_KEY_BUDGET_USD": "10",
             "API_RATE_LIMIT": str(max(60, len(questions) * 2 * repeat + 5)),
             "API_RATE_WINDOW_SECONDS": "60",
+            "USER_DB": str(runs_dir / tag / "users.sqlite"),
         }
     )
     counter = _Calls(llm)
@@ -130,6 +134,18 @@ def run_api_bench(
         with TestClient(app) as client:
             assert client.portal is not None
             client.portal.call(load_keys, app.state.redis, ["bench"])
+            investor_id = uuid.uuid4().hex
+            app.state.user_store.save(
+                User(
+                    id=investor_id,
+                    username=f"bench-{investor_id[:12]}",
+                    password_salt="ab" * 16,
+                    password_hash="cd" * 32,
+                    role="Investor",
+                    key_hash=key_hash("bench"),
+                )
+            )
+            client.cookies.set(ACCOUNT_COOKIE, seal(investor_id, app.state.account_secret))
             headers = {"Authorization": "Bearer bench"}
             for label in ("off", "on"):
                 for rep in range(repeat):

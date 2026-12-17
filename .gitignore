@@ -25,3 +25,4 @@ results/**
 # Homework audit notes under results/hw04-audit/; other result bodies stay ignored
 !results/hw04-audit/
 !results/hw04-audit/*.md
+.tmp

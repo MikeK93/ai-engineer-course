@@ -1,9 +1,11 @@
-"""Exact response cache. Public API: `normalize_question`, `cache_key`, `fetch`, `store`, `index_version`.
+"""Exact response cache. Public API: `normalize_question`, `cache_key`, `fetch`, `store`, `index_version`, `fetch_stream`, `store_stream`.
 
 Errors are not written. The key changes when the prompt version or the index version changes.
+JSON reads `resp:`. Live SSE reads `sresp:v1:` and ignores a legacy string.
 """
 
 import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -67,3 +69,37 @@ async def store(client, key: str, answer: str, *, ttl: int, error: bool) -> None
     if error:
         return
     await client.set(f"resp:{key}", answer, ex=ttl)
+
+
+def _stream_record(raw: str) -> str | None:
+    """A versioned verified answer, or None for legacy text and flagged rows."""
+    try:
+        row = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(row, dict) or row.get("v") != 1 or row.get("unverified") is not False:
+        return None
+    answer = row.get("answer")
+    if not isinstance(answer, str) or not answer:
+        return None
+    return answer
+
+
+async def fetch_stream(client, key: str) -> str | None:
+    """Verified SSE answer, or None. A legacy string is not treated as verified."""
+    raw = await client.get(f"sresp:v1:{key}")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raw = raw.decode()
+    return _stream_record(raw)
+
+
+async def store_stream(
+    client, key: str, answer: str, *, ttl: int, error: bool, unverified: bool
+) -> None:
+    """Store one completed unflagged SSE answer. Errors and flagged answers are skipped."""
+    if error or unverified or not answer:
+        return
+    payload = json.dumps({"v": 1, "answer": answer, "unverified": False})
+    await client.set(f"sresp:v1:{key}", payload, ex=ttl)

@@ -8,6 +8,7 @@ import fakeredis
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.adapters.key_budget import maybe_alert_key_budget
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.types import LlmReply
@@ -54,6 +55,7 @@ def test_ask_over_eighty_percent_budget_logs_warning(monkeypatch, caplog):
 
     with TestClient(app) as client:
         client.portal.call(seed)
+        attach_investor(app, client, digest=digest)
         with caplog.at_level(logging.INFO, logger="agent.alert"):
             response = client.post(
                 "/ask",

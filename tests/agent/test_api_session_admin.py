@@ -15,6 +15,12 @@ class FakeLLM:
     async def achat(self, messages, specs) -> LlmReply:
         return LlmReply(content="answer", tokens_in=1, tokens_out=1)
 
+    async def astream(self, messages, specs):
+        reply = await self.achat(messages, specs)
+        if reply.content:
+            yield reply.content
+        yield reply
+
 
 def _app(tmp_path, monkeypatch, name: str):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
@@ -65,14 +71,16 @@ def test_owner_lists_and_deletes_only_its_sessions(tmp_path, monkeypatch):
         )
         assert stolen.status_code == 404
         assert stolen.json()["error"] == "unknown session"
-        assert app.state.session_store.load(session_id) == [
+        stored = app.state.session_store.load(session_id)
+        assert [(role, content) for role, content, _at in stored or []] == [
             ("user", "owned question"),
             ("assistant", "answer"),
         ]
         listed_a = client.get("/sessions", headers=caller_a)
         assert listed_a.status_code == 200
-        assert listed_a.json() == {"sessions": [{"session_id": session_id}]}
-        assert "owned question" not in listed_a.text
+        payload = listed_a.json()
+        assert payload["sessions"][0]["session_id"] == session_id
+        assert payload["sessions"][0]["name"] == "owned question"
         with sqlite3.connect(db) as conn:
             stored = conn.execute(
                 "SELECT owner FROM sessions WHERE id = ?",

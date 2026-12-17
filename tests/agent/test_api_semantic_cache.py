@@ -5,7 +5,8 @@ import json
 import fakeredis
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.types import LlmReply
 
@@ -17,6 +18,12 @@ class FakeLLM:
     async def achat(self, messages, specs) -> LlmReply:
         self.calls += 1
         return LlmReply(content="The price is 2.", tokens_in=1, tokens_out=1)
+
+    async def astream(self, messages, specs):
+        reply = await self.achat(messages, specs)
+        if reply.content:
+            yield reply.content
+        yield reply
 
 
 class Embed:
@@ -51,6 +58,7 @@ def test_paraphrase_hits_and_exact_hit_skips_embed(monkeypatch):
 
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         first = client.post("/ask", json={"question": "What is the price?"}, headers=headers)
         assert first.status_code == 200
         assert first.json()["answer"] == "The price is 2."
@@ -148,6 +156,8 @@ def test_session_paraphrase_is_scoped_to_that_history(tmp_path, monkeypatch):
         assert embed.calls == 1
         paraphrase = ask(first_id, "How much is the price?")
         assert _done_answer(paraphrase) == "The price is 2."
+        assert "event: draft_delta" not in paraphrase.text
+        assert '"cached": true' in paraphrase.text
         assert fake.calls == 1
         assert charges["n"] == 1
         other = ask(other_id, "How much is the price?")

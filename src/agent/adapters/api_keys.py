@@ -1,4 +1,4 @@
-"""Bearer tokens stored as sha256 hashes. Public API: `key_hash`, `load_keys`, `load_hashes`, `lookup`, `create_key`, `list_key_ids`, `has_key`, `forget`, `revoke_key`.
+"""Bearer tokens stored as sha256 hashes. Public API: `key_hash`, `mint_key_hash`, `load_keys`, `load_hashes`, `lookup`, `create_key`, `list_key_ids`, `has_key`, `forget`, `revoke_key`.
 
 Redis set `api_keys` is the fast copy. SQLite is the durable copy.
 Hash `api_key_owners` maps a created key id to the sha256 of the bearer that created it.
@@ -26,6 +26,11 @@ class AuthDenied(Exception):
 def key_hash(token: str) -> str:
     """Stable sha256 hex of the bearer token."""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def mint_key_hash() -> str:
+    """sha256 of a new token. The token is discarded here and is not stored."""
+    return key_hash(secrets.token_urlsafe(32))
 
 
 async def load_keys(client, tokens: Iterable[str]) -> None:

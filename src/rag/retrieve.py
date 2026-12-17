@@ -1,4 +1,4 @@
-"""Search. Public API: `Retriever.search(query, config, filters, k)`, `load_retriever()`, `rrf_fuse`.
+"""Search. Public API: `Retriever.search(query, config, filters, k)`, `load_retriever()`, `live_retriever()`, `rrf_fuse`.
 
 Four configs, each building on the one before:
 - `vector`: nearest chunks by meaning (Qdrant)
@@ -11,6 +11,7 @@ Every config applies the same `Filters` before ranking, so a filtered-out chunk 
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from qdrant_client import QdrantClient
 
@@ -21,6 +22,13 @@ from .index import Filters, open_client
 from .store import read_jsonl
 
 CONFIGS = ("vector", "bm25", "hybrid", "rerank")
+# One open retriever per index folder. Embedded Qdrant rejects a second client.
+_LIVE: dict[str, "Retriever"] = {}
+
+
+def live_retriever(index: Path | str) -> "Retriever | None":
+    """The retriever this process already has open on `index`, if `close` has not run."""
+    return _LIVE.get(str(Path(index).resolve()))
 
 
 @dataclass(frozen=True)
@@ -51,6 +59,9 @@ class Retriever:
     def close(self) -> None:
         """Release the local Qdrant lock so the next command in this process can open the index."""
         self.client.close()
+        key = getattr(self, "_index_path", None)
+        if key is not None and _LIVE.get(key) is self:
+            _LIVE.pop(key, None)
 
     def search(self, query: str, config: str = "hybrid", *, filters: Filters = Filters(), k: int = K) -> list[Hit]:
         if config not in CONFIGS:
@@ -117,5 +128,8 @@ def load_retriever(paths: IndexPaths = IndexPaths(), *, embedder: Embedder | Non
     log("load: BM25 index built in memory")
     client = open_client(paths.index)
     log(f"load: Qdrant opened at {paths.index}")
-    return Retriever(client, bm25, embedder or Embedder(cache=paths.embedding_cache, log=log), chunks,
-                     reranker=reranker or Reranker(), log=log)
+    retriever = Retriever(client, bm25, embedder or Embedder(cache=paths.embedding_cache, log=log), chunks,
+                          reranker=reranker or Reranker(), log=log)
+    retriever._index_path = str(Path(paths.index).resolve())
+    _LIVE[retriever._index_path] = retriever
+    return retriever

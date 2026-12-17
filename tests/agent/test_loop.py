@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from src.agent.adapters.faults import FaultyTools, parse_faults
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
-from src.agent.core.loop import AgentLoop
+from src.agent.core.loop import AgentLoop, Session
 from src.agent.core.retry import RetryPolicy
 from src.agent.domain.types import Limits, LlmReply, Message, ToolCall, ToolOutcome
 from src.agent.tools.ticket import TicketArgs
@@ -630,3 +630,27 @@ def test_explicit_search_property_wins_over_memory():
     )
     loop.run("price?", session=session)
     assert tools.calls[0][1]["property"] == "Equiton Tower"
+
+
+def test_repeated_incomplete_write_call_asks_the_user_instead_of_looping():
+    """Log gateway/log_20261217T110043Z: body without title, repeated until max_steps."""
+    incomplete = [
+        ToolCall(id=f"c{i}", name="request_more_details", arguments='{"body": "Buyer asked for the rent roll."}')
+        for i in range(1, 6)
+    ]
+    replies = [LlmReply(content=None, tool_calls=[call], tokens_in=1, tokens_out=1) for call in incomplete]
+    port = _TicketPort()
+    loop = _ticket_loop("confirm", replies, port, limits=Limits(max_steps=6, max_repeats=2))
+    session = Session()
+    trace = loop.run("File a details request with this body.", session)
+
+    assert trace.stop == "answer"
+    assert not trace.stop.startswith("max_")
+    assert trace.answer is not None
+    assert "request_more_details" in trace.answer
+    assert "title" in trace.answer
+    assert "?" in trace.answer
+    assert port.calls == 0
+    assert trace.confirm_asked == []
+    assert [step.kind for step in trace.steps] == ["model", "tool", "model"]
+    assert [m.role for m in session.history] == ["user", "assistant"]

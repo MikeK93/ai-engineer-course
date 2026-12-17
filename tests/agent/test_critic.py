@@ -51,6 +51,19 @@ def test_s_label_resolves_through_labels_map():
     assert bad is not None
 
 
+def test_wrapped_chunk_id_counts_as_the_bare_id():
+    cid = "pdfs__1028_Johnson_Street_Listing_Brochure_1__compressed_2#abc"
+    answer = f"The price is $1 (source: [chunk id: {cid}])."
+    assert extract_citations(answer) == [cid]
+    assert critic(answer, _evidence(cid)) is None
+
+
+def test_wrapped_unknown_chunk_id_is_reported_bare():
+    msg = critic("See [chunk id: pdfs__wrong#0].", _evidence("pdfs__doc#0"))
+    assert msg is not None
+    assert "pdfs__wrong#0" in msg
+
+
 def test_extract_citations_handles_at_and_hash():
     ids = extract_citations(
         "See [pdfs__OAM-European-Value-Fund-Offering-Memorandum-2020-12-31---Addendum-2021-12-23@addendum-1#3]."

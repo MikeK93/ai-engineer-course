@@ -28,9 +28,6 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
 
-      # Same invocation as agent-api.yml. bash expands the glob.
-      - name: API and architecture
-        run: python -m pytest tests/agent/test_api*.py tests/agent/test_architecture.py -q
-
-      - name: RAG and RAG eval
-        run: python -m pytest tests/rag tests/rag_eval -q
+      # Same Python command as agent-api.yml. Live OpenRouter smoke stays skipped.
+      - name: Unit tests
+        run: python -m pytest tests -q

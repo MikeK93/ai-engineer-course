@@ -1,34 +1,50 @@
-"""SSE playback for an answer that is already complete."""
+"""SSE bytes for a live run. Public API: `frame`, `map_event`, `terminal`, `HEARTBEAT`, `SSE_HEADERS`.
+
+Event names come from `output_check`. Heartbeats are comments, not events.
+"""
 
 import json
 
+from src.agent.core.output_check import finish_events, sse_event
+from src.agent.domain.stream import DraftClear, DraftDelta, StreamEvent, ToolEnded, ToolStarted
 
-def _sse(kind: str, payload: dict) -> str:
-    """One server-sent event. Only `token`, `done`, and `error` are allowed."""
-    if kind not in {"token", "done", "error"}:
-        raise ValueError(kind)
-    return f"event: {kind}\ndata: {json.dumps(payload)}\n\n"
+HEARTBEAT = ": heartbeat\n\n"
 
-
-def _finished_answer_chunks(text: str) -> list[str]:
-    """Word pieces of an answer that is already complete. Playback only."""
-    parts = text.split(" ")
-    last = len(parts) - 1
-    chunks: list[str] = []
-    for index, part in enumerate(parts):
-        if index < last:
-            chunks.append(part + " ")
-        elif part:
-            chunks.append(part)
-    return chunks
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no",
+}
 
 
-def _playback(stop: str, answer: str | None):
-    """SSE lines for a finished trace. Same shape as `POST /ask/stream`."""
-    text = answer or ""
-    if stop == "answer" and text:
-        for piece in _finished_answer_chunks(text):
-            yield _sse("token", {"text": piece})
-        yield _sse("done", {"stop": "answer", "answer": text})
-    else:
-        yield _sse("error", {"stop": stop, "answer": text})
+def frame(kind: str, payload: dict) -> str:
+    """One server-sent event. Unknown kinds are rejected."""
+    name, body = sse_event(kind, payload)
+    return f"event: {name}\ndata: {json.dumps(body)}\n\n"
+
+
+def map_event(event: StreamEvent) -> str:
+    """Domain progress as one SSE frame. Arguments and results stay off the wire."""
+    if isinstance(event, DraftDelta):
+        return frame("draft_delta", {"text": event.text})
+    if isinstance(event, DraftClear):
+        return frame("draft_clear", {})
+    if isinstance(event, ToolStarted):
+        return frame("tool_start", {"id": event.id, "name": event.name})
+    if isinstance(event, ToolEnded):
+        body: dict = {"id": event.id, "name": event.name, "status": event.status}
+        if event.detail:
+            body["detail"] = event.detail
+        return frame("tool_result", body)
+    raise TypeError(type(event).__name__)
+
+
+def terminal(
+    stop: str,
+    answer: str | None,
+    *,
+    unverified: bool = False,
+    cached: bool = False,
+) -> str:
+    """The one frame that ends a finished run."""
+    kind, payload = finish_events(stop, answer, unverified=unverified, cached=cached)[0]
+    return frame(kind, payload)

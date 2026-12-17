@@ -6,7 +6,7 @@ endif
 AGENT_MEMORY_PATH ?= output/agent_memory.json
 export AGENT_MEMORY_PATH
 
-.PHONY: install run rag-all extract poisoned agent agent-eval api
+.PHONY: install run rag-all extract poisoned agent agent-eval catalog-eval api ui
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -57,6 +57,10 @@ agent:
 agent-eval:
 	$(PYTHON) main.py agent-eval --min-pass 0.50 $(if $(ONLY),--only $(ONLY)) $(if $(REPEAT),--repeat $(REPEAT)) $(if $(TAG),--tag $(TAG))
 
+# Catalog filter eval. Optional: TAG=smoke. A key adds the model row.
+catalog-eval:
+	$(PYTHON) main.py catalog-eval $(if $(TAG),--tag $(TAG))
+
 # real docs + data/poisoned fixtures -> data/poisoned/{md,chunks.jsonl} + index_hw03/
 # Does not rewrite data/chunks.jsonl or index/.
 poisoned:
@@ -67,3 +71,7 @@ poisoned:
 # MCP server.
 mcp:
 	$(PYTHON) main.py mcp-server --http --host 127.0.0.1 --port 8080
+
+# Website only. Vite dev server on port 5173. Expects the API already on 8000.
+ui:
+	npm run dev --prefix web -- --port 5173

@@ -79,7 +79,7 @@ One process holds the embedded Qdrant index; Cursor and `main.py agent` connect 
 }
 ```
 
-# HW03: Agent system
+# Agent system
 
 Hand-written tool-calling agent (OpenRouter `openai/gpt-4o-mini`, prompt v9) over the shared corpus MCP. Eval tasks live in `evals/agent_tasks.json`. Numbers below are pasted from `python main.py agent-report --tag final` (reads `evals/runs/first/summary.json` and `evals/runs/final/summary.json`); regenerating that command writes `evals/runs/final/REPORT.md` and `results/final/REPORT.md` and does not rewrite this file.
 

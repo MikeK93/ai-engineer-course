@@ -1,4 +1,4 @@
-"""Fixed-window rate limit. Public API: `hit`, `peek`.
+"""Fixed-window rate limit. Public API: `hit`, `peek`, `clear`, `fill`.
 
 INCR and EXPIRE share one pipeline so the counter always has a TTL.
 The Redis key contains the api-key hash. `peek` reads that counter and does not INCR.
@@ -68,3 +68,13 @@ async def hit(
     return RateDecision(
         429, {"Retry-After": str(retry_after)}, count=hits, limit=limit
     )
+
+
+async def clear(client, key_hash: str, *, window_seconds: int, now: float) -> None:
+    """Drop this window so the next hit starts from zero."""
+    await client.delete(_bucket_key(key_hash, window_seconds, now))
+
+
+async def fill(client, key_hash: str, *, limit: int, window_seconds: int, now: float) -> None:
+    """Use up the window. The next hit is denied until it rolls."""
+    await client.set(_bucket_key(key_hash, window_seconds, now), limit, ex=window_seconds)

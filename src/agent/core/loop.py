@@ -6,7 +6,9 @@ extra context, history, question). Without a session it stays system + optional
 extra context + question. `extra_context` is prompt-only; Trace and history keep
 the raw question. Before every model call it asks `check_limits`.
 Before a tool runs, the same tool and parsed arguments may already have run
-`max_repeats` times; one more stops with `max_repeats` and does not run. A reply
+`max_repeats` times; one more stops with `max_repeats` and does not run. A call
+that fails validation and repeats the same arguments does not run either: the
+loop stops as `answer` with a code-made question for the missing fields. A reply
 with no tool calls stops as `answer`. A limit stops with that reason and a
 code-made partial answer: the limit name plus the tool text already retrieved.
 That summary is not another model call.
@@ -31,8 +33,9 @@ trace.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,6 +51,7 @@ from src.agent.core.untrusted import wrap_untrusted
 from src.agent.domain.checkpoint import EvidenceSnapshot, LoopCheckpoint
 from src.agent.domain.evidence import Evidence
 from src.agent.domain.ports import Clock, LlmPort
+from src.agent.domain.stream import DraftClear, DraftDelta, StreamEvent, ToolEnded, ToolStarted
 from src.agent.domain.trace import (
     UNTRUSTED_INJECTION_MARKER,
     AttemptRecord,
@@ -115,7 +119,11 @@ class _Rows:
 
 
 class AgentLoop:
-    """One question in, one trace out. `resume` continues a confirm pause."""
+    """One question in, one trace out. `resume` continues a confirm pause.
+
+    `astream` yields live progress for every model turn. The finished run is
+    `trace`, not an event. `run` and `arun` still call `chat` and `achat`.
+    """
 
     def __init__(
         self,
@@ -153,11 +161,17 @@ class AgentLoop:
         self._rows = _Rows()
         self._evidence = Evidence()
         self._ttft_ms: int | None = None
+        self._trace: Trace | None = None
 
     @property
     def pending(self) -> PendingCall | None:
         """Side effect waiting for confirm, or None when the loop is not paused."""
         return self._pending.call
+
+    @property
+    def trace(self) -> Trace | None:
+        """Finished run. None when a live stream stops for failure or cancellation."""
+        return self._trace
 
     def export_checkpoint(self) -> LoopCheckpoint:
         """Snapshot for a confirm pause. The caller stores it; this loop may be dropped."""
@@ -220,6 +234,7 @@ class AgentLoop:
             order=tuple(snap.order),
         )
         self._ttft_ms = checkpoint.ttft_ms
+        self._trace = None
         self._bind_arg_defaults_for(None)
 
     def run(
@@ -255,21 +270,105 @@ class AgentLoop:
         session: Session | None = None,
         *,
         extra_context: str | None = None,
-    ) -> Trace:
-        """Async `run` through `llm.astream`. `ttft_ms` is the first content delta."""
+    ) -> AsyncIterator[StreamEvent]:
+        """Live progress for one question. Every model turn uses `llm.astream`.
+
+        `ttft_ms` is the first content delta. The finished `Trace` is `trace`.
+        Caller cancellation closes the model stream and cancels an in-flight tool.
+        It is not a provider failure and does not commit an answer.
+        """
         self._open(question, session, extra_context)
-        before = self._clock.now()
-        reply: LlmReply | None = None
-        async for item in self._llm.astream(self._turn.messages, self._specs):
-            if isinstance(item, str):
-                if self._ttft_ms is None:
-                    self._ttft_ms = int((self._clock.now() - before) * 1000)
-                continue
-            reply = item
-        done = self._take_reply(reply, before)
-        if done is not None:
-            return done
-        return await self._adrive()
+        draft = False
+        tool_task: asyncio.Task | None = None
+        try:
+            while True:
+                while self._pending.queue:
+                    call, effective, blocked = self._pop_call()
+                    if blocked is not None:
+                        if draft:
+                            draft = False
+                            yield DraftClear()
+                        self._trace = blocked
+                        return
+                    before_tool = self._clock.now()
+                    tool_task = asyncio.create_task(self._executor.aexecute(call))
+                    # shortcut: one loop turn finishes a guard pause (it returns
+                    # before any await). A call that reaches the tool is still pending.
+                    await asyncio.sleep(0)
+                    if tool_task.done():
+                        outcome, attempts = tool_task.result()
+                        tool_task = None
+                        paused = self._accept_tool(call, outcome, attempts, before_tool, effective)
+                        if paused is not None:
+                            if draft:
+                                draft = False
+                                yield DraftClear()
+                            self._trace = paused
+                            return
+                        continue
+                    yield ToolStarted(id=call.id, name=call.name)
+                    try:
+                        outcome, attempts = await tool_task
+                    finally:
+                        running = tool_task
+                        tool_task = None
+                        if running is not None and not running.done():
+                            await _cancel_task(running)
+                    if isinstance(outcome, PendingCall):
+                        paused = self._accept_tool(call, outcome, attempts, before_tool, effective)
+                        self._trace = paused
+                        return
+                    self._accept_tool(call, outcome, attempts, before_tool, effective)
+                    status = outcome.status if isinstance(outcome, ToolOutcome) else "error"
+                    detail = _tool_stream_detail(call.name, outcome)
+                    yield ToolEnded(id=call.id, name=call.name, status=status, detail=detail)
+                stopped = self._limit_stop()
+                if stopped is not None:
+                    if draft:
+                        draft = False
+                        yield DraftClear()
+                    self._trace = stopped
+                    return
+                before = self._clock.now()
+                reply: LlmReply | None = None
+                model = self._llm.astream(self._turn.messages, self._specs)
+                try:
+                    while True:
+                        try:
+                            item = await anext(model)
+                        except StopAsyncIteration:
+                            break
+                        if isinstance(item, str):
+                            if not item:
+                                continue
+                            if self._ttft_ms is None:
+                                self._ttft_ms = int((self._clock.now() - before) * 1000)
+                            draft = True
+                            yield DraftDelta(text=item)
+                            continue
+                        reply = item
+                        break
+                finally:
+                    await _aclose(model)
+                if reply is None:
+                    raise RuntimeError("model stream ended without a reply")
+                done = self._take_reply(reply, before)
+                if done is not None:
+                    self._trace = done
+                    return
+                if draft:
+                    draft = False
+                    yield DraftClear()
+        except Exception:
+            if draft:
+                draft = False
+                yield DraftClear()
+            raise
+        finally:
+            running = tool_task
+            tool_task = None
+            if running is not None and not running.done():
+                await _cancel_task(running)
 
     def _open(
         self,
@@ -283,6 +382,7 @@ class AgentLoop:
         self._rows = _Rows()
         self._evidence = Evidence()
         self._ttft_ms = None
+        self._trace = None
         context = (extra_context or "").strip()
         if session is None:
             messages = [Message(role="system", content=self._system)]
@@ -449,11 +549,15 @@ class AgentLoop:
         call = self._pending.queue.pop(0)
         prepared = self._executor.prepare(call)
         effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
-        if isinstance(prepared, dict) and repeat_blocked(
-            self._rows.calls, call.name, effective, self._limits.max_repeats
-        ):
+        if isinstance(prepared, dict):
+            if repeat_blocked(self._rows.calls, call.name, effective, self._limits.max_repeats):
+                self._pending.queue.clear()
+                return call, effective, self._finish(_partial(self._rows.calls, "max_repeats"), "max_repeats")
+        elif repeat_blocked(self._rows.calls, call.name, effective, 1):
+            # The model saw this validation error and sent the same arguments again.
+            # Only the user can supply what is missing, so hand control back.
             self._pending.queue.clear()
-            return call, effective, self._finish(_partial(self._rows.calls, "max_repeats"), "max_repeats")
+            return call, effective, self._finish(_ask_user(call.name, prepared.text), "answer")
         return call, effective, None
 
     def _accept_tool(
@@ -547,6 +651,68 @@ class AgentLoop:
         )
 
 
+def _pause_cancellation() -> int:
+    task = asyncio.current_task()
+    if task is None:
+        return 0
+    absorbed = 0
+    while task.cancelling():
+        task.uncancel()
+        absorbed += 1
+    return absorbed
+
+
+def _resume_cancellation(absorbed: int) -> None:
+    if not absorbed:
+        return
+    task = asyncio.current_task()
+    if task is None:
+        return
+    for _ in range(absorbed):
+        task.cancel()
+
+
+async def _aclose(source: object) -> None:
+    close = getattr(source, "aclose", None)
+    if close is None:
+        return
+    absorbed = _pause_cancellation()
+    try:
+        result = close()
+        if result is None:
+            return
+        try:
+            await result
+        except (asyncio.CancelledError, GeneratorExit):
+            raise
+        except Exception:
+            return
+    finally:
+        _resume_cancellation(absorbed)
+
+
+async def _cancel_task(task: asyncio.Task) -> None:
+    if task.done():
+        return
+    absorbed = _pause_cancellation()
+    task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        return
+    finally:
+        _resume_cancellation(absorbed)
+
+
+def _tool_stream_detail(name: str, outcome: object) -> str | None:
+    if name != "remember" or not isinstance(outcome, ToolOutcome):
+        return None
+    text = outcome.text.strip()
+    if not text or text.startswith("ERROR:"):
+        return None
+    return text
+
+
 def _partial(calls: list[ToolCallRecord], reason: str) -> str:
     """Name the limit and quote each tool result. No model call."""
     lines = [f"Partial answer: stopped by {reason}."]
@@ -556,6 +722,12 @@ def _partial(calls: list[ToolCallRecord], reason: str) -> str:
     lines.append("Retrieved chunks:")
     lines.extend(f"{call.name}: {call.result}" for call in calls)
     return "\n".join(lines)
+
+
+def _ask_user(tool: str, error: str) -> str:
+    """Code-made question for a call that keeps failing validation. No model call."""
+    detail = error.removeprefix("ERROR:").strip()
+    return f"I can't run {tool} yet: {detail}. Could you give me the missing information?"
 
 
 def _parsed_args(raw: str) -> dict[str, Any]:

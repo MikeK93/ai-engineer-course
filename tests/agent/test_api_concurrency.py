@@ -6,7 +6,8 @@ import time
 import fakeredis
 import httpx
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.types import LlmReply
 
@@ -52,6 +53,7 @@ def test_overlapping_asks_embed_off_the_loop(monkeypatch):
             await load_keys(app.state.redis, ["secret"])
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                attach_investor(app, client, digest=key_hash("secret"))
                 started = time.perf_counter()
                 first, second = await asyncio.gather(
                     client.post("/ask", json={"question": "What is the price?"}, headers=headers),

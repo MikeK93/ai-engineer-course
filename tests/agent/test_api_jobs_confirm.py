@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.api_keys import load_keys
 from src.agent.app.api import create_app
 from src.agent.domain.types import LlmReply, ToolCall
+from tests.agent.investor_session import attach_investor
 
 
 class ConfirmLLM:
@@ -39,6 +40,7 @@ def test_confirm_allows_tool_and_deny_records_refusal(monkeypatch, tmp_path):
             "API_KEY_BUDGET_USD": "10",
             "AGENT_PROMPT": "v1",
             "AGENT_OFFERS_LEDGER": str(tmp_path / "offers.jsonl"),
+            "USER_DB": str(tmp_path / "users.sqlite"),
         }
     )
     headers = {"Authorization": "Bearer secret"}
@@ -69,6 +71,7 @@ def test_confirm_allows_tool_and_deny_records_refusal(monkeypatch, tmp_path):
     with TestClient(app) as client:
         app.state.llm = ConfirmLLM(call)
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client)
         allowed = finish(client, True)
         denied = finish(client, False)
     assert allowed["status"] == "done"

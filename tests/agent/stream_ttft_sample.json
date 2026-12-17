@@ -1,0 +1,9 @@
+{
+  "route": "POST /ask/stream",
+  "model": "openrouter/openai/gpt-4o-mini",
+  "questions": [
+    "What monthly lease rate does the industrial brochure state as Lease Rate/Mo for the 2,702 SF space?",
+    "What building size in square feet is listed for 5301 E 39th Ave in Denver?",
+    "What lease rate per square foot per month is listed for 600 Coolidge Dr in Folsom?"
+  ]
+}

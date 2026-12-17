@@ -1,7 +1,8 @@
-"""Semantic cache on the gateway Redis client. Public API: `scope_key`, `lookup`, `remember`.
+"""Semantic cache on the gateway Redis client. Public API: `scope_key`, `lookup`, `remember`, `lookup_stream`, `remember_stream`.
 
 shortcut: linear scan of one Redis list per scope, upgrade when a scope outgrows a demo.
 Unset `min_cosine` makes `lookup` return None. The scope excludes the question text.
+JSON reads `sem:`. Live SSE reads `ssem:v1:` and skips a row that is not explicitly verified.
 """
 
 import hashlib
@@ -75,4 +76,56 @@ async def remember(client, scope: str, vector: list[float], answer: str, *, ttl:
         return
     key = f"sem:{scope}"
     await client.rpush(key, json.dumps({"v": vector, "a": answer}))
+    await client.expire(key, ttl)
+
+
+def _stream_answer(row: object) -> str | None:
+    if not isinstance(row, dict) or row.get("v") != 1 or row.get("unverified") is not False:
+        return None
+    answer = row.get("answer")
+    if not isinstance(answer, str) or not answer or not isinstance(row.get("vec"), list):
+        return None
+    return answer
+
+
+async def lookup_stream(
+    client, scope: str, vector: list[float], *, min_cosine: float | None
+) -> str | None:
+    """Nearest verified SSE answer in this scope, or None. Legacy rows are skipped."""
+    if min_cosine is None:
+        return None
+    best: tuple[float, str] | None = None
+    for raw in await client.lrange(f"ssem:v1:{scope}", 0, -1):
+        try:
+            row = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        answer = _stream_answer(row)
+        if answer is None:
+            continue
+        score = _cosine(vector, row["vec"])
+        if score < min_cosine:
+            continue
+        if best is None or score > best[0]:
+            best = (score, answer)
+    return best[1] if best else None
+
+
+async def remember_stream(
+    client,
+    scope: str,
+    vector: list[float],
+    answer: str,
+    *,
+    ttl: int,
+    error: bool,
+    unverified: bool,
+) -> None:
+    """Store one completed unflagged SSE answer. Errors and flagged answers are skipped."""
+    if error or unverified or not answer:
+        return
+    key = f"ssem:v1:{scope}"
+    await client.rpush(
+        key, json.dumps({"v": 1, "vec": vector, "answer": answer, "unverified": False})
+    )
     await client.expire(key, ttl)

@@ -1,4 +1,4 @@
-"""Composition root. Public API: `build_agent`, `open_mcp`, `open_mcp_stdio`, `open_mcp_http`.
+"""Composition root. Public API: `build_agent`, `open_mcp`, `open_mcp_stdio`, `open_mcp_http`, `call_local_write`.
 
 This is the only module that names the litellm client, the corpus adapter, the MCP
 client, and the local tools together. Pass an already-started `mcp` for production
@@ -26,7 +26,7 @@ import shlex
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
 from src.agent.adapters.corpus_search import open_index
@@ -44,6 +44,7 @@ from src.agent.core.retry import RetryPolicy
 from src.agent.core.search_defaults import bind_search_defaults
 from src.agent.core.untrusted import wrap_untrusted
 from src.agent.domain.ports import Clock, CorpusIndex, LlmPort, MemoryStorePort
+from src.agent.domain.stream import StreamEvent
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Limits, PendingCall, ToolOutcome
 from src.agent.tools.local_tools import LocalTools
@@ -159,6 +160,21 @@ class _DetailsRequest:
             )
             return ToolOutcome(text=text, status="ok")
         return self._inner.call(name, args, deadline)
+
+
+def call_local_write(
+    env: Mapping[str, str], session_id: str, name: str, args: Mapping, deadline: float
+) -> ToolOutcome:
+    """Run one write the MCP server does not list. Same ledger as the agent."""
+    details = _DetailsRequest(
+        LocalTools(None, calculate=False, metrics=False),
+        env,
+        lambda: session_id,
+    )
+    try:
+        return details.call(name, dict(args), deadline)
+    except Exception as exc:
+        return ToolOutcome(text=f"ERROR: {exc}", status="error")
 
 
 class _Routed:
@@ -288,6 +304,7 @@ class AgentSession:
         self._fixed_rag = fixed_rag
         self._loop: AgentLoop | None = None
         self.pending: PendingCall | None = None
+        self.trace: Trace | None = None
 
     def run(self, question: str, session: Session | None = None) -> Trace:
         """One user question. The tool deadline is this call's `max_seconds`."""
@@ -319,6 +336,32 @@ class AgentSession:
             raise RuntimeError("no run to resume")
         return self._sync(await self._loop.aresume(allowed))
 
+    async def astream(
+        self,
+        question: str,
+        session: Session | None = None,
+        extra_context: str | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """Live progress for one question. The finished `Trace` is `trace`, not an event."""
+        extra = (extra_context or "").strip()
+        if self._fixed_rag is not None:
+            docs = self._fixed_rag(question)
+            rag = f"Documents for the answer:\n{wrap_untrusted(docs)}"
+            extra = f"{extra}\n\n{rag}" if extra else rag
+        extra = extra or None
+        self._loop = self._start()
+        self.trace = None
+        self.pending = None
+        try:
+            async for event in self._loop.astream(question, session=session, extra_context=extra):
+                yield event
+        finally:
+            if self._loop.trace is not None:
+                self._sync(self._loop.trace)
+            else:
+                self.pending = self._loop.pending
+                self.trace = None
+
     def export_checkpoint(self):
         """Loop pause snapshot. Raises when there is no run."""
         if self._loop is None:
@@ -333,6 +376,7 @@ class AgentSession:
 
     def _sync(self, trace: Trace) -> Trace:
         self.pending = None if self._loop is None else self._loop.pending
+        self.trace = trace
         return trace
 
     def close(self) -> None:
@@ -360,6 +404,7 @@ def build_agent(
     metrics: bool | None = None,
     environ: Mapping[str, str] | None = None,
     autonomy: str = "confirm",
+    hold_writes: bool = False,
     memory: Memory | None = None,
     memory_store: MemoryStorePort | None = None,
     use_memory: bool = True,
@@ -428,10 +473,15 @@ def build_agent(
         critic_messages = load_critic_messages() if use_critic else None
         model = llm or _live_llm()
         prices = load_agent_config(env)
+        confirmed = set(mcp_side_effects)
+        if hold_writes:
+            # The listing stream stores the card. Allow confirms on the server later.
+            confirmed.discard("request_more_details")
+            confirmed.discard("submit_offer")
         guard = Guard(
             autonomy,
             {spec.name for spec in listed if spec.side_effect},
-            confirmed_by_server=mcp_side_effects,
+            confirmed_by_server=confirmed,
         )
     except Exception:
         if owner is not None:

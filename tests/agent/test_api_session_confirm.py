@@ -29,8 +29,14 @@ class PausingLLM:
             return LlmReply(content=None, tool_calls=[self.call], tokens_in=1, tokens_out=1)
         return LlmReply(content="noted", tokens_in=1, tokens_out=1)
 
+    async def astream(self, messages, specs):
+        reply = await self.achat(messages, specs)
+        if reply.content:
+            yield reply.content
+        yield reply
 
-def test_confirm_turn_is_visible_on_the_next_ask(tmp_path, monkeypatch):
+
+def test_stream_rejects_confirm_and_does_not_write_the_offer(tmp_path, monkeypatch):
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr(
         "src.agent.app.lifespan.connect",
@@ -57,31 +63,25 @@ def test_confirm_turn_is_visible_on_the_next_ask(tmp_path, monkeypatch):
         assert missing.status_code == 404
         created = client.post("/sessions", headers=headers)
         session_id = created.json()["session_id"]
-        first = client.post(
+        denied = client.post(
+            f"/sessions/{session_id}/ask",
+            json={"question": "Please submit the offer.", "autonomy": "confirm"},
+            headers=headers,
+        )
+        assert denied.status_code == 422
+        assert not denied.headers["content-type"].startswith("text/event-stream")
+        assert fake.seen == []
+        assert not ledger.exists()
+        read_only = client.post(
             f"/sessions/{session_id}/ask",
             json={"question": "Please submit the offer."},
             headers=headers,
         )
-        assert first.status_code == 200
+        assert read_only.status_code == 200
         assert not ledger.exists()
         assert not (tmp_path / "tickets.jsonl").exists()
-        second = client.post(
-            f"/sessions/{session_id}/ask",
-            json={"question": "What is waiting?"},
-            headers=headers,
-        )
-        assert second.status_code == 200
-        assert not ledger.exists()
-        stateless = client.post("/ask", json={"question": "stateless only"}, headers=headers)
-        assert stateless.status_code == 200
-
-    follow = next(turn for turn in fake.seen if any(content == "What is waiting?" for _role, content in turn))
-    contents = [content for _role, content in follow]
-    assert "Please submit the offer." in contents
-    assert any("1028 Johnson Street" in content and "waiting for confirmation" in content.lower() for content in contents)
-    assert any("submit_offer" in content and "all cash" in content for content in contents)
     stored = app.state.session_store.load(session_id)
-    stored_text = [content for _role, content in stored]
+    stored_text = [content for _role, content, _at in stored or []]
     assert "Please submit the offer." in stored_text
-    assert any("1028 Johnson Street" in content for content in stored_text)
-    assert "stateless only" not in stored_text
+    assert not any("waiting for confirmation" in content.lower() for content in stored_text)
+    assert not ledger.exists()

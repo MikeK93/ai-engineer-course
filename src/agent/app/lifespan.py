@@ -14,7 +14,7 @@ from src.agent.adapters.llm_litellm import LiteLlm
 from src.agent.adapters.redis_pool import close
 from src.agent.adapters.redis_pool import connect
 from src.agent.app.config import load_agent_config
-from src.agent.app.job_runner import run_job
+from src.agent.app.job_runner import ingest_extract, run_job
 from src.agent.app.wiring import open_mcp_http
 
 
@@ -38,6 +38,12 @@ async def lifespan(app) -> AsyncIterator[None]:
     cfg = load_agent_config(env)
     fallback = (env.get("LLM_FALLBACK_MODEL") or "").strip() or None
     app.state.llm = LiteLlm(model=cfg.model, api_key=cfg.api_key, fallback_model=fallback)
+    named = (env.get("CATALOG_FILTER_MODEL") or "").strip()
+    if not named or named == "<REPLACE_ME>":
+        named = cfg.model
+    app.state.filter_llm = (
+        LiteLlm(model=named, api_key=cfg.api_key, timeout=8) if cfg.api_key else None
+    )
     mode = (env.get("JOB_QUEUE") or ("arq" if app.state.env_is_process else "inline")).strip().lower()
     app.state.arq_pool = None
     if mode == "arq":
@@ -51,7 +57,14 @@ async def lifespan(app) -> AsyncIterator[None]:
     else:
 
         async def _process(job_id: str) -> None:
-            await run_job(app.state.redis, app.state.env, app.state.llm, app.state.mcp, job_id)
+            await run_job(
+                app.state.redis,
+                app.state.env,
+                app.state.llm,
+                app.state.mcp,
+                job_id,
+                ingest_extract(app.state.env),
+            )
 
         app.state.job_queue = InlineJobQueue(_process)
     try:

@@ -11,6 +11,7 @@ from src.agent.adapters.job_store import create, get, update
 from src.agent.app.api import create_app
 from src.agent.app.job_runner import run_job
 from src.agent.domain.types import LlmReply, ToolCall
+from tests.agent.investor_session import attach_investor
 
 
 class ConfirmLLM:
@@ -47,6 +48,7 @@ def test_get_shows_pending_tool_without_checkpoint(monkeypatch, tmp_path):
             "API_KEY_BUDGET_USD": "10",
             "AGENT_PROMPT": "v1",
             "AGENT_OFFERS_LEDGER": str(tmp_path / "offers.jsonl"),
+            "USER_DB": str(tmp_path / "users.sqlite"),
         }
     )
     headers = {"Authorization": "Bearer secret"}
@@ -54,6 +56,7 @@ def test_get_shows_pending_tool_without_checkpoint(monkeypatch, tmp_path):
     with TestClient(app) as client:
         app.state.llm = ConfirmLLM(_offer_call())
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client)
         created = client.post(
             "/jobs/listing-batch",
             json={"questions": ["Submit an offer."]},
@@ -140,6 +143,7 @@ def test_confirm_continues_later_questions(monkeypatch, tmp_path):
             "API_KEY_BUDGET_USD": "10",
             "AGENT_PROMPT": "v1",
             "AGENT_OFFERS_LEDGER": str(tmp_path / "offers.jsonl"),
+            "USER_DB": str(tmp_path / "users2.sqlite"),
         }
     )
     headers = {"Authorization": "Bearer secret"}
@@ -147,6 +151,7 @@ def test_confirm_continues_later_questions(monkeypatch, tmp_path):
     with TestClient(app) as client:
         app.state.llm = MixedLLM()
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client)
         created = client.post(
             "/jobs/listing-batch",
             json={"questions": ["Submit an offer.", "price of A"]},
