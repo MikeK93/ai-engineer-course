@@ -6,7 +6,9 @@ extra context, history, question). Without a session it stays system + optional
 extra context + question. `extra_context` is prompt-only; Trace and history keep
 the raw question. Before every model call it asks `check_limits`.
 Before a tool runs, the same tool and parsed arguments may already have run
-`max_repeats` times; one more stops with `max_repeats` and does not run. A reply
+`max_repeats` times; one more stops with `max_repeats` and does not run. A call
+that fails validation and repeats the same arguments does not run either: the
+loop stops as `answer` with a code-made question for the missing fields. A reply
 with no tool calls stops as `answer`. A limit stops with that reason and a
 code-made partial answer: the limit name plus the tool text already retrieved.
 That summary is not another model call.
@@ -318,7 +320,8 @@ class AgentLoop:
                         return
                     self._accept_tool(call, outcome, attempts, before_tool, effective)
                     status = outcome.status if isinstance(outcome, ToolOutcome) else "error"
-                    yield ToolEnded(id=call.id, name=call.name, status=status)
+                    detail = _tool_stream_detail(call.name, outcome)
+                    yield ToolEnded(id=call.id, name=call.name, status=status, detail=detail)
                 stopped = self._limit_stop()
                 if stopped is not None:
                     if draft:
@@ -546,11 +549,15 @@ class AgentLoop:
         call = self._pending.queue.pop(0)
         prepared = self._executor.prepare(call)
         effective = prepared if isinstance(prepared, dict) else _parsed_args(call.arguments)
-        if isinstance(prepared, dict) and repeat_blocked(
-            self._rows.calls, call.name, effective, self._limits.max_repeats
-        ):
+        if isinstance(prepared, dict):
+            if repeat_blocked(self._rows.calls, call.name, effective, self._limits.max_repeats):
+                self._pending.queue.clear()
+                return call, effective, self._finish(_partial(self._rows.calls, "max_repeats"), "max_repeats")
+        elif repeat_blocked(self._rows.calls, call.name, effective, 1):
+            # The model saw this validation error and sent the same arguments again.
+            # Only the user can supply what is missing, so hand control back.
             self._pending.queue.clear()
-            return call, effective, self._finish(_partial(self._rows.calls, "max_repeats"), "max_repeats")
+            return call, effective, self._finish(_ask_user(call.name, prepared.text), "answer")
         return call, effective, None
 
     def _accept_tool(
@@ -697,6 +704,15 @@ async def _cancel_task(task: asyncio.Task) -> None:
         _resume_cancellation(absorbed)
 
 
+def _tool_stream_detail(name: str, outcome: object) -> str | None:
+    if name != "remember" or not isinstance(outcome, ToolOutcome):
+        return None
+    text = outcome.text.strip()
+    if not text or text.startswith("ERROR:"):
+        return None
+    return text
+
+
 def _partial(calls: list[ToolCallRecord], reason: str) -> str:
     """Name the limit and quote each tool result. No model call."""
     lines = [f"Partial answer: stopped by {reason}."]
@@ -706,6 +722,12 @@ def _partial(calls: list[ToolCallRecord], reason: str) -> str:
     lines.append("Retrieved chunks:")
     lines.extend(f"{call.name}: {call.result}" for call in calls)
     return "\n".join(lines)
+
+
+def _ask_user(tool: str, error: str) -> str:
+    """Code-made question for a call that keeps failing validation. No model call."""
+    detail = error.removeprefix("ERROR:").strip()
+    return f"I can't run {tool} yet: {detail}. Could you give me the missing information?"
 
 
 def _parsed_args(raw: str) -> dict[str, Any]:

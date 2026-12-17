@@ -41,6 +41,7 @@ class ToolEnded(BaseModel):
     id: str
     name: str
     status: str
+    detail: str | None = None
 
 
 StreamEvent = DraftDelta | DraftClear | ToolStarted | ToolEnded

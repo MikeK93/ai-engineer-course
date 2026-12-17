@@ -31,7 +31,10 @@ def map_event(event: StreamEvent) -> str:
     if isinstance(event, ToolStarted):
         return frame("tool_start", {"id": event.id, "name": event.name})
     if isinstance(event, ToolEnded):
-        return frame("tool_result", {"id": event.id, "name": event.name, "status": event.status})
+        body: dict = {"id": event.id, "name": event.name, "status": event.status}
+        if event.detail:
+            body["detail"] = event.detail
+        return frame("tool_result", body)
     raise TypeError(type(event).__name__)
 
 
