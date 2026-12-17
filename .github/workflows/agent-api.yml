@@ -28,3 +28,24 @@ jobs:
       # Live OpenRouter smoke stays skipped unless AGENT_LIVE_LLM=1.
       - name: Unit tests
         run: python -m pytest tests -q
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test

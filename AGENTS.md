@@ -79,7 +79,7 @@ Default MCP list (server): `search_corpus`, `calculate`, `property_metrics`. Wit
 
 - HTTP API: `python main.py api` or `make api` (uvicorn on port 8000 by default).
 - Offline gateway bench: `python main.py api-bench` (FakeLLM in CI; refreshes `# Production` in repo-root `REPORT.md`).
-- Gateway CI: `.github/workflows/agent-api.yml` runs `pytest tests -q` offline. The live OpenRouter smoke stays skipped unless `AGENT_LIVE_LLM=1`.
+- Gateway CI: `.github/workflows/agent-api.yml` runs `pytest tests -q` and `npm test` in `web/`, both offline. The live OpenRouter smoke stays skipped unless `AGENT_LIVE_LLM=1`.
 - Response cache skip rules: README `# Production` → **Response Cache** (stateless success only; never eval).
 
 ## Working protocol

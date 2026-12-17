@@ -28,6 +28,6 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
 
-      # Same invocation as agent-api.yml. Live OpenRouter smoke stays skipped.
+      # Same Python command as agent-api.yml. Live OpenRouter smoke stays skipped.
       - name: Unit tests
         run: python -m pytest tests -q
