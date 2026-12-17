@@ -9,7 +9,7 @@ import fakeredis
 from src.agent.adapters.job_store import create, get
 from src.agent.adapters.listing_schema import apply_schema, live_extract
 from src.agent.adapters.listing_store import SqliteListingStore
-from src.agent.app.job_runner import run_job
+from src.agent.app.job_runner import requeue_job, run_job
 from src.agent.domain.listing import Listing, Source
 from src.llm import LLMResult
 from src.schema import (
@@ -456,3 +456,81 @@ def test_reingest_upserts_extracted_fields_on_the_existing_listing(tmp_path, mon
         "2024-06-01",
     )
     assert [item.id for item in store.catalog()] == [updated.id]
+
+
+def test_retry_of_a_done_ingest_upserts_the_existing_listing(tmp_path, monkeypatch):
+    """Requeue of the same finished ingest replaces extracted fields on that listing.
+
+    The corpus already holds the file, so the second pass adds no chunks and no
+    second listing. A published row stays published. A field the extractor omits stays.
+    """
+    calls = {"n": 0}
+
+    def gate(*_args, **_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return 1, None, "Indexed offering text zephyrloom"
+        return 0, "upload__src-1", "Indexed offering text zephyrloom"
+
+    def extract(_text: str) -> RealEstateListing:
+        if calls["n"] == 1:
+            return _extracted()
+        return RealEstateListing(
+            name="Fresh Pier",
+            deal_type=DealType.lease,
+            type=PropertyType.retail,
+            total_price=TotalPrice(amount=500000),
+            size=PropertySize(sf=3300),
+            location=Location(city="Houston", street1="50 New St"),
+        )
+
+    monkeypatch.setattr("src.agent.app.job_runner.ingest_file", gate)
+    monkeypatch.setattr("src.agent.app.job_runner._UPLOADS", tmp_path / "uploads")
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    db = tmp_path / "listings.sqlite"
+    store = SqliteListingStore(db)
+    store.save_source(
+        Source(
+            id="src-1",
+            broker_id="broker-1",
+            kind="file",
+            locator="gs10_document.html",
+            body=_CARD,
+            submitted_at=datetime.now(timezone.utc),
+        )
+    )
+    env = {"LISTING_DB": str(db)}
+    held: dict = {}
+
+    async def body() -> None:
+        job = await create(redis, kind="ingest", total=1, source_id="src-1")
+        await run_job(redis, env, None, None, job["id"], extract)
+        row = next(item for item in store.for_broker("broker-1"))
+        held["id"] = row.id
+        store.save_listing(
+            row.model_copy(update={"name": "Hand Name", "seller": "Ada Broker", "published": True})
+        )
+        fresh = await requeue_job(redis, job["id"])
+        assert fresh["status"] == "pending"
+        assert fresh["result"] is None
+        await run_job(redis, env, None, None, job["id"], extract)
+        done = await get(redis, job["id"])
+        assert done["status"] == "done"
+        assert done["result"]["already_stored"] is True
+        assert done["result"]["listing_ids"] == [held["id"]]
+
+    asyncio.run(body())
+    rows = store.for_broker("broker-1")
+    assert [item.id for item in rows] == [held["id"]]
+    assert store.source("src-1") is not None
+    updated = rows[0]
+    assert updated.published is True
+    assert updated.source_id == "src-1"
+    assert updated.name == "Fresh Pier"
+    assert updated.deal_type == "lease"
+    assert updated.property_type == "retail"
+    assert updated.price == 500000
+    assert updated.address == "50 New St"
+    assert updated.city == "Houston"
+    assert updated.seller == "Ada Broker"
+    assert calls["n"] == 2
