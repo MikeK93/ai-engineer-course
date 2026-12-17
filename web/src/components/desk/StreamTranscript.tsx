@@ -37,6 +37,7 @@ export function StreamTranscript({
   unverified = false,
   cached = false,
   error,
+  waiting = false,
   testId,
   review = false,
   toolsByAssistantTurn,
@@ -51,6 +52,7 @@ export function StreamTranscript({
   unverified?: boolean
   cached?: boolean
   error?: string | null
+  waiting?: boolean
   testId?: string
   review?: boolean
   onTryAgain?: () => void
@@ -93,6 +95,7 @@ export function StreamTranscript({
       ) : testId ? (
         <ul data-testid={testId} />
       ) : null}
+      {waiting && !draft ? <WaitingForReply /> : null}
       {tools.length > 0 ? <ToolCallList tools={tools} live /> : null}
       {draft && !finished ? (
         <div className="flex flex-col items-start gap-1">
@@ -135,6 +138,21 @@ export function StreamTranscript({
           {error}
         </p>
       ) : null}
+    </div>
+  )
+}
+
+function WaitingForReply() {
+  return (
+    <div className="flex flex-col items-start gap-1" role="status" aria-label="Waiting for a reply">
+      <span className="text-xs text-muted-foreground">Agent</span>
+      <div className="rounded-xl border border-border bg-card px-4 py-3">
+        <span className="chat-wait" aria-hidden>
+          <span />
+          <span />
+          <span />
+        </span>
+      </div>
     </div>
   )
 }

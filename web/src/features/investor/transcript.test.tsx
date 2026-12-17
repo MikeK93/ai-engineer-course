@@ -25,6 +25,11 @@ describe('investor transcript', () => {
     expect(row.getAttribute('title')).toContain('focus_property=1028 Johnson Street')
   })
 
+  it('shows a waiting mark before the first stream event', () => {
+    render(<StreamTranscript waiting />)
+    expect(screen.getByRole('status', { name: /waiting for a reply/i })).toBeTruthy()
+  })
+
   it('shows Try again on max_steps without chunk debug in the answer body', () => {
     const onTryAgain = vi.fn()
     const debugAnswer =

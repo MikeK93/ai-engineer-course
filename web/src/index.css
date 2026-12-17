@@ -401,6 +401,42 @@ textarea.field {
   }
 }
 
+.chat-wait {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 12px;
+}
+
+.chat-wait span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+  animation: chat-wait 1s ease-in-out infinite;
+}
+
+.chat-wait span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.chat-wait span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes chat-wait {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
 .skeleton-table {
   overflow: clip;
   border: 1px solid var(--border);

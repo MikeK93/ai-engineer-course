@@ -113,7 +113,7 @@ describe('ListingThreadPage', () => {
     fireEvent.change(screen.getByLabelText(/question/i), {
       target: { value: 'What is the price?' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /ask in thread/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }))
 
     await waitFor(() => {
       const draftBlock = screen.getByText('Draft').closest('div')
@@ -199,7 +199,7 @@ describe('ListingThreadPage', () => {
     fireEvent.change(screen.getByLabelText(/question/i), {
       target: { value: 'Yes, I allow the offer.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /ask in thread/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }))
 
     await waitFor(() => {
       expect(mockedConsume).toHaveBeenCalledWith(

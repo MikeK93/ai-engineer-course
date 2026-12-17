@@ -256,8 +256,8 @@ export function SessionsPage({ focusListingId: focusListingIdProp }: SessionsPag
                       ? 'Ask about this listing'
                       : 'Ask about the catalog in general'
                   }
-                  submitLabel={activeListingId ? 'Ask in thread' : 'Ask'}
-                  streamingLabel={activeListingId ? 'Streaming…' : 'Asking…'}
+                  submitLabel="Send"
+                  streamingLabel="Sending…"
                   seededQuestion={seededQuestion}
                   onSeedConsumed={() => {
                     if (!seededQuestion || seedHandled.current) return

@@ -79,10 +79,12 @@ export function SessionThreadChat({
   const [cached, setCached] = useState(false)
   const [streamError, setStreamError] = useState<string | null>(null)
   const [streaming, setStreaming] = useState(false)
+  const [awaiting, setAwaiting] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
   const [toolsRevision, setToolsRevision] = useState(0)
   const seededOnce = useRef(false)
   const lastQuestion = useRef('')
+  const sawStream = useRef(false)
 
   const history = useQuery({
     queryKey: ['investor', 'messages', sessionId],
@@ -104,6 +106,7 @@ export function SessionThreadChat({
     setCached(false)
     setStreamError(null)
     setShowConfirm(false)
+    setAwaiting(false)
     seededOnce.current = false
   }, [sessionId])
 
@@ -158,17 +161,29 @@ export function SessionThreadChat({
     setTerminalAnswer(null)
     setUnverified(false)
     setCached(false)
+    sawStream.current = false
+    setAwaiting(true)
     void queryClient.invalidateQueries({ queryKey: ['investor', 'messages', sessionId] })
+    const noteStream = () => {
+      if (sawStream.current) return
+      sawStream.current = true
+      setAwaiting(false)
+    }
     try {
       const result = await consumeSseAsk(
         `/sessions/${encodeURIComponent(sessionId)}/ask`,
         { question },
         undefined,
         {
-          onDraftDelta: (chunk) => setDraft((prev) => prev + chunk),
+          onDraftDelta: (chunk) => {
+            noteStream()
+            setDraft((prev) => prev + chunk)
+          },
           onDraftClear: () => setDraft(''),
-          onToolStart: (tool) =>
-            setTools((prev) => [...prev.filter((row) => row.id !== tool.id), tool]),
+          onToolStart: (tool) => {
+            noteStream()
+            setTools((prev) => [...prev.filter((row) => row.id !== tool.id), tool])
+          },
           onToolResult: (tool) =>
             setTools((prev) => [...prev.filter((row) => row.id !== tool.id), tool]),
         },
@@ -198,6 +213,7 @@ export function SessionThreadChat({
     } catch (caught) {
       setStreamError(humanizeError(caught))
     } finally {
+      setAwaiting(false)
       setStreaming(false)
     }
   }
@@ -254,6 +270,7 @@ export function SessionThreadChat({
             unverified={unverified}
             cached={cached}
             error={streamError}
+            waiting={awaiting}
             onTryAgain={() => {
               void retryAsk(lastQuestion.current)
             }}
