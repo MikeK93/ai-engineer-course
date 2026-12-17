@@ -217,6 +217,25 @@ export function JobStatus({
           </p>
         ) : null}
       </div>
+      {job.kind === 'ingest' && job.status === 'done' ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm">Run ingest again for the same source.</p>
+          <div>
+            <Button
+              type="button"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Retry
+            </Button>
+          </div>
+          {retry.isError ? (
+            <p className="text-sm" role="alert">
+              {humanizeError(retry.error)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {job.kind === 'ingest' ? (
         <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
           <div>

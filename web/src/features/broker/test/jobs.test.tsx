@@ -342,4 +342,48 @@ describe('JobsPage', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     expectNoUiApiCalls(mockedApiJson)
   })
+
+  it('retries a finished ingest so the same source can be extracted again', async () => {
+    const user = userEvent.setup()
+    mockedApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/jobs/ingest-abc/retry' && init?.method === 'POST') {
+        return {
+          id: 'ingest-abc',
+          kind: 'ingest',
+          status: 'pending',
+          error: null,
+          result: null,
+        }
+      }
+      if (path === '/jobs/ingest-abc') {
+        return {
+          id: 'ingest-abc',
+          kind: 'ingest',
+          status: 'done',
+          source: { id: 'src-1', kind: 'file', locator: 'gs10_document.pdf', viewable: true },
+          result: {
+            already_stored: true,
+            listing_ids: ['lst-1'],
+            missing: ['address', 'city'],
+          },
+        }
+      }
+      return {}
+    })
+
+    renderBroker(<JobDetailPage />, {
+      route: '/desk/jobs/ingest-abc',
+      routePath: '/desk/jobs/:jobId',
+    })
+
+    expect(await screen.findByText('gs10_document.pdf')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/jobs/ingest-abc/retry', {
+        method: 'POST',
+      })
+    })
+    expect(await screen.findByText('pending')).toBeInTheDocument()
+    expectNoUiApiCalls(mockedApiJson)
+  })
 })

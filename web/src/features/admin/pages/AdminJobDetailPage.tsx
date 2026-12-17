@@ -128,7 +128,21 @@ export function AdminJobDetailPage() {
       {job ? (
         <>
           <div className="page-head">
-            <PageTitle>Job</PageTitle>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <PageTitle>Job</PageTitle>
+              {job.kind === 'ingest' && job.status === 'done' ? (
+                <Button
+                  type="button"
+                  disabled={retry.isPending}
+                  onClick={() => retry.mutate()}
+                >
+                  Retry
+                </Button>
+              ) : null}
+            </div>
+            {job.kind === 'ingest' && job.status === 'done' ? (
+              <p className="page-lede">Run ingest again for the same source.</p>
+            ) : null}
           </div>
           <section className="panel">
             <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
@@ -224,25 +238,11 @@ export function AdminJobDetailPage() {
                   </dd>
                 </div>
               ) : null}
-              {job.kind === 'ingest' && job.status === 'done' ? (
+              {job.kind === 'ingest' && job.status === 'done' && retry.isError ? (
                 <div className="sm:col-span-2">
-                  <dt className="metric-label">Retry</dt>
-                  <dd className="mt-1 text-sm">
-                    <p>Run ingest again for the same source.</p>
-                    <Button
-                      type="button"
-                      className="mt-3"
-                      disabled={retry.isPending}
-                      onClick={() => retry.mutate()}
-                    >
-                      Retry
-                    </Button>
-                    {retry.isError ? (
-                      <p className="mt-2" role="alert">
-                        {humanizeError(retry.error)}
-                      </p>
-                    ) : null}
-                  </dd>
+                  <p className="text-sm" role="alert">
+                    {humanizeError(retry.error)}
+                  </p>
                 </div>
               ) : null}
               {job.status === 'error' || job.error ? (

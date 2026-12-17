@@ -326,6 +326,7 @@ describe('AdminJobsPage', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText(/listing_ids/)).not.toBeInTheDocument()
     expect(screen.queryByText(/already_stored/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('links an already-stored ingest to the listing this account can open', async () => {
