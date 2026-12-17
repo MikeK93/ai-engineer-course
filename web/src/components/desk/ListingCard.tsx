@@ -27,7 +27,7 @@ export function ListingCard({
         <span className="text-[15px] text-muted-foreground">{listing.city}</span>
       </div>
       <div className="grid grid-cols-3 gap-x-5 gap-y-6">
-        <Metric label="Price" value={formatPrice(listing.price)} />
+        <Metric label="Total price" value={formatPrice(listing.total_price ?? null)} />
         <Metric label="NOI" value={formatNoi(listing.noi)} />
         <Metric label="Cap rate" value={formatCapRate(listing.cap_rate)} />
         <Metric label="Size" value={formatSize(listing.size)} />

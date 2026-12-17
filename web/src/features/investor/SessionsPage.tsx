@@ -287,7 +287,10 @@ export function SessionsPage({ focusListingId: focusListingIdProp }: SessionsPag
                   <section className="panel">
                     <h2 className="m-0 mb-3.5 text-base font-semibold">This listing</h2>
                     <div className="grid grid-cols-2 gap-4">
-                      <SideMetric label="Price" value={formatPrice(published.data.price)} />
+                      <SideMetric
+                        label="Total price"
+                        value={formatPrice(published.data.total_price ?? null)}
+                      />
                       <SideMetric
                         label="Cap rate"
                         value={formatCapRate(published.data.cap_rate)}

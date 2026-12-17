@@ -1,4 +1,4 @@
-import { formatPrice, formatSize } from '@/features/guest/format'
+import { formatSize } from '@/features/guest/format'
 import type { DeskListing } from '@/features/broker/types'
 
 type SchemaKey =
@@ -6,7 +6,6 @@ type SchemaKey =
   | 'deal_type'
   | 'property_type'
   | 'type_other'
-  | 'total_price'
   | 'size_sqft'
   | 'condition'
   | 'region'
@@ -19,7 +18,6 @@ const ROWS: { key: SchemaKey; label: string }[] = [
   { key: 'deal_type', label: 'Deal type' },
   { key: 'property_type', label: 'Property type' },
   { key: 'type_other', label: 'Type detail' },
-  { key: 'total_price', label: 'Total price' },
   { key: 'size_sqft', label: 'Lot size' },
   { key: 'condition', label: 'Condition' },
   { key: 'region', label: 'Region' },
@@ -50,9 +48,6 @@ function displayValue(key: SchemaKey, listing: Partial<Record<SchemaKey, string 
   const raw = listing[key]
   if (!hasValue(raw)) {
     return EMPTY
-  }
-  if (key === 'total_price') {
-    return formatPrice(raw as number)
   }
   if (key === 'size_sqft') {
     return formatSize(raw as number)

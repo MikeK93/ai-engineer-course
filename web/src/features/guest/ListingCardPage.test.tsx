@@ -17,6 +17,7 @@ const card = {
   address: '1 Main St',
   city: 'Austin',
   price: 1_500_000,
+  total_price: 1_500_000,
   noi: 80_000,
   cap_rate: 0.08,
   size: 12_000,
@@ -40,6 +41,9 @@ describe('ListingCardPage', () => {
     expect(apiJson).toHaveBeenCalledWith('/listings/lst-austin')
     expect(screen.getAllByText('Austin').length).toBeGreaterThan(0)
     expect(screen.getByText('2024-05-01')).toBeInTheDocument()
+    expect(screen.getByText('$1,500,000')).toBeInTheDocument()
+    expect(screen.getByText('Total price')).toBeInTheDocument()
+    expect(screen.queryByText('Price')).not.toBeInTheDocument()
     expect(screen.getByText('Name')).toBeInTheDocument()
     expect(screen.getByText('Seller')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /save to watchlist/i })).not.toBeInTheDocument()
@@ -98,10 +102,10 @@ describe('ListingCardPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows a dash for null price, not $0', async () => {
+  it('shows a dash for null total price, not $0', async () => {
     vi.mocked(apiJson).mockResolvedValue({
       ...card,
-      price: null,
+      total_price: null,
     })
 
     renderListingCard('lst-unpriced')
@@ -114,10 +118,10 @@ describe('ListingCardPage', () => {
     expect(screen.queryByText('$0')).not.toBeInTheDocument()
   })
 
-  it('formats a stored price of zero as $0', async () => {
+  it('formats a stored total price of zero as $0', async () => {
     vi.mocked(apiJson).mockResolvedValue({
       ...card,
-      price: 0,
+      total_price: 0,
     })
 
     renderListingCard('lst-free')
