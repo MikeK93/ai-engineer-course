@@ -1,7 +1,8 @@
-# api, redis, mcp, and job-worker. The API uses MCP_URL only (no stdio spawn).
+# api, redis, mcp, job-worker, and web. The API uses MCP_URL only (no stdio spawn).
 # index_hw03 is the local poisoned corpus index. mcp opens it. api mounts it
 # read-only so the response-cache index_version sees a rebuild. The API does
-# not open the index for search.
+# not open the index for search. web proxies /api to api so login cookies stay
+# on the site origin. MCP is not published.
 services:
   redis:
     image: redis:7-alpine
@@ -29,9 +30,13 @@ services:
       MCP_URL: http://mcp:8080/mcp
       API_KEY_DB: /data/api_keys.sqlite
       CORPUS_INDEX_DIR: /index_hw03
+      SESSION_DB: /app/output/sessions.sqlite
+      LISTING_DB: /app/output/listings.sqlite
     volumes:
       - api_keys:/data
       - ./index_hw03:/index_hw03:ro
+      # sessions, listings, and the other desk sqlite files beside them (accounts too)
+      - ./output:/app/output
     ports:
       - "8000:8000"
     depends_on:
@@ -45,10 +50,21 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       MCP_URL: http://mcp:8080/mcp
+      LISTING_DB: /app/output/listings.sqlite
     command: ["python", "main.py", "job-worker"]
+    volumes:
+      - ./output:/app/output
     depends_on:
       - redis
       - mcp
+
+  web:
+    build:
+      context: ./web
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
 
 volumes:
   api_keys:

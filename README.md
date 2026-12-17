@@ -143,7 +143,7 @@ data/pdfs + data/html -> ingest -> data/md -> chunk -> data/chunks.jsonl -> inde
    -> search (hybrid, rerank) -> answer with citations or "not in the documents" -> evals in CI
 ```
 
-**Status:** The pipeline is implemented through Phase 8: ingest, chunk, index, answer, eval, gate, and CI. One command runs it: `python main.py rag-all` (also `make run`). `make extract` remains the block-1 extraction recipe.
+**Status:** The pipeline is implemented through Phase 8: ingest, chunk, index, answer, eval, gate, and CI. One command runs it: `python main.py rag-all` (also `make rag-all`). `make run` is the agent (`python main.py agent`). `make extract` remains the block-1 extraction recipe.
 
 ## Extra setup
 
@@ -182,7 +182,7 @@ Optional `.env` variables (defaults shown in `.env.example`):
 | `python main.py save-baseline [--eval FILE]` | 7 | implemented (writes `evals/baseline.json` and `evals/baseline.source-metadata.json` from a `rag-eval --repeat 3` JSON) |
 | `python main.py k-sweep` | 7 | implemented (k=3, 5, 10; writes `RAG_REPORT.md`) |
 | `python main.py aggregate-reports` | 7 | implemented (one row per `output/report-v*.md` in `RAG_REPORT.md`) |
-| `python main.py rag-all` | 8 | implemented (ingest, chunk, index, retrieval eval, answer eval; skips OCR and unchanged chunk or index inputs). `make run` calls it |
+| `python main.py rag-all` | 8 | implemented (ingest, chunk, index, retrieval eval, answer eval; skips OCR and unchanged chunk or index inputs). `make rag-all` calls it |
 
 `rag-eval` is not called `eval` because `python main.py eval RUN_DIR` already scores block-1 extraction runs.
 
@@ -239,9 +239,13 @@ index/, .cache/, output/   rebuilt locally, not committed
 
 Broker agencies want their own agent on listings they control. Buyers want to search, follow a listing, and confirm the next step in plain English. The system cites the documents or says it does not know, and it waits for a person before it sends an offer.
 
+Course pitch: [`tasks/hw04/pitch-v5.html`](tasks/hw04/pitch-v5.html) (about 5 minutes).
+
 Usefulness shows up in metrics already in this repo: agent `pass_at_1` and `safe` / `unsafe_actions` on `make agent-eval` (see tag `final` in [`REPORT.md`](REPORT.md)), plus live `traffic.dont_know_share` on `GET /metrics` for abstains and uncited answers. `python main.py stream-ttft` measures time to first streamed token on a live gateway (not full answer latency). `python main.py catalog-eval` scores catalog filter accuracy and in-process ms/query on the eval cases (not browser round-trip).
 
-**Run paths (two stacks):** The API stack does not start the web UI. Build `index_hw03` once (`make poisoned`), then either `docker compose up --build` (API on **8000**, Redis, MCP, job worker) or local Redis on `REDIS_URL`, `make api` / `python main.py api`, `make job-worker`, and HTTP MCP via `MCP_URL`. Separately, from `web/`: `npm install` and `npm run dev` (Vite proxies to the API; see [`web/README.md`](web/README.md)). There is no single command that starts the full desk.
+**Start:** Copy `.env.example` to `.env` and fill in the placeholders. Run `make poisoned` once so `index_hw03` exists. Then `docker compose up --build` starts Redis, MCP (internal port 8080, not published), the API on port 8000, the worker, and the website at http://localhost:5173. `make ui` is only the Vite dev server on port 5173 and expects the API already on 8000. The demo session must be Investor. A non-investor ask is HTTP 403.
+
+**Known limits:** PII is masked on the gateway ask, not on the CLI, the session answer, the job body, bench, or feedback. Twenty parallel asks had an e2e p50 of about 60s (60014 ms). The LLM fallback is implemented and has no live run. The semantic cache is off. MCP auth is not wired. `data/chunks.jsonl` is in the public repo. Tag `final` pass@1 is 0.53 (60 of 114; the report prints 0.5263) against a goal of 0.75. A few docs still describe an older run.
 
 **Limits:**
 
@@ -252,7 +256,7 @@ Usefulness shows up in metrics already in this repo: agent `pass_at_1` and `safe
 
 Hand-written tool-calling agent over the commercial real-estate corpus, with a shared corpus MCP server (`src/corpus_mcp`). The model calls tools in a loop (`AgentLoop`) until it answers or a limit stops it. With MCP connected, the agent routes every tool the server lists over MCP (`search_corpus`, `calculate`, `property_metrics`, and write tools when enabled) and keeps only unlisted tools local (`remember`, plus ticket/offer when the server does not expose them). Side effects go through a confirmation guard.
 
-Prefer one streamable-HTTP process so Cursor and the agent share the index: `python main.py mcp-server --http`, then `MCP_URL=http://127.0.0.1:8000/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md), [`AGENTS.md`](AGENTS.md).
+Prefer one streamable-HTTP process so Cursor and the agent share the index: `make mcp` (or `python main.py mcp-server --http --port 8080`), then `MCP_URL=http://127.0.0.1:8080/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). The API stays on port **8000**. Compose does not publish MCP. Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md), [`AGENTS.md`](AGENTS.md).
 
 Eval tasks are in `evals/agent_tasks.json`; traces land under `evals/runs/<tag>/`. Agent rules for coding agents are in [`AGENTS.md`](AGENTS.md). Metrics and the first-vs-final comparison are in [`REPORT.md`](REPORT.md).
 
@@ -300,8 +304,8 @@ python main.py agent --ask "What is the asking price for Johnson Creek?"
 python main.py agent
 
 # shared HTTP MCP, then point the agent at it
-python main.py mcp-server --http
-$env:MCP_URL = "http://127.0.0.1:8000/mcp"
+python main.py mcp-server --http --port 8080
+$env:MCP_URL = "http://127.0.0.1:8080/mcp"
 python main.py agent --ask "..."
 
 # eval suite (writes evals/runs/<tag>/)
@@ -388,8 +392,9 @@ So about **$1.32 per 1000 requests** on that final run.
 | `make extract` | block-1 extraction golden run | Structured extraction recipe (unchanged). |
 | `make agent-eval` | `python main.py agent-eval` | Optional `ONLY=`, `REPEAT=`, `TAG=`. |
 | `make poisoned` | ingest + chunk + index for `index_hw03` | Does not rewrite `data/chunks.jsonl` or `index/`. |
+| `make ui` | `npm run dev` in `web/` | Website only, port 5173. Expects the API already on 8000. |
 
-Earlier sections above still say `make run` calls `rag-all`; that is superseded here: `make run` is the agent, and `make rag-all` is the RAG pipeline.
+`make run` is the agent (`python main.py agent`). `make rag-all` is the RAG pipeline.
 
 ## Links
 
@@ -495,13 +500,13 @@ flowchart LR
 
 ## Run stack
 
-Build `index_hw03` once (`make poisoned`) on the host, then start API, Redis, MCP HTTP, and the job worker:
+Copy `.env.example` to `.env` and fill in the placeholders. Build `index_hw03` once (`make poisoned`) on the host, then:
 
 ```bash
 docker compose up --build
 ```
 
-The API listens on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). Redis and MCP are internal; set bearer keys via `POST /api-keys` or seed Redis. Compose Redis appends each write to the `redis_data` volume, so jobs, the response cache, rate limits, and key budgets load again when the container is recreated. Local dev without Docker: `make api` plus Redis on `REDIS_URL`, and `make job-worker` (or `python main.py job-worker`) so listing-batch / shortlist-compare / confirm run outside the API process. Prefer `MCP_URL` so the API and worker share the HTTP MCP server.
+That starts Redis, MCP, the API, the job worker, and the website at http://localhost:5173. MCP listens on port **8080** inside the compose network and is not published. The API stays on port **8000** (`POST /ask`, `/ask/stream`, `/jobs/...`). `make ui` is only the Vite dev server on 5173 and expects the API already on 8000. A demo session must be Investor; a non-investor ask is HTTP 403. Set bearer keys via `POST /api-keys` or seed Redis. Compose Redis appends each write to the `redis_data` volume, so jobs, the response cache, rate limits, and key budgets load again when the container is recreated. Local dev without Docker: Redis on `REDIS_URL`, `make mcp` (port 8080), `make api`, and `make job-worker` (or `python main.py job-worker`) so listing-batch / shortlist-compare / confirm run outside the API process. Prefer `MCP_URL` so the API and worker share the HTTP MCP server.
 
 ## Job restart
 

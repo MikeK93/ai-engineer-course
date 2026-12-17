@@ -1,0 +1,9 @@
+# Bind-mounted at runtime. Do not bake the index or local sqlite into the API image.
+/index_hw03
+/index
+/output
+# Cookie secret and keys stay in compose env_file, not in the image.
+.env
+# The web image builds from web/. The API image does not need this tree.
+/web/node_modules
+/web/dist

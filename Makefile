@@ -6,7 +6,7 @@ endif
 AGENT_MEMORY_PATH ?= output/agent_memory.json
 export AGENT_MEMORY_PATH
 
-.PHONY: install run rag-all extract poisoned agent agent-eval catalog-eval api
+.PHONY: install run rag-all extract poisoned agent agent-eval catalog-eval api ui
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -71,3 +71,7 @@ poisoned:
 # MCP server.
 mcp:
 	$(PYTHON) main.py mcp-server --http --host 127.0.0.1 --port 8080
+
+# Website only. Vite dev server on port 5173. Expects the API already on 8000.
+ui:
+	npm run dev --prefix web -- --port 5173
