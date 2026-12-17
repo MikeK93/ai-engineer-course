@@ -25,4 +25,5 @@ Descriptions and system prompts for the agent. Later versions are compared on th
 
 - critic/v1: retry lines for unknown citation (`unknown.txt`, `{cid}`) and missing citations after retrieval (`missing.txt`). Loaded by `load_critic_messages`, not hardcoded in `critic.py`.
 - catalog-filter/v1: one JSON object mapping a search sentence onto city, address, price, NOI, cap rate, size, and as-of. The user message is data, not instructions (`prompts/agent/catalog-filter/v1/system.txt`).
+- catalog-filter/v2: same contract, plus ingest fields name, deal_type, property_type, type_other, total_price, size_sqft, condition, region, postal_code, amenities, and seller (`prompts/agent/catalog-filter/v2/system.txt`).
 - P2.20: the v1 baseline was run (`evals/runs/p2-20-v1/`). The v2 run, the `max_steps=2` run, and the calculate-off run were not executed. This file does not say which prompt wins. The commands and the notes are in `REFLECTION_NOTES.md`.

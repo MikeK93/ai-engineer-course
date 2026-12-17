@@ -1,6 +1,9 @@
 """Catalog filters from plain language. Public API: `catalog_filters`, `filters_from_completion`.
 
-`catalog_filters` reads the field words price, NOI, cap rate, size, as-of, address, and city.
+`catalog_filters` reads field words: name, deal type, property type, type other, total price,
+size sqft, condition, region, postal code, amenities, seller, and price, NOI, cap rate, size,
+as-of, address, city. It then applies known values for deal_type, property_type, condition,
+and region (``in <place>``).
 Words that name none of those fields add no filter. It does not call a model.
 `filters_from_completion` keeps known fields from one JSON object.
 """
@@ -13,14 +16,67 @@ _PHRASES = (
     ("cap rate", "cap_rate"),
     ("as-of", "as_of"),
     ("as of", "as_of"),
+    ("total price", "total_price"),
+    ("size sqft", "size_sqft"),
+    ("deal type", "deal_type"),
+    ("property type", "property_type"),
+    ("type other", "type_other"),
+    ("postal code", "postal_code"),
     ("price", "price"),
     ("noi", "noi"),
     ("size", "size"),
     ("address", "address"),
     ("city", "city"),
+    ("name", "name"),
+    ("condition", "condition"),
+    ("region", "region"),
+    ("amenities", "amenities"),
+    ("seller", "seller"),
+)
+_HINT_PHRASES = (
+    ("for sale", "deal_type", "sale"),
+    ("for lease", "deal_type", "lease"),
+    ("mixed use", "property_type", "mixed_use"),
+    ("new build", "condition", "new_build"),
+    ("under construction", "condition", "under_construction"),
+    ("needs renovation", "condition", "needs_renovation"),
+    ("multifamily", "property_type", "multifamily"),
+    ("industrial", "property_type", "industrial"),
+    ("hospitality", "property_type", "hospitality"),
+    ("commercial", "property_type", "commercial"),
+    ("agricultural", "property_type", "agricultural"),
+    ("residential", "property_type", "residential"),
+    ("warehouse", "property_type", "warehouse"),
+    ("building", "property_type", "building"),
+    ("renovated", "condition", "renovated"),
+    ("office", "property_type", "office"),
+    ("retail", "property_type", "retail"),
+    ("lease", "deal_type", "lease"),
+    ("hotel", "property_type", "hotel"),
+    ("other", "property_type", "other"),
+    ("sale", "deal_type", "sale"),
+    ("land", "property_type", "land"),
 )
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
-_NUMERIC = frozenset({"price", "noi", "cap_rate", "size"})
+_IN_REGION = re.compile(r"\bin\s+([A-Za-z][\w'-]*(?:\s+[A-Za-z][\w'-]*)*)", re.IGNORECASE)
+_NUMERIC = frozenset({"price", "noi", "cap_rate", "size", "total_price", "size_sqft"})
+_TEXT = frozenset(
+    {
+        "as_of",
+        "address",
+        "city",
+        "name",
+        "deal_type",
+        "property_type",
+        "type_other",
+        "condition",
+        "region",
+        "postal_code",
+        "amenities",
+        "seller",
+    }
+)
+_KNOWN = _NUMERIC | _TEXT
 
 
 def catalog_filters(text: str) -> dict[str, float | str]:
@@ -42,11 +98,13 @@ def catalog_filters(text: str) -> dict[str, float | str]:
                 start = end
             else:
                 start = at + 1
-    found.sort()
+    found.sort(key=lambda row: (row[0], -row[1]))
     picked: list[tuple[int, int, str]] = []
     cursor = -1
     for at, end, name in found:
         if at < cursor:
+            continue
+        if picked and picked[-1][0] == at:
             continue
         picked.append((at, end, name))
         cursor = end
@@ -60,7 +118,40 @@ def catalog_filters(text: str) -> dict[str, float | str]:
                 out.setdefault(name, number)
         elif raw.strip(" ,."):
             out.setdefault(name, raw.strip(" ,."))
+    _apply_value_hints(text, folded, out)
     return out
+
+
+def _apply_value_hints(text: str, folded: str, out: dict[str, float | str]) -> None:
+    ordered = sorted(_HINT_PHRASES, key=lambda row: len(row[0]), reverse=True)
+    hints: list[tuple[int, int, str, str]] = []
+    for phrase, field, value in ordered:
+        if field in out:
+            continue
+        start = 0
+        while start < len(folded):
+            at = folded.find(phrase, start)
+            if at < 0:
+                break
+            end = at + len(phrase)
+            if _bound(folded, at, end):
+                hints.append((at, end, field, value))
+                start = end
+            else:
+                start = at + 1
+    hints.sort()
+    cursor = -1
+    for at, end, field, value in hints:
+        if at < cursor:
+            continue
+        out.setdefault(field, value)
+        cursor = end
+    if "region" not in out:
+        match = _IN_REGION.search(text)
+        if match is not None:
+            place = match.group(1).strip(" ,.")
+            if place:
+                out.setdefault("region", place)
 
 
 def _bound(text: str, start: int, end: int) -> bool:
@@ -91,7 +182,7 @@ def filters_from_completion(content: str | None) -> dict[str, float | str] | Non
     if not isinstance(payload, dict):
         return None
     out: dict[str, float | str] = {}
-    for name in ("price", "noi", "cap_rate", "size", "as_of", "address", "city"):
+    for name in _KNOWN:
         if name not in payload:
             continue
         value = payload[name]

@@ -24,7 +24,7 @@ _PROMPT = (
     / "prompts"
     / "agent"
     / "catalog-filter"
-    / "v1"
+    / "v2"
     / "system.txt"
 )
 
@@ -90,9 +90,15 @@ async def _mapped_filters(
 
 def _matches(row: Listing, selected: dict[str, float | str]) -> bool:
     for name, expected in selected.items():
-        actual = getattr(row, name)
+        actual = getattr(row, name, None)
         if isinstance(expected, str):
-            if not isinstance(actual, str) or actual.casefold() != expected.casefold():
+            if name == "amenities" and isinstance(actual, list):
+                if not any(
+                    isinstance(item, str) and item.casefold() == expected.casefold()
+                    for item in actual
+                ):
+                    return False
+            elif not isinstance(actual, str) or actual.casefold() != expected.casefold():
                 return False
         elif actual != expected:
             return False

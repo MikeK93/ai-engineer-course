@@ -19,7 +19,7 @@ _PROMPT = (
     / "prompts"
     / "agent"
     / "catalog-filter"
-    / "v1"
+    / "v2"
     / "system.txt"
 )
 
