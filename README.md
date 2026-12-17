@@ -528,3 +528,11 @@ Stream cache rows live under `sresp:v1:` and `ssem:v1:`. JSON readers stay on `r
 
 Route checks for a human are the table in [`EXCERCISES.md`](EXCERCISES.md).
 
+## Catalog search eval
+
+`GET /search` turns the sentence into filters with `CATALOG_FILTER_MODEL` when `OPENROUTER_API_KEY` is set, and with the keyword parser when that call is missing or unusable. `python main.py catalog-eval` (`make catalog-eval`, optional `TAG=`) scores both on `evals/catalog_search.json`.
+
+`exact` is the share of questions whose filter map matches the gold map. `precision` and `recall` count field values: an extra city and a missed price each cost a point. An empty gold map that stays empty counts as exact. `$/1` is the mean USD per question, `(tokens_in * 0.15 + tokens_out * 0.60) / 1_000_000`. `$/1000` is that mean times 1000. The keyword row is 0. With no API key the report has the keyword row only.
+
+The run writes `evals/runs/<tag>/REPORT.search.md` and `evals/runs/<tag>/catalog-search.json`. A key makes it a paid model call, so CI leaves it out.
+

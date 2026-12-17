@@ -445,6 +445,30 @@ def cmd_agent_eval(args):
     raise SystemExit(code)
 
 
+def cmd_catalog_eval(args):
+    """Score catalog-search filters. The model row needs OPENROUTER_API_KEY."""
+    import asyncio
+    import os
+
+    from dotenv import load_dotenv
+
+    from src.agent.app.config import load_agent_config
+    from src.agent_eval.catalog_search import run
+
+    load_dotenv(ROOT / ".env")
+    sys.stdout.reconfigure(errors="replace")
+    cfg = load_agent_config()
+    llm = None
+    if cfg.api_key:
+        from src.agent.adapters.llm_litellm import LiteLlm
+
+        named = os.environ.get("CATALOG_FILTER_MODEL", "").strip()
+        if not named or named == "<REPLACE_ME>":
+            named = cfg.model
+        llm = LiteLlm(model=named, api_key=cfg.api_key, timeout=8)
+    raise SystemExit(asyncio.run(run(llm=llm, tag=args.tag)))
+
+
 def cmd_eval_retrieval(args):
     from src.rag_eval.retrieval_eval import run
 
@@ -791,6 +815,13 @@ def main():
     )
     _add_ablation_flags(p)
     p.set_defaults(fn=cmd_agent_eval)
+
+    p = sub.add_parser(
+        "catalog-eval",
+        help="Score catalog search filters for the keyword parser and the filter model",
+    )
+    p.add_argument("--tag", help="Folder name under evals/runs (default: UTC timestamp)")
+    p.set_defaults(fn=cmd_catalog_eval)
 
     p = sub.add_parser(
         "agent-report",

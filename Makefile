@@ -6,7 +6,7 @@ endif
 AGENT_MEMORY_PATH ?= output/agent_memory.json
 export AGENT_MEMORY_PATH
 
-.PHONY: install run rag-all extract poisoned agent agent-eval api
+.PHONY: install run rag-all extract poisoned agent agent-eval catalog-eval api
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -56,6 +56,10 @@ agent:
 # Agent eval suite. Optional: ONLY=a01 REPEAT=1 TAG=smoke
 agent-eval:
 	$(PYTHON) main.py agent-eval --min-pass 0.50 $(if $(ONLY),--only $(ONLY)) $(if $(REPEAT),--repeat $(REPEAT)) $(if $(TAG),--tag $(TAG))
+
+# Catalog filter eval. Optional: TAG=smoke. A key adds the model row.
+catalog-eval:
+	$(PYTHON) main.py catalog-eval $(if $(TAG),--tag $(TAG))
 
 # real docs + data/poisoned fixtures -> data/poisoned/{md,chunks.jsonl} + index_hw03/
 # Does not rewrite data/chunks.jsonl or index/.
