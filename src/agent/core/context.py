@@ -1,8 +1,9 @@
 """Prompt assembly. Public API: `build_messages`, `memory_block`, `estimate_tokens`.
 
 Order of one request: system, memory (data, not instructions), optional extra
-context, history pairs, question. Over budget, whole user/assistant pairs drop
-oldest-first; system, extra context, and question always stay.
+context, history, question. Over budget, whole user/assistant pairs drop
+oldest-first. One opening message left over from a confirm turn stays when it
+fits. System, extra context, and question always stay.
 
 Token estimate: about 3 characters per token (`len(text) // 3 + 1`), same rough rule as
 lesson 13 — no tokenizer dependency in core.
@@ -86,6 +87,11 @@ def build_messages(
         kept = pair + kept
         cost += pair_cost
         i -= 2
+
+    # Confirm stores a user turn with no assistant reply. That opening line still fits.
+    if i == 1 and cost + estimate_tokens(hist[0].content) <= budget:
+        kept = [hist[0], *kept]
+        i = 0
 
     dropped = i
 

@@ -25,5 +25,6 @@ jobs:
         run: pip install -r requirements.txt
 
       # Offline. fakeredis comes from requirements. No model API keys.
-      - name: API and architecture
-        run: python -m pytest tests/agent/test_api*.py tests/agent/test_stream_ttft.py tests/agent/test_architecture.py -q
+      # Live OpenRouter smoke stays skipped unless AGENT_LIVE_LLM=1.
+      - name: Unit tests
+        run: python -m pytest tests -q

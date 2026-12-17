@@ -309,7 +309,7 @@ def test_stream_tool_start_while_the_tool_is_blocked():
     assert ended.id == "c1"
     assert ended.name == "search_corpus"
     assert ended.status == "ok"
-    assert set(ended.model_dump()) == {"id", "name", "status"}
+    assert set(ended.model_dump(exclude_none=True)) == {"id", "name", "status"}
     assert "secret-query" not in _dump(events)
     assert "secret-result" not in _dump(events)
     assert loop.trace is not None

@@ -1,4 +1,4 @@
-"""A listing thread offers submit_offer. A catalog session says where an offer is sent."""
+"""A listing thread and a catalog session both offer submit_offer. Search stays listed."""
 
 import fakeredis
 import pytest
@@ -95,10 +95,8 @@ def test_listing_thread_lists_submit_offer_whether_or_not_the_server_does(
 
 
 @pytest.mark.parametrize("writes", [False, True])
-def test_catalog_session_sends_the_user_to_the_listing_thread(tmp_path, monkeypatch, writes):
+def test_catalog_session_lists_search_and_submit_offer(tmp_path, monkeypatch, writes):
     seen = _ask(tmp_path, monkeypatch, listing=False, writes=writes)
-    assert not set(_WRITES) & seen.tools
-    text = seen.system.lower()
-    assert "listing" in text and "thread" in text and "submit_offer" in text
-    for denial in ("does not exist", "do not exist", "no offer tool", "cannot send offers"):
-        assert denial not in text
+    assert "search_corpus" in seen.tools
+    assert set(_WRITES) <= seen.tools
+    assert "catalog conversation" not in seen.system

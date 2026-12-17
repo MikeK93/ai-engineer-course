@@ -43,6 +43,9 @@ def _sessions_for(request: Request, user: User) -> list[dict]:
     ):
         name = store.resolved_name(session_id, display_name)
         listing = None if listing_id is None else request.app.state.listing_store.listing(listing_id)
+        # The admin column is the listing. A question title is only for a thread with no card.
+        if listing is not None and listing.address.strip():
+            name = listing.address.strip()
         rows.append(
             {
                 "session_id": session_id,

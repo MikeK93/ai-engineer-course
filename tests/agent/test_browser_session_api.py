@@ -74,12 +74,12 @@ def test_messages_and_card_are_owner_only(tmp_path, monkeypatch):
         store.keep_card(session_id, owner_digest, "submit_offer", dict(_OFFER))
         messages = client.get(f"/sessions/{session_id}/messages")
         assert messages.status_code == 200
-        assert messages.json() == {
-            "messages": [
-                {"role": "user", "content": "What is the price?"},
-                {"role": "assistant", "content": "It is 2."},
-            ]
-        }
+        rows = messages.json()["messages"]
+        assert [(row["role"], row["content"]) for row in rows] == [
+            ("user", "What is the price?"),
+            ("assistant", "It is 2."),
+        ]
+        assert all(row["at"] for row in rows)
         card = client.get(f"/sessions/{session_id}/card")
         assert card.status_code == 200
         assert card.json() == {"tool": "submit_offer", "arguments": _OFFER}
