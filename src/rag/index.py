@@ -1,6 +1,7 @@
-"""The vector index (embedded Qdrant) and the filters on it. Public API: `build_index`, `open_client`, `Filters`.
+"""The vector index (embedded Qdrant) and the filters on it. Public API: `build_index`, `upsert_chunks`, `open_client`, `Filters`.
 
-The index is rebuilt from `data/chunks.jsonl` and nothing else, and is never committed. One point per
+`build_index` replaces the collection from `data/chunks.jsonl`. `upsert_chunks` adds one document's
+points and leaves the rest. The index is never committed. One point per
 chunk: the vector of `embedding_text(chunk)` and the whole chunk as payload (clean text, not the
 embedded string). `as_of_num` (YYYYMMDD) is added to the payload so a date can be filtered as a number.
 
@@ -8,6 +9,7 @@ embedded string). `as_of_num` (YYYYMMDD) is added to the payload so a date can b
 Qdrant (`to_qdrant`) and to a plain chunk (`accepts`, used by BM25), so the two searches never disagree.
 """
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,4 +88,31 @@ def build_index(chunks: list[dict], embedder: Embedder, client: QdrantClient, *,
             for i in part])
     log(f"index: {len(chunks)} points in '{collection}' "
         f"({embedder.stats['embedded']} embedded, {embedder.stats['cached']} from cache)")
+    return len(chunks)
+
+
+def upsert_chunks(chunks: list[dict], embedder: Embedder, client: QdrantClient, *,
+                  collection: str = COLLECTION) -> int:
+    """Insert or replace these chunks. Other points in the collection stay."""
+    if not chunks:
+        raise ValueError("no chunks to index")
+    vectors = embedder.embed_documents([embedding_text(c) for c in chunks])
+    if not client.collection_exists(collection):
+        client.create_collection(
+            collection, vectors_config=models.VectorParams(size=len(vectors[0]), distance=models.Distance.COSINE))
+    for doc_id in sorted({c["doc_id"] for c in chunks}):
+        client.delete(collection, points_selector=models.FilterSelector(
+            filter=models.Filter(must=[
+                models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))
+            ])))
+    for start in range(0, len(chunks), UPLOAD_BATCH):
+        part = range(start, min(start + UPLOAD_BATCH, len(chunks)))
+        client.upsert(collection, points=[
+            models.PointStruct(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, chunks[i]["chunk_id"])),
+                vector=vectors[i],
+                payload={**chunks[i], "as_of_num": as_of_num(chunks[i]["as_of"])},
+            )
+            for i in part
+        ])
     return len(chunks)
