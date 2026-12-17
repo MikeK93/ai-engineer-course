@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 import fakeredis
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.adapters.job_store import create
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.types import LlmReply
@@ -31,6 +32,7 @@ def test_metrics_returns_four_signal_groups(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         client.post("/ask", json={"question": "NOI?"}, headers=headers)
         response = client.get("/metrics", headers=headers)
     assert response.status_code == 200

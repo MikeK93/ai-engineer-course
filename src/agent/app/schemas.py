@@ -1,4 +1,4 @@
-"""Gateway JSON bodies. Public API: `AskRequest`, `AskResponse`, `SessionIn`, `StreamAskRequest`.
+"""Gateway JSON bodies. Public API: `AskRequest`, `AskResponse`, `SessionIn`, `StreamAskRequest`, `ConfirmRequest`.
 
 `question` is required. Session fields are optional and named; unknown keys are rejected.
 `AskRequest` is `POST /ask`. `StreamAskRequest` is the two SSE routes.
@@ -28,13 +28,13 @@ class SessionIn(BaseModel):
 
 
 class AskRequest(BaseModel):
-    """One question. `autonomy` defaults to confirm when the client omits it."""
+    """One question. Omitted autonomy is read_only, so Ask does not propose a write."""
 
     model_config = ConfigDict(extra="forbid")
 
     question: str
     session: SessionIn | None = None
-    autonomy: Literal["confirm", "read_only", "auto"] = "confirm"
+    autonomy: Literal["read_only"] = "read_only"
 
 
 class StreamAskRequest(BaseModel):
@@ -45,6 +45,15 @@ class StreamAskRequest(BaseModel):
     question: str
     session: SessionIn | None = None
     autonomy: Literal["read_only"] = "read_only"
+
+
+class ConfirmRequest(BaseModel):
+    """Allow or Deny for the stored card. Empty and close are Deny."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allow: bool | None = None
+    close: bool = False
 
 
 class AskResponse(BaseModel):

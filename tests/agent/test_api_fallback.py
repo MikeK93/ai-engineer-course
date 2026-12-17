@@ -7,6 +7,7 @@ import fakeredis
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.app.api import create_app, get_llm
 from src.agent.app.config import PRICE_IN, PRICE_OUT
@@ -48,6 +49,7 @@ def test_ask_returns_503_when_llm_unavailable(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         response = client.post(
             "/ask",
             json={"question": "What is NOI?"},
@@ -65,6 +67,7 @@ def test_stream_returns_sse_error_on_llm_unavailable(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         response = client.post(
             "/ask/stream",
             json={"question": "What is NOI?"},
@@ -94,6 +97,7 @@ def test_cached_answer_skips_llm_when_primary_would_fail(monkeypatch):
     headers = {"Authorization": "Bearer secret"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         warm = client.post("/ask", json={"question": question}, headers=headers)
         assert warm.status_code == 200
         app.dependency_overrides[get_llm] = lambda: _FailLLM()

@@ -38,6 +38,12 @@ async def lifespan(app) -> AsyncIterator[None]:
     cfg = load_agent_config(env)
     fallback = (env.get("LLM_FALLBACK_MODEL") or "").strip() or None
     app.state.llm = LiteLlm(model=cfg.model, api_key=cfg.api_key, fallback_model=fallback)
+    named = (env.get("CATALOG_FILTER_MODEL") or "").strip()
+    if not named or named == "<REPLACE_ME>":
+        named = cfg.model
+    app.state.filter_llm = (
+        LiteLlm(model=named, api_key=cfg.api_key, timeout=8) if cfg.api_key else None
+    )
     mode = (env.get("JOB_QUEUE") or ("arq" if app.state.env_is_process else "inline")).strip().lower()
     app.state.arq_pool = None
     if mode == "arq":

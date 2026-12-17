@@ -386,6 +386,7 @@ def build_agent(
     metrics: bool | None = None,
     environ: Mapping[str, str] | None = None,
     autonomy: str = "confirm",
+    hold_writes: bool = False,
     memory: Memory | None = None,
     memory_store: MemoryStorePort | None = None,
     use_memory: bool = True,
@@ -454,10 +455,15 @@ def build_agent(
         critic_messages = load_critic_messages() if use_critic else None
         model = llm or _live_llm()
         prices = load_agent_config(env)
+        confirmed = set(mcp_side_effects)
+        if hold_writes:
+            # The listing stream stores the card. Allow confirms on the server later.
+            confirmed.discard("request_more_details")
+            confirmed.discard("submit_offer")
         guard = Guard(
             autonomy,
             {spec.name for spec in listed if spec.side_effect},
-            confirmed_by_server=mcp_side_effects,
+            confirmed_by_server=confirmed,
         )
     except Exception:
         if owner is not None:

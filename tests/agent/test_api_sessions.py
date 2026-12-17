@@ -8,7 +8,8 @@ import fakeredis
 import httpx
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.adapters.llm_litellm import LlmUnavailable
 from src.agent.adapters.mcp_client import McpArgs, McpResult
 from src.agent.adapters.session_slot import SessionSlot
@@ -83,6 +84,7 @@ def test_second_ask_sees_the_same_session(tmp_path, monkeypatch):
 
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         missing = client.post("/sessions/missing/ask", json={"question": "hi"}, headers=headers)
         assert missing.status_code == 404
         assert missing.json()["error"] == "unknown session"

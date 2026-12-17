@@ -36,7 +36,7 @@ def test_malformed_body_is_422_and_question_is_required():
     assert ok.json()["answer"] == "price?"
     parsed = AskRequest.model_validate({"question": "price?"})
     assert parsed.session is None
-    assert parsed.autonomy == "confirm"
+    assert parsed.autonomy == "read_only"
     with_session = AskRequest.model_validate(
         {
             "question": "price?",

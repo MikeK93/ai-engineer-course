@@ -5,6 +5,8 @@ and a delete of that session. The slot does not make a local SQLite file shared.
 """
 
 import asyncio
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -17,17 +19,50 @@ from src.agent.adapters.session_slot import SessionSlot
 from src.agent.adapters.structured_log import AdmitContext
 from src.agent.app.config import load_agent_config
 from src.agent.app.http.live import Spend, live_events
-from src.agent.app.http.utils.deps import _admit, _agent, get_llm
+from src.agent.app.http.utils.deps import _admit, _agent, get_llm, investor_account
 from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question
 from src.agent.app.http.utils.sse import SSE_HEADERS
-from src.agent.app.schemas import StreamAskRequest
+from src.agent.app.schemas import ConfirmRequest, StreamAskRequest
 from src.agent.app.wiring import _latest_prompt
+from src.agent.core.confirm_card import allow_answer
 from src.agent.core.loop import Session
+from src.agent.core.guardrail_events import note_turn
 from src.agent.core.pii_mask import mask_pii
+from src.agent.domain.sent import Sent
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import Message
 
 router = APIRouter()
+
+_CARD_TOOLS = frozenset({"request_more_details", "submit_offer"})
+
+
+class _HeldDecision:
+    """Yes only while an Allow is inside the MCP call. The MCP thread can see it."""
+
+    def __init__(self) -> None:
+        self._depth = 0
+        self._lock = threading.Lock()
+
+    def hold(self) -> None:
+        with self._lock:
+            self._depth += 1
+
+    def release(self) -> None:
+        with self._lock:
+            self._depth = max(0, self._depth - 1)
+
+    def get(self) -> bool:
+        with self._lock:
+            return self._depth > 0
+
+
+_listing_decision = _HeldDecision()
+
+
+def listing_confirm(_message: str) -> bool:
+    """Answer MCP elicitation. No, unless an Allow is in the call."""
+    return _listing_decision.get()
 
 
 def _history_messages(turns: list[tuple[str, str]]) -> list[Message]:
@@ -38,6 +73,30 @@ def _history_messages(turns: list[tuple[str, str]]) -> list[Message]:
         elif role == "assistant":
             messages.append(Message(role="assistant", content=content))
     return messages
+
+
+@router.post("/listings/{listing_id}/thread")
+async def open_listing_thread(listing_id: str, request: Request):
+    """One thread for this investor and listing. The owner stored is the key hash."""
+    if investor_account(request) is None:
+        return JSONResponse({"error": "investor required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    session_id = request.app.state.session_store.open_listing(admitted.digest, listing_id)
+    return {"session_id": session_id}
+
+
+@router.post("/ask/thread")
+async def open_ask_thread(request: Request):
+    """One conversation for this investor that is not tied to a listing."""
+    if investor_account(request) is None:
+        return JSONResponse({"error": "investor required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    session_id = request.app.state.session_store.open_ask(admitted.digest)
+    return {"session_id": session_id}
 
 
 @router.post("/sessions")
@@ -53,8 +112,31 @@ async def list_sessions(request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
-    ids = request.app.state.session_store.list_ids(admitted.digest)
-    return {"sessions": [{"session_id": session_id} for session_id in ids]}
+    sessions = []
+    ask_id = request.app.state.session_store.ask_session(admitted.digest)
+    for session_id, listing_id, pending_tool in request.app.state.session_store.list_owned(
+        admitted.digest
+    ):
+        if listing_id is None:
+            if session_id == ask_id:
+                sessions.append({"session_id": session_id, "name": "Ask", "ask": True})
+            else:
+                sessions.append({"session_id": session_id})
+            continue
+        listing = request.app.state.listing_store.listing(listing_id)
+        row: dict = {
+            "session_id": session_id,
+            "name": "" if listing is None else listing.address,
+            "waiting": bool(pending_tool),
+        }
+        if pending_tool:
+            waiting_card = request.app.state.session_store.card(session_id, admitted.digest)
+            if waiting_card is not None:
+                tool, args = waiting_card
+                row["tool"] = tool
+                row["arguments"] = args
+        sessions.append(row)
+    return {"sessions": sessions}
 
 
 @router.delete("/sessions/{session_id}")
@@ -71,6 +153,79 @@ async def remove_session(session_id: str, request: Request):
         return {"session_id": session_id}
     finally:
         await slot.release()
+
+
+@router.get("/sessions/{session_id}/messages")
+async def session_messages(session_id: str, request: Request):
+    """Stored turns. A missing session and a caller who is not the investor owner look the same."""
+    account = investor_account(request)
+    turns = None
+    if account is not None:
+        turns = request.app.state.session_store.load(session_id, owner=account.key_hash)
+    if turns is None:
+        return JSONResponse({"error": "unknown session"}, status_code=404)
+    return {"messages": [{"role": role, "content": content} for role, content in turns]}
+
+
+@router.get("/sessions/{session_id}/card")
+async def waiting_card(session_id: str, request: Request):
+    """Stored confirm card for the investor owner. Reading it does not clear it."""
+    account = investor_account(request)
+    waiting = None
+    if account is not None:
+        waiting = request.app.state.session_store.card(session_id, account.key_hash)
+    if waiting is None:
+        return JSONResponse({"error": "no card"}, status_code=404)
+    tool, arguments = waiting
+    return {"tool": tool, "arguments": arguments}
+
+
+@router.post("/sessions/{session_id}/confirm")
+async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
+    """Allow or Deny the stored card. Allow does not call perform or resume."""
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    if investor_account(request) is None:
+        return JSONResponse({"error": "investor required"}, status_code=403)
+    store = request.app.state.session_store
+    listing_id = store.listing_for(session_id, admitted.digest)
+    if listing_id is None:
+        return JSONResponse({"error": "unknown session"}, status_code=404)
+    waiting = store.card(session_id, admitted.digest)
+    if waiting is None:
+        return JSONResponse({"error": "no card"}, status_code=409)
+    tool, args = waiting
+    answer = allow_answer(tool, body.allow is True and not body.close)
+    mcp = getattr(request.app.state, "mcp", None)
+    if mcp is not None:
+        mcp.set_confirm(listing_confirm)
+    if not answer:
+        store.clear_card(session_id, admitted.digest)
+        return {"allow": False}
+    if mcp is None:
+        return JSONResponse({"error": "mcp unavailable"}, status_code=503)
+    claimed = store.claim_card(session_id, admitted.digest)
+    if claimed is None:
+        return JSONResponse({"error": "no card"}, status_code=409)
+    tool, args = claimed
+    _listing_decision.hold()
+    try:
+        outcome = await mcp.acall(tool, dict(args), time.monotonic() + 30)
+    finally:
+        _listing_decision.release()
+    if outcome.status != "ok":
+        written = any(
+            row.tool == tool and row.arguments == args
+            for row in request.app.state.sent_store.for_listing(listing_id)
+        )
+        if not written:
+            store.restore_card(session_id, admitted.digest, tool, args)
+        return JSONResponse({"error": "tool failed"}, status_code=502)
+    request.app.state.sent_store.append(
+        Sent(listing_id=listing_id, tool=tool, arguments=dict(args))
+    )
+    return {"allow": True}
 
 
 @router.post("/sessions/{session_id}/ask")
@@ -90,19 +245,32 @@ async def ask_session(
     if prior is None:
         await slot.release()
         return JSONResponse({"error": "unknown session"}, status_code=404)
+    listing_id = store.listing_for(session_id, admitted.digest)
     question, guardrails_ms, blocked = guarded_question(body.question)
+    note_turn(
+        request.app.state.event_store,
+        time=datetime.now(timezone.utc),
+        raw=body.question,
+        masked=question,
+        blocked=blocked,
+        listing_id=listing_id,
+        session_id=session_id,
+    )
     if blocked:
         await slot.release()
         return blocked_injection(question, guardrails_ms, admitted.context)
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
     day = datetime.now(timezone.utc).date().isoformat()
-    agent = _agent(llm, env, request.app.state.mcp, body.autonomy)
+    autonomy = "confirm" if listing_id else body.autonomy
+    agent = _agent(
+        llm, env, request.app.state.mcp, autonomy, hold_writes=listing_id is not None
+    )
     version = env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
     model = load_agent_config(env).model
     scope = semantic_cache.scope_key(
         model=model,
         prompt_version=version,
-        autonomy=body.autonomy,
+        autonomy=autonomy,
         tool_fingerprint=",".join(sorted(agent.tool_names)),
         index_version=request.app.state.index_version,
         session_id=session_id,
@@ -134,6 +302,11 @@ async def ask_session(
         )
 
     async def persist(trace: Trace) -> bool:
+        if trace.stop == "confirm" and listing_id:
+            pending = agent.pending
+            if pending is not None and pending.name in _CARD_TOOLS:
+                store.keep_card(session_id, admitted.digest, pending.name, dict(pending.args))
+            return True
         if trace.stop != "answer" or not trace.answer:
             return True
         if not await slot.renew():

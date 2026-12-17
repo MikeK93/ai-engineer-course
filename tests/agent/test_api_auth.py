@@ -47,7 +47,7 @@ def test_routes_follow_public_user_and_admin(tmp_path, monkeypatch):
         assert raw and key_id and raw != key_id
         user = {"Authorization": f"Bearer {raw}"}
 
-        assert client.post("/ask", json={"question": "What is NOI?"}, headers=user).status_code == 200
+        assert client.post("/ask", json={"question": "What is NOI?"}, headers=user).status_code == 403
         assert client.post("/sessions", headers=user).status_code == 200
         listed = client.get("/api-keys", headers=admin)
         assert listed.status_code == 200

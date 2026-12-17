@@ -9,7 +9,8 @@ import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.adapters.llm_litellm import LiteLlm, LlmUnavailable
 from src.agent.adapters.structured_log import AdmitContext, log_request, metrics_snapshot
 from src.agent.app.api import create_app, get_llm
@@ -77,6 +78,7 @@ def test_ask_success_log_has_golden_signals(monkeypatch, caplog):
     app.dependency_overrides[get_llm] = lambda: _FakeLLM()
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         with caplog.at_level(logging.INFO, logger="agent.request"):
             response = client.post(
                 "/ask",
@@ -107,6 +109,7 @@ def test_rate_limit_response_logs_golden_signals(monkeypatch, caplog):
     body = {"question": "What is NOI?"}
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         assert client.post("/ask", json=body, headers=headers).status_code == 200
         with caplog.at_level(logging.INFO, logger="agent.request"):
             blocked = client.post("/ask", json=body, headers=headers)

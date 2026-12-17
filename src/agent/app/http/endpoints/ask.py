@@ -15,11 +15,12 @@ from src.agent.adapters.response_cache import cache_key, fetch, fetch_stream, st
 from src.agent.adapters.structured_log import AdmitContext, log_request
 from src.agent.app.config import load_agent_config
 from src.agent.app.http.live import Spend, live_events
-from src.agent.app.http.utils.deps import _admit, _agent, get_llm
+from src.agent.app.http.utils.deps import _admit, _agent, get_llm, investor_account
 from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question, unavailable
 from src.agent.app.http.utils.sse import SSE_HEADERS
 from src.agent.app.schemas import AskRequest, AskResponse, StreamAskRequest
 from src.agent.app.wiring import _latest_prompt
+from src.agent.core.guardrail_events import note_turn
 from src.agent.core.pii_mask import mask_pii
 from src.agent.core.loop import Session
 from src.agent.domain.types import Message
@@ -30,6 +31,26 @@ router = APIRouter()
 def _stateless(body: AskRequest | StreamAskRequest) -> bool:
     session = body.session
     return session is None or (session.session_id is None and not session.history)
+
+
+def _note_ask(request: Request, body: AskRequest | StreamAskRequest, digest: str, raw: str, masked: str, blocked: bool) -> None:
+    session_id = None if body.session is None else body.session.session_id
+    listing_id = None
+    if session_id is not None:
+        history = request.app.state.session_store.load(session_id, owner=digest)
+        if history is None:
+            session_id = None
+        else:
+            listing_id = request.app.state.session_store.listing_for(session_id, digest)
+    note_turn(
+        request.app.state.event_store,
+        time=datetime.now(timezone.utc),
+        raw=raw,
+        masked=masked,
+        blocked=blocked,
+        listing_id=listing_id,
+        session_id=session_id,
+    )
 
 
 def _run_session(body: AskRequest | StreamAskRequest) -> Session | None:
@@ -44,7 +65,10 @@ async def ask(body: AskRequest, request: Request, llm=Depends(get_llm)):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
+    if investor_account(request) is None:
+        return JSONResponse({"error": "investor required"}, status_code=403)
     question, guardrails_ms, blocked = guarded_question(body.question)
+    _note_ask(request, body, admitted.digest, body.question, question, blocked)
     if blocked:
         return blocked_injection(question, guardrails_ms, admitted.context)
     digest = admitted.digest
@@ -125,7 +149,10 @@ async def ask_stream(body: StreamAskRequest, request: Request, llm=Depends(get_l
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
+    if investor_account(request) is None:
+        return JSONResponse({"error": "investor required"}, status_code=403)
     question, guardrails_ms, blocked = guarded_question(body.question)
+    _note_ask(request, body, admitted.digest, body.question, question, blocked)
     if blocked:
         return blocked_injection(question, guardrails_ms, admitted.context)
     digest = admitted.digest

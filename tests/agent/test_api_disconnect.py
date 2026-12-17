@@ -17,6 +17,7 @@ from src.agent.domain.stream import DraftDelta
 from src.agent.domain.trace import Trace
 from src.agent.domain.types import LlmReply, ToolCall, ToolOutcome
 from src.agent.tools.registry import ToolSpec
+from tests.agent.investor_session import attach_investor
 
 
 class FakeLLM:
@@ -58,6 +59,7 @@ def test_cancelled_request_records_cancel(monkeypatch):
             await load_keys(app.state.redis, ["secret"])
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                attach_investor(app, client, digest=key_hash("secret"))
                 task = asyncio.create_task(
                     client.post(
                         "/ask/stream",

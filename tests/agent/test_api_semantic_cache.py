@@ -5,7 +5,8 @@ import json
 import fakeredis
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.api_keys import load_keys
+from src.agent.adapters.api_keys import key_hash, load_keys
+from tests.agent.investor_session import attach_investor
 from src.agent.app.api import create_app, get_llm
 from src.agent.domain.types import LlmReply
 
@@ -57,6 +58,7 @@ def test_paraphrase_hits_and_exact_hit_skips_embed(monkeypatch):
 
     with TestClient(app) as client:
         client.portal.call(load_keys, app.state.redis, ["secret"])
+        attach_investor(app, client, digest=key_hash("secret"))
         first = client.post("/ask", json={"question": "What is the price?"}, headers=headers)
         assert first.status_code == 200
         assert first.json()["answer"] == "The price is 2."

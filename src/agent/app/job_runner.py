@@ -1,10 +1,32 @@
-"""Run a multi-question job from its Redis record. Public API: `run_job`, `project_job`."""
+"""Run one job from its Redis record. Public API: `run_job`, `project_job`.
+
+`ingest` stores an uploaded file or fetches a link once, extracts listings, and
+indexes a PDF or HTML file into the corpus the running search reads. The same
+normalized text as a stored document does not write chunks again. The job then
+names this broker's listing for that document, or keeps a new one when they
+have none, so they can publish it. Changed text for the same locator is a new
+version. A PDF with no text layer stops as `needs_ocr`. An `ocr` job runs OCR,
+then the same index path.
+Question jobs keep the confirm path. This is the only runner.
+"""
 
 from __future__ import annotations
 
+import base64
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
 from src.agent.adapters.job_store import get, update
+from src.agent.adapters.listing_store import DEFAULT_LISTING_DB, SqliteListingStore
 from src.agent.app.http.utils.deps import _agent, _guard_question
+from src.agent.core.listings import extract_listings
 from src.agent.domain.checkpoint import LoopCheckpoint
+from src.agent.domain.listing import Listing
+from src.corpus_mcp.index_backend import OcrRequired, ingest_file, ocr_and_index
+
+_ROOT = Path(__file__).resolve().parents[3]
+_UPLOADS = _ROOT / "output" / "sources"
 
 
 def _trace_item(trace) -> dict:
@@ -14,15 +36,17 @@ def _trace_item(trace) -> dict:
     return item
 
 
-def project_job(record: dict) -> dict:
+def project_job(record: dict, source_row=None) -> dict:
     """Client view of a job. Omits questions, checkpoint, and effect_started."""
     status = record.get("status")
     pending_tool = record.get("pending_tool") if status == "needs_confirm" else None
     decision = record.get("decision") if status == "needs_confirm" else None
-    return {
+    view = {
         "id": record["id"],
         "kind": record["kind"],
         "status": status,
+        "created": record.get("created"),
+        "finished": record.get("finished"),
         "processed": record.get("processed", 0),
         "total": record.get("total", 0),
         "result": record.get("result"),
@@ -30,6 +54,50 @@ def project_job(record: dict) -> dict:
         "pending_tool": pending_tool,
         "decision": decision,
     }
+    if record.get("source_id"):
+        view["source_id"] = record["source_id"]
+    source = source_view(record, source_row)
+    if source is not None:
+        view["source"] = source
+    return view
+
+
+def source_view(record: dict, source_row=None) -> dict | None:
+    """Kind, locator, and whether the original file or URL can still be opened.
+
+    The source row wins while it exists. After an already-stored no-op the row is
+    gone and the snapshot on the job is what remains.
+    """
+    snap = record.get("source") if isinstance(record.get("source"), dict) else {}
+    kind = getattr(source_row, "kind", None) or snap.get("kind")
+    locator = getattr(source_row, "locator", None) or snap.get("locator")
+    source_id = getattr(source_row, "id", None) or record.get("source_id")
+    if not kind or not locator:
+        return None
+    locator = str(locator)
+    external = kind == "link" and locator.startswith(("http://", "https://"))
+    probe = source_row
+    if probe is None and source_id:
+        probe = SimpleNamespace(id=str(source_id), kind=str(kind), locator=locator)
+    on_disk = stored_document(probe) is not None if probe is not None else False
+    view = {"kind": kind, "locator": locator, "viewable": external or on_disk}
+    if source_id:
+        view["id"] = str(source_id)
+    return view
+
+
+def source_path(record: dict, source_row=None) -> tuple[str, Path] | None:
+    """Filename and path when the stored upload is still on disk."""
+    view = source_view(record, source_row)
+    if view is None or not view.get("id"):
+        return None
+    probe = source_row or SimpleNamespace(
+        id=view["id"], kind=view["kind"], locator=view["locator"]
+    )
+    path = stored_document(probe)
+    if path is None:
+        return None
+    return view["locator"], path
 
 
 async def _resume_paused(redis, env, llm, mcp, job_id: str, record: dict) -> dict | None:
@@ -66,10 +134,325 @@ async def _resume_paused(redis, env, llm, mcp, job_id: str, record: dict) -> dic
     )
 
 
+def _fetch(url: str) -> tuple[bytes, str]:
+    """GET `url` once. The caller stores the body and does not retry a failure."""
+    from urllib.request import urlopen
+
+    with urlopen(url, timeout=30) as response:
+        raw = response.read()
+    return raw, raw.decode("utf-8", errors="replace")
+
+
+def _kind(source) -> str | None:
+    name = source.locator.lower().split("?", 1)[0]
+    if source.kind == "link":
+        return "html"
+    if name.endswith(".pdf"):
+        return "pdf"
+    if name.endswith(".html") or name.endswith(".htm"):
+        return "html"
+    return None
+
+
+def _pdf_bytes(body: str) -> bytes:
+    compact = "".join(body.split())
+    try:
+        decoded = base64.b64decode(compact, validate=True)
+    except ValueError:
+        decoded = b""
+    if decoded.startswith(b"%PDF"):
+        return decoded
+    try:
+        raw = body.encode("latin-1")
+    except UnicodeEncodeError:
+        raw = b""
+    if raw.startswith(b"%PDF"):
+        return raw
+    raise ValueError("upload is not a PDF")
+
+
+def stored_document(source) -> Path | None:
+    """The file ingest wrote for this source, when it is still on disk."""
+    kind = _kind(source)
+    if kind == "pdf":
+        path = _UPLOADS / f"{source.id}.pdf"
+    elif kind == "html":
+        path = _UPLOADS / f"{source.id}.html"
+    else:
+        return None
+    return path if path.is_file() else None
+
+
+def _write_document(source, body: str, raw: bytes | None) -> Path | None:
+    """A real file for `extract_pdf` / `extract_html`. Text cards stay in the source body."""
+    kind = _kind(source)
+    if kind is None:
+        return None
+    _UPLOADS.mkdir(parents=True, exist_ok=True)
+    if kind == "pdf":
+        path = _UPLOADS / f"{source.id}.pdf"
+        path.write_bytes(_pdf_bytes(body))
+        return path
+    path = _UPLOADS / f"{source.id}.html"
+    path.write_bytes(raw if raw is not None else body.encode("utf-8"))
+    return path
+
+
+def _version_of(store, source) -> str | None:
+    """Corpus id of the earliest drop of this locator, when this broker already has one.
+
+    shortcut: same broker and exact locator only. A matching hash still no-ops across brokers.
+    """
+    earlier = [
+        row
+        for row in store.sources_for(source.broker_id)
+        if row.id != source.id and row.locator == source.locator
+    ]
+    if not earlier:
+        return None
+    first = min(earlier, key=lambda row: (row.submitted_at, row.id))
+    return f"upload__{first.id}"
+
+
+def _save_listings(store, source, body: str) -> None:
+    for draft in extract_listings(body):
+        store.save_listing(
+            Listing(
+                id=uuid.uuid4().hex,
+                broker_id=source.broker_id,
+                source_id=source.id,
+                published=False,
+                **draft,
+            )
+        )
+
+
+def _drafts(store, source) -> list:
+    return [row for row in store.for_broker(source.broker_id) if row.source_id == source.id]
+
+
+def _listings_on_doc(store, source, existing_doc: str | None) -> list:
+    """Listings this broker already drew from the corpus document with this text."""
+    marker = "upload__"
+    if not existing_doc or not existing_doc.startswith(marker):
+        return []
+    if existing_doc == f"{marker}{source.id}":
+        return []
+    earlier = store.source(existing_doc[len(marker) :])
+    if earlier is None or earlier.broker_id != source.broker_id:
+        return []
+    return [row for row in store.for_broker(source.broker_id) if row.source_id == earlier.id]
+
+
+def _listings_for_same_body(store, source) -> list:
+    if not source.body:
+        return []
+    ids = {
+        row.id
+        for row in store.sources_for(source.broker_id)
+        if row.id != source.id and row.body == source.body
+    }
+    if not ids:
+        return []
+    return [row for row in store.for_broker(source.broker_id) if row.source_id in ids]
+
+
+def _listings_for_same_card(store, source, drafts: list) -> list:
+    """This broker's other listing with the same address and city.
+
+    shortcut: address plus city only. A blank address is not reused; upgrade when listings store the corpus doc id.
+    """
+    wanted = {(row.address, row.city) for row in drafts if row.address}
+    if not wanted:
+        return []
+    draft_ids = {row.id for row in drafts}
+    return [
+        row
+        for row in store.for_broker(source.broker_id)
+        if row.id not in draft_ids and (row.address, row.city) in wanted
+    ]
+
+
+def _resolve_duplicate(store, source, existing_doc: str | None, text: str) -> tuple[list[str], bool]:
+    """Listing ids for this document, and whether the new source stays.
+
+    A listing already on the corpus document (or the same file, or the same card)
+    is the one to publish. Otherwise a listing drawn from the text is kept.
+    """
+    prior = _listings_on_doc(store, source, existing_doc) or _listings_for_same_body(store, source)
+    if prior:
+        return [row.id for row in prior], False
+    drafts = _drafts(store, source)
+    if not drafts and text.strip():
+        _save_listings(store, source, text)
+        drafts = _drafts(store, source)
+    same = _listings_for_same_card(store, source, drafts)
+    if same:
+        return [row.id for row in same], False
+    if drafts:
+        return [row.id for row in drafts], True
+    return [], False
+
+
+async def _already_stored(
+    redis,
+    store,
+    job_id: str,
+    source,
+    document: Path | None,
+    existing_doc: str | None,
+    text: str,
+) -> tuple[dict, dict]:
+    """The normalized text is already in the corpus. Name a listing this broker can publish.
+
+    Kind and locator stay on the job. An uploaded file stays on disk so it can still
+    be opened. A dropped link's fetched copy is removed.
+    """
+    listing_ids, keep = _resolve_duplicate(store, source, existing_doc, text)
+    snap = {"kind": source.kind, "locator": source.locator}
+    if not keep:
+        store.delete_source(source.id)
+        if document is not None and source.kind == "link":
+            document.unlink(missing_ok=True)
+    result = {"already_stored": True, "listing_ids": listing_ids}
+    await update(
+        redis,
+        job_id,
+        status="done",
+        processed=1,
+        result=result,
+        source=snap,
+    )
+    return snap, result
+
+
+async def _ingest(redis, env, job_id: str, record: dict) -> None:
+    """Store the file or fetch the link, insert listings, and index PDF or HTML."""
+    if record.get("status") in {"error", "done"}:
+        return
+    store = SqliteListingStore(env.get("LISTING_DB") or DEFAULT_LISTING_DB)
+    source = store.source(str(record.get("source_id") or ""))
+    if source is None:
+        await update(redis, job_id, status="error", error="missing source")
+        return
+    await update(redis, job_id, status="running")
+    body = source.body
+    raw: bytes | None = None
+    if source.kind == "link" and not body:
+        try:
+            raw, body = _fetch(source.locator)
+        except Exception as exc:
+            await update(redis, job_id, status="error", error=str(exc))
+            return
+    elif source.kind == "file" and not body:
+        body = record.get("upload") or ""
+    if body != source.body:
+        source = source.model_copy(update={"body": body})
+        store.save_source(source)
+    document = _write_document(source, body, raw)
+    _save_listings(store, source, body)
+    if document is None:
+        await update(redis, job_id, status="done", processed=1)
+        return
+    try:
+        added, existing_doc, text = ingest_file(
+            document,
+            doc_id=f"upload__{source.id}",
+            title=Path(source.locator.split("?", 1)[0]).stem or source.id,
+            env=env,
+            version_of=_version_of(store, source),
+        )
+    except OcrRequired as exc:
+        await update(
+            redis,
+            job_id,
+            status="needs_ocr",
+            error=None,
+            result={
+                "ocr_required": True,
+                "source_id": source.id,
+                "pages": exc.pages,
+            },
+        )
+        return
+    except Exception as exc:
+        await update(redis, job_id, status="error", error=str(exc))
+        return
+    if added == 0:
+        await _already_stored(redis, store, job_id, source, document, existing_doc, text)
+        return
+    await update(redis, job_id, status="done", processed=1)
+
+
+async def _ocr(redis, env, job_id: str, record: dict) -> None:
+    """OCR the file ingest stored, then chunk and upsert it."""
+    if record.get("status") in {"error", "done"}:
+        return
+    store = SqliteListingStore(env.get("LISTING_DB") or DEFAULT_LISTING_DB)
+    source = store.source(str(record.get("source_id") or ""))
+    if source is None:
+        await update(redis, job_id, status="error", error="missing source")
+        return
+    document = _UPLOADS / f"{source.id}.pdf"
+    if not document.is_file():
+        await update(redis, job_id, status="error", error="missing document")
+        return
+    await update(redis, job_id, status="running")
+    try:
+        added, existing_doc, text = ocr_and_index(
+            document,
+            doc_id=f"upload__{source.id}",
+            title=Path(source.locator.split("?", 1)[0]).stem or source.id,
+            env=env,
+            version_of=_version_of(store, source),
+        )
+    except Exception as exc:
+        await update(redis, job_id, status="error", error=str(exc))
+        parent = record.get("ingest_job_id")
+        if parent:
+            try:
+                await update(redis, parent, error=str(exc))
+            except KeyError:
+                return
+        return
+    if added == 0:
+        snap, result = await _already_stored(
+            redis, store, job_id, source, document, existing_doc, text
+        )
+        parent = record.get("ingest_job_id")
+        if parent:
+            try:
+                await update(
+                    redis,
+                    parent,
+                    status="done",
+                    processed=1,
+                    error=None,
+                    result=result,
+                    source=snap,
+                )
+            except KeyError:
+                return
+        return
+    await update(redis, job_id, status="done", processed=1)
+    parent = record.get("ingest_job_id")
+    if parent:
+        try:
+            await update(redis, parent, status="done", processed=1, error=None, result=None)
+        except KeyError:
+            return
+
+
 async def run_job(redis, env, llm, mcp, job_id: str) -> None:
-    """Load the record, resume a confirm if needed, then run remaining questions."""
+    """Ingest stores and extracts. OCR finishes a scanned PDF. Other kinds resume a confirm, then run questions."""
     record = await get(redis, job_id)
     if record is None:
+        return
+    if record.get("kind") == "ingest":
+        await _ingest(redis, env, job_id, record)
+        return
+    if record.get("kind") == "ocr":
+        await _ocr(redis, env, job_id, record)
         return
     if record.get("status") == "needs_confirm":
         record = await _resume_paused(redis, env, llm, mcp, job_id, record)

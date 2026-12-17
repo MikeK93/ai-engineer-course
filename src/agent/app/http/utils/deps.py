@@ -1,4 +1,4 @@
-"""Shared request gates. Public API: `get_llm`."""
+"""Shared request gates. Public API: `get_llm`, `broker_account`, `require_broker`, `require_signed_admin`."""
 
 import time
 import uuid
@@ -12,6 +12,7 @@ from src.agent.adapters.api_keys import AuthDenied, key_hash, lookup
 from src.agent.adapters.key_budget import charge, maybe_alert_key_budget
 from src.agent.adapters.rate_limit import hit
 from src.agent.adapters.structured_log import AdmitContext, log_rate_limited
+from src.agent.app.account_cookie import ACCOUNT_COOKIE, open_seal
 from src.agent.app.wiring import build_agent
 from src.agent.core.pii_mask import mask_pii
 
@@ -40,7 +41,7 @@ def _guard_question(question: str) -> str:
     return mask_pii(question)
 
 
-def _agent(llm, env, mcp, autonomy: str = "confirm"):
+def _agent(llm, env, mcp, autonomy: str = "confirm", *, hold_writes: bool = False):
     """One agent session. Ask and jobs both use this."""
     return build_agent(
         llm=llm,
@@ -48,6 +49,7 @@ def _agent(llm, env, mcp, autonomy: str = "confirm"):
         search=None if mcp is not None else (lambda _query, _k: []),
         environ=env,
         autonomy=autonomy,
+        hold_writes=hold_writes,
     )
 
 
@@ -95,16 +97,81 @@ async def require_admin(request: Request) -> JSONResponse | AdmitOk:
     return admitted
 
 
+def account_of(request: Request):
+    """The signed-in user, or None when the account cookie is missing or forged."""
+    store = getattr(request.app.state, "user_store", None)
+    secret = getattr(request.app.state, "account_secret", "")
+    if store is None or not secret:
+        return None
+    token = request.cookies.get(ACCOUNT_COOKIE)
+    if not token:
+        return None
+    user_id = open_seal(token, secret)
+    if user_id is None:
+        return None
+    return store.by_id(user_id)
+
+
+def product_role(request: Request) -> str:
+    """Guest, Investor, Broker, or Admin from the signed-in account."""
+    account = account_of(request)
+    if account is None:
+        return "Guest"
+    return account.role
+
+
+def investor_account(request: Request):
+    """The signed-in Investor, or None for Guest, Broker, and Admin."""
+    account = account_of(request)
+    if account is None or product_role(request) != "Investor":
+        return None
+    return account
+
+
+def broker_account(request: Request):
+    """The signed-in Broker, or None for Guest, Investor, and Admin."""
+    account = account_of(request)
+    if account is None or product_role(request) != "Broker":
+        return None
+    return account
+
+
+async def require_broker(request: Request):
+    """Broker cookie, then rate limit and budget. An error response when either fails."""
+    account = broker_account(request)
+    if account is None:
+        return JSONResponse({"error": "broker required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    return account
+
+
+async def require_signed_admin(request: Request):
+    """Admin cookie, then rate limit and budget. The seeded bearer is not this role."""
+    account = account_of(request)
+    if account is None or account.role != "Admin":
+        return JSONResponse({"error": "admin required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    return account
+
+
 async def _admit(request: Request) -> JSONResponse | AdmitOk:
-    """Bearer, rate limit, and budget. The key hash, or an error response."""
-    token = _bearer(request)
-    if token is None:
-        return JSONResponse({"error": "missing api key"}, status_code=401)
+    """Account cookie or bearer, then rate limit and budget. The key hash, or an error response."""
+    account = account_of(request)
     redis = request.app.state.redis
-    try:
-        digest = await lookup(redis, token, getattr(request.app.state, "key_store", None))
-    except AuthDenied:
-        return JSONResponse({"error": "unknown api key"}, status_code=401)
+    if account is not None:
+        digest = account.key_hash
+    else:
+        token = _bearer(request)
+        if token is None:
+            return JSONResponse({"error": "missing api key"}, status_code=401)
+        try:
+            digest = await lookup(redis, token, getattr(request.app.state, "key_store", None))
+        except AuthDenied:
+            return JSONResponse({"error": "unknown api key"}, status_code=401)
     env = request.app.state.env
     limit = int(env.get("API_RATE_LIMIT", "60"))
     decision = await hit(
