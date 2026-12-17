@@ -268,8 +268,12 @@ def test_listing_thread_puts_the_card_in_front_of_the_question(tmp_path, monkeyp
         source_id="src-1",
         published=True,
     )
-    assert "Price: empty" in listing_context(row)
-    assert "Total price: 20000" in listing_context(row)
+    note = listing_context(row)
+    assert "Price: empty" in note
+    assert "Total price: 20000" in note
+    assert 'Set property to "Super cool listing"' in note
+    unnamed = row.model_copy(update={"name": None})
+    assert 'Set property to "PO Box 39009"' in listing_context(unnamed)
     redis = fakeredis.FakeAsyncRedis(decode_responses=True)
     monkeypatch.setattr("src.agent.app.lifespan.connect", lambda url, factory=None: redis)
     app = create_app(
@@ -296,3 +300,5 @@ def test_listing_thread_puts_the_card_in_front_of_the_question(tmp_path, monkeyp
     assert "Price: empty" in fake.system
     assert "Total price: 20000.0" in fake.system or "Total price: 20000" in fake.system
     assert "Super cool listing" in fake.system
+    assert 'Set property to "Super cool listing"' in fake.system
+    assert "keep the card value" in fake.system

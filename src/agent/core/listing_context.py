@@ -25,10 +25,18 @@ def listing_context(listing: Listing) -> str:
         ("Amenities", _text(listing.amenities)),
         ("Seller", _text(listing.seller)),
     ]
+    focus = _text(listing.name)
+    if focus == "empty":
+        focus = _text(listing.address)
     lines = [
         "This conversation is about one listing. These fields are that listing.",
-        "Answer questions about it from these fields.",
-        "An empty field is unknown. Do not fill it from a search or a guess.",
+        "Answer a filled field from these fields.",
+        "An empty field is unknown. Do not guess it.",
+        (
+            "When the question needs a fact these fields leave empty, search the corpus. "
+            f'Set property to "{focus}" and keep the query to that missing fact.'
+        ),
+        "If a passage disagrees with a filled field, keep the card value.",
     ]
     lines.extend(f"{label}: {value}" for label, value in rows)
     return "\n".join(lines)
