@@ -1,10 +1,10 @@
 """Job routes. Listing batch and shortlist compare share one runner."""
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
-from src.agent.adapters.job_store import create, get, investor_kind, list_for, update
+from src.agent.adapters.job_store import create, delete, get, investor_kind, list_for, update
 from src.agent.app.http.utils.deps import _admit, account_of, investor_account
 from src.agent.app.job_runner import project_job, source_path
 
@@ -192,3 +192,48 @@ async def confirm_job(job_id: str, body: JobConfirm, request: Request):
     await request.app.state.job_queue.enqueue_resume(job_id)
     updated = await get(redis, job_id)
     return project_job(updated or record)
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+async def drop_job(job_id: str, request: Request):
+    """Remove one job record. The corpus document and any listing stay."""
+    account = account_of(request)
+    if account is None or account.role not in {"Broker", "Admin"}:
+        return JSONResponse({"error": "broker required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    redis = request.app.state.redis
+    record = await get(redis, job_id)
+    if record is None:
+        return JSONResponse({"error": "unknown job"}, status_code=404)
+    if account.role != "Admin" and record.get("started_by") != account.id:
+        return JSONResponse({"error": "not your job"}, status_code=403)
+    if not await delete(redis, job_id):
+        return JSONResponse({"error": "unknown job"}, status_code=404)
+    return Response(status_code=204)
+
+
+@router.post("/jobs/{job_id}/retry", status_code=202)
+async def retry_job(job_id: str, request: Request):
+    """Run a failed job again. A side effect that already started stays stopped."""
+    account = account_of(request)
+    if account is None:
+        return JSONResponse({"error": "sign in required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    redis = request.app.state.redis
+    record = await get(redis, job_id)
+    if record is None or (
+        account.role != "Admin" and record.get("started_by") != account.id
+    ):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if record.get("status") != "error":
+        return JSONResponse({"error": "not failed"}, status_code=409)
+    if record.get("effect_started"):
+        return JSONResponse({"error": "side effect already started"}, status_code=409)
+    await update(redis, job_id, status="pending", error=None)
+    await request.app.state.job_queue.enqueue_run(job_id)
+    fresh = await get(redis, job_id)
+    return project_job(fresh or record, _source_row(request, fresh or record))

@@ -401,6 +401,8 @@ Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `t
 | Did a key-budget warning fire? | `alerts.jsonl` |
 | Show the newest request on one screen | `python main.py trace --last` |
 | Are latency, traffic, and errors moving? | `GET /metrics` |
+| What did the worker do to this job? | stderr (`job_worker` start / finish, `job` status hops); admin job page `events` |
+| Are jobs finishing? | `GET /metrics` `jobs` |
 
 ## Golden signals
 
@@ -414,6 +416,10 @@ Same directory: `evals/runs/gateway/`, or `GATEWAY_LOG_DIR` when that is set. `t
 | Saturation | `saturation.queue_depth`, `saturation.budget_used_usd` | `golden_signals.saturation.budget_used_fraction` | `alerts.jsonl` `alert` = `key_budget_warning` |
 
 `traffic.dont_know_share` is abstains divided by requests. An abstain is stop `abstain`, or an `answer` with no citation.
+
+## Jobs
+
+`python main.py job-worker` logs each attempt on stderr. `job_worker` logs start, a held lock, and finish time. `job` logs each status hop (`pending -> running`). Those hops are saved on the job as `events` (time and status only) and shown on the admin job page. The question and the upload stay off both. `GET /metrics` `jobs` counts each status and reports `duration_ms_p50`, the nearest-rank p50 of the time from `created` to `finished` for `done` and `error`.
 
 ## Lethal Trifecta
 

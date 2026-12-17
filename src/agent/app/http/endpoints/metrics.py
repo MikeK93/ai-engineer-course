@@ -1,10 +1,10 @@
-"""GET /metrics. One snapshot: the four signal groups, queue depth, and budget used."""
+"""GET /metrics. One snapshot: the four signal groups, job totals, queue depth, and budget used."""
 
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request
 
-from src.agent.adapters.job_store import queue_depth
+from src.agent.adapters.job_store import queue_depth, summary
 from src.agent.adapters.structured_log import metrics_snapshot
 
 router = APIRouter()
@@ -19,6 +19,7 @@ async def metrics(request: Request) -> dict:
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
     day = datetime.now(timezone.utc).date().isoformat()
     spent = await _budget_used_usd(redis, day=day)
+    body["jobs"] = await summary(redis)
     body["saturation"] = {
         "queue_depth": await queue_depth(redis),
         "rate_limit": int(env.get("API_RATE_LIMIT", "60")),

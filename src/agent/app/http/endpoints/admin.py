@@ -147,12 +147,22 @@ def _job_source(request: Request, row: dict) -> dict | None:
     return source_view(row, _stored_source(request, row))
 
 
+def _events(row: dict) -> list[dict]:
+    """Status hops only. Question text and upload bodies stay off this list."""
+    found = []
+    for item in row.get("events") or []:
+        if isinstance(item, dict) and item.get("status"):
+            found.append({"at": item.get("at"), "status": item["status"]})
+    return found
+
+
 def _job_detail(request: Request, row: dict) -> dict:
     detail = {
         **_job_summary(row),
         "error": row.get("error"),
         "result": row.get("result"),
         "pending_tool": row.get("pending_tool"),
+        "events": _events(row),
     }
     source = _job_source(request, row)
     if source is not None:

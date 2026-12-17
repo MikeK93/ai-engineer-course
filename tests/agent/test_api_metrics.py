@@ -37,7 +37,16 @@ def test_metrics_returns_four_signal_groups(monkeypatch):
         response = client.get("/metrics", headers=headers)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"latency", "traffic", "errors", "saturation"}
+    assert set(body) == {"latency", "traffic", "errors", "saturation", "jobs"}
+    assert set(body["jobs"]) == {
+        "pending",
+        "running",
+        "needs_confirm",
+        "needs_ocr",
+        "done",
+        "error",
+        "duration_ms_p50",
+    }
     assert body["traffic"]["requests"] >= 1
     assert "rate_limit" in body["errors"]
 
@@ -56,7 +65,7 @@ def test_queue_depth_and_budget_used_are_on_metrics(monkeypatch):
     app.dependency_overrides[get_llm] = lambda: _FakeLLM()
     with TestClient(app) as client:
         before = client.get("/metrics").json()
-        assert set(before) == {"latency", "traffic", "errors", "saturation"}
+        assert set(before) == {"latency", "traffic", "errors", "saturation", "jobs"}
         assert "queue_depth" in before["saturation"]
         assert "budget_used_usd" in before["saturation"]
         depth = before["saturation"]["queue_depth"]
@@ -68,6 +77,7 @@ def test_queue_depth_and_budget_used_are_on_metrics(monkeypatch):
         )
         after = client.get("/metrics").json()
     assert after["saturation"]["queue_depth"] == depth + 2
+    assert after["jobs"]["pending"] == before["jobs"]["pending"] + 2
     assert after["saturation"]["budget_used_usd"] is not None
     assert after["saturation"]["rate_limit"] == 60
 

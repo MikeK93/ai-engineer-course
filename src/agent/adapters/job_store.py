@@ -1,19 +1,25 @@
-"""Redis job records. Public API: `create`, `get`, `update`, `queue_depth`, `list_for`, `list_ingest`, `list_all`, `investor_kind`.
+"""Redis job records. Public API: `create`, `get`, `update`, `delete`, `queue_depth`, `summary`, `list_for`, `list_ingest`, `list_all`, `investor_kind`.
 
 Statuses are `pending`, `running`, `needs_confirm`, `needs_ocr`, `done`, and `error`.
 A process restart leaves `running` as `running`; nothing in this process resumes it.
+A status change appends `{at, status}` to `events` and logs `job <id> <from> -> <to>`.
 """
 
 import json
+import logging
+import math
 import uuid
 from datetime import datetime, timezone
 from typing import Any
+
+_log = logging.getLogger("job")
 
 _STATUSES = {"pending", "running", "needs_confirm", "needs_ocr", "done", "error"}
 _INVESTOR_KINDS = {"listing-batch", "shortlist-compare"}
 _TTL = 604800
 _MISSING = object()
 _TERMINAL = {"done", "error"}
+_EVENT_CAP = 32
 
 
 def _now() -> str:
@@ -70,6 +76,61 @@ async def create(
     }
     await client.set(_key(record["id"]), json.dumps(record), ex=ttl)
     return record
+
+
+def _remember(record: dict[str, Any], at: str, status: str) -> None:
+    """shortcut: last 32 status changes; raise the cap if one job hops more than that."""
+    prior = record.get("events")
+    events = list(prior) if isinstance(prior, list) else []
+    events.append({"at": at, "status": status})
+    record["events"] = events[-_EVENT_CAP:]
+
+
+def _duration_ms(record: dict[str, Any]) -> float | None:
+    created = record.get("created")
+    finished = record.get("finished")
+    if not isinstance(created, str) or not isinstance(finished, str):
+        return None
+    try:
+        start = datetime.fromisoformat(created)
+        end = datetime.fromisoformat(finished)
+    except ValueError:
+        return None
+    return max(0.0, (end - start).total_seconds() * 1000)
+
+
+def _p50(samples: list[float]) -> float | None:
+    """Nearest-rank p50, same rule as the gateway latency snapshot."""
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    rank = math.ceil(0.5 * len(ordered))
+    return float(ordered[min(len(ordered), max(rank, 1)) - 1])
+
+
+async def summary(client) -> dict[str, Any]:
+    """Counts by status, plus p50 of created-to-finished for `done` and `error`.
+
+    shortcut: SCAN of job:* on each read, same as queue_depth.
+    """
+    counts = {status: 0 for status in _STATUSES}
+    samples: list[float] = []
+    async for key in client.scan_iter(match="job:*"):
+        raw = await client.get(key)
+        if raw is None:
+            continue
+        record = json.loads(raw)
+        if not isinstance(record, dict):
+            continue
+        status = record.get("status")
+        if status not in _STATUSES:
+            continue
+        counts[status] += 1
+        if status in _TERMINAL:
+            duration = _duration_ms(record)
+            if duration is not None:
+                samples.append(duration)
+    return {**counts, "duration_ms_p50": _p50(samples)}
 
 
 async def queue_depth(client) -> int:
@@ -131,6 +192,18 @@ async def get(client, job_id: str) -> dict[str, Any] | None:
     return json.loads(raw)
 
 
+async def delete(client, job_id: str) -> bool:
+    """Remove the job record. False when that id is not stored.
+
+    The corpus document and any listing stay. This only drops the desk record.
+    """
+    removed = await client.delete(_key(job_id))
+    if not removed:
+        return False
+    _log.info("job %s dropped", job_id)
+    return True
+
+
 async def update(
     client,
     job_id: str,
@@ -149,6 +222,7 @@ async def update(
     """Change progress or status. The remaining TTL is kept.
 
     `finished` is stamped when status first becomes `done` or `error`, and cleared otherwise.
+    A changed status appends one event. Setting the same status again does not.
     """
     record = await get(client, job_id)
     if record is None:
@@ -163,6 +237,10 @@ async def update(
                 record["finished"] = _now()
         else:
             record["finished"] = None
+        if status != previous:
+            at = record["finished"] if status in _TERMINAL and previous not in _TERMINAL else _now()
+            _remember(record, at, status)
+            _log.info("job %s %s -> %s", job_id, previous, status)
     if processed is not None:
         record["processed"] = processed
     if total is not None:

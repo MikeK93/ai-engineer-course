@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
-from src.agent.adapters.job_store import create, update
+from src.agent.adapters.job_store import create, get, update
 from src.agent.app.account_cookie import ACCOUNT_COOKIE, seal
-from src.agent.domain.listing import Source
+from src.agent.domain.listing import Listing, Source
 from tests.agent.test_broker_listings import _app, _sign
 
 
@@ -84,7 +84,9 @@ def test_admin_list_contains_one_listing_batch_and_one_ingest(tmp_path, monkeypa
             "error",
             "result",
             "pending_tool",
+            "events",
         }
+        assert body["events"] == [{"at": failed["finished"], "status": "error"}]
         assert body["error"] == "missing source"
         assert body["result"] is None
         assert body["pending_tool"] == {"name": "submit_offer", "args": {"price": 1}}
@@ -162,3 +164,71 @@ def test_admin_opens_the_file_an_ingest_job_stored(tmp_path, monkeypatch):
 
         client.cookies.set(ACCOUNT_COOKIE, seal(broker, app.state.account_secret))
         assert client.get(f"/admin/jobs/{job_id}/source").status_code == 403
+
+
+def test_drop_removes_the_job_record_and_leaves_the_listing(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        owner = _sign(app, client, "Broker")
+        client.cookies.clear()
+        other = _sign(app, client, "Broker")
+        client.cookies.clear()
+        admin = _sign(app, client, "Admin")
+        client.cookies.clear()
+        investor = _sign(app, client, "Investor")
+        client.cookies.clear()
+        source = Source(
+            id="src-keep",
+            broker_id=owner,
+            kind="file",
+            locator="card.html",
+            submitted_at=datetime.now(timezone.utc),
+        )
+        listing = Listing(
+            id="lst-keep",
+            broker_id=owner,
+            address="1 Main St",
+            city="Austin",
+            source_id=source.id,
+        )
+        app.state.listing_store.save_source(source)
+        app.state.listing_store.save_listing(listing)
+        redis = app.state.redis
+
+        async def plant():
+            own = await create(
+                redis, kind="ingest", total=1, started_by=owner, source_id=source.id
+            )
+            theirs = await create(redis, kind="listing-batch", total=1, started_by=other)
+            return own["id"], theirs["id"]
+
+        own_id, theirs_id = client.portal.call(plant)
+
+        assert client.delete(f"/jobs/{own_id}").status_code == 403
+        client.cookies.set(ACCOUNT_COOKIE, seal(investor, app.state.account_secret))
+        assert client.delete(f"/jobs/{own_id}").status_code == 403
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(other, app.state.account_secret))
+        denied = client.delete(f"/jobs/{own_id}")
+        assert denied.status_code == 403
+        assert denied.json()["error"] == "not your job"
+        missing = client.delete("/jobs/does-not-exist")
+        assert missing.status_code == 404
+        assert missing.json()["error"] == "unknown job"
+        assert client.portal.call(get, redis, own_id)["id"] == own_id
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(owner, app.state.account_secret))
+        dropped = client.delete(f"/jobs/{own_id}")
+        assert dropped.status_code == 204
+        assert dropped.content == b""
+        assert client.portal.call(get, redis, own_id) is None
+        assert client.portal.call(get, redis, theirs_id)["id"] == theirs_id
+        assert app.state.listing_store.source(source.id) is not None
+        assert app.state.listing_store.listing(listing.id) is not None
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, app.state.account_secret))
+        assert client.delete(f"/jobs/{theirs_id}").status_code == 204
+        assert client.portal.call(get, redis, theirs_id) is None
+        gone = client.delete(f"/jobs/{theirs_id}")
+        assert gone.status_code == 404
+        assert gone.json()["error"] == "unknown job"
