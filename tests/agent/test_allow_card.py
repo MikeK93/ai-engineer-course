@@ -321,6 +321,49 @@ def test_overlapping_allows_store_one_row(tmp_path, monkeypatch):
     assert mcp.cards == [None]
 
 
+class _SearchOnlyMcp:
+    """Corpus server that does not list write tools. Calling one returns the live error."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.confirm = None
+
+    def tool_specs(self):
+        return [type("Spec", (), {"name": "search_corpus"})()]
+
+    def set_confirm(self, confirm) -> None:
+        self.confirm = confirm
+
+    async def acall(self, name, args, deadline):
+        self.calls.append(name)
+        return ToolOutcome(text=f"ERROR: Unknown tool: {name}", status="error")
+
+    def close(self) -> None:
+        return None
+
+
+def test_allow_runs_a_local_offer_when_the_server_does_not_list_it(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+    mcp = _SearchOnlyMcp()
+    _forbid_side_paths(monkeypatch)
+    with TestClient(app) as client:
+        app.state.mcp = mcp
+        user_id = attach_investor(app, client)
+        session_id = client.post("/listings/lst-1/thread").json()["session_id"]
+        owner = _card(app, client, session_id, user_id)
+        allowed = client.post(f"/sessions/{session_id}/confirm", json={"allow": True})
+        assert allowed.status_code == 200
+        assert allowed.json()["allow"] is True
+        assert mcp.calls == []
+        rows = app.state.sent_store.for_listing("lst-1")
+        assert len(rows) == 1
+        assert rows[0].arguments == _OFFER
+        assert app.state.session_store.card(session_id, owner) is None
+    ledger = (tmp_path / "offers.jsonl").read_text(encoding="utf-8")
+    assert "12 King Street" in ledger
+    assert session_id in ledger
+
+
 def test_failed_tool_restores_the_card_only_when_no_sent_row(tmp_path, monkeypatch):
     app = _app(tmp_path, monkeypatch)
     mcp = _FailMcp()
@@ -331,6 +374,7 @@ def test_failed_tool_restores_the_card_only_when_no_sent_row(tmp_path, monkeypat
         owner = _card(app, client, session_id, user_id)
         failed = client.post(f"/sessions/{session_id}/confirm", json={"allow": True})
         assert failed.status_code == 502
+        assert "declined" in failed.json()["error"]
         assert app.state.sent_store.for_listing("lst-1") == []
         assert app.state.session_store.card(session_id, owner) == ("submit_offer", _OFFER)
 
@@ -345,5 +389,6 @@ def test_failed_tool_restores_the_card_only_when_no_sent_row(tmp_path, monkeypat
         owner = _card(seeded, client, session_id, user_id)
         failed = client.post(f"/sessions/{session_id}/confirm", json={"allow": True})
         assert failed.status_code == 502
+        assert "declined" in failed.json()["error"]
         assert len(seeded.state.sent_store.for_listing("lst-1")) == 1
         assert seeded.state.session_store.card(session_id, owner) is None

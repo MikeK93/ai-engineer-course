@@ -85,6 +85,7 @@ export function SessionThreadChat({
   const seededOnce = useRef(false)
   const lastQuestion = useRef('')
   const sawStream = useRef(false)
+  const transcriptRef = useRef<HTMLDivElement>(null)
 
   const history = useQuery({
     queryKey: ['investor', 'messages', sessionId],
@@ -149,7 +150,16 @@ export function SessionThreadChat({
     Boolean(sessionId) &&
     (card.data != null || waitingFromServer || showConfirm)
 
-  const showLiveAnswer = Boolean(terminalStop || terminalAnswer)
+  const showLiveAnswer =
+    terminalStop !== 'confirm' && Boolean(terminalStop || terminalAnswer)
+
+  useEffect(() => {
+    if (!showCard) return
+    const node = transcriptRef.current
+    if (!node) return
+    node.scrollTop = node.scrollHeight
+  }, [showCard, sessionId, stored.length, card.data])
+
   const retryAsk = async (question: string) => {
     if (!sessionId || streaming || !question.trim()) return
     const turnIndex = nextAssistantTurnIndex(stored)
@@ -241,40 +251,48 @@ export function SessionThreadChat({
       ) : null}
       {threadError ? <ErrorState message={humanizeError(threadError)} /> : null}
       {history.isError ? <ErrorState message={humanizeError(history.error)} /> : null}
-      {showCard && sessionId ? (
-        <ConfirmCard
-          sessionId={sessionId}
-          tool={cardTool}
-          arguments={cardArgs}
-          onCleared={() => setShowConfirm(false)}
-          onInvalidateSessions={() => {
-            void queryClient.invalidateQueries({ queryKey: investorKeys.sessions })
-            void queryClient.invalidateQueries({ queryKey: ['investor', 'card', sessionId] })
-          }}
-        />
-      ) : null}
       <div
+        ref={transcriptRef}
         data-testid="session-transcript-scroll"
         className={cn(SESSIONS_TRANSCRIPT_SCROLLER_CLASS)}
       >
         {historyPending || (history.isLoading && !streaming) ? (
           <TranscriptSkeleton />
         ) : (
-          <StreamTranscript
-            messages={messages}
-            draft={draft}
-            tools={tools}
-            toolsByAssistantTurn={toolsByAssistantTurn}
-            stop={showLiveAnswer ? terminalStop : null}
-            answer={showLiveAnswer ? terminalAnswer : null}
-            unverified={unverified}
-            cached={cached}
-            error={streamError}
-            waiting={awaiting}
-            onTryAgain={() => {
-              void retryAsk(lastQuestion.current)
-            }}
-          />
+          <div className="flex flex-col gap-4">
+            <StreamTranscript
+              messages={messages}
+              draft={draft}
+              tools={tools}
+              toolsByAssistantTurn={toolsByAssistantTurn}
+              stop={showLiveAnswer ? terminalStop : null}
+              answer={showLiveAnswer ? terminalAnswer : null}
+              unverified={unverified}
+              cached={cached}
+              error={streamError}
+              waiting={awaiting}
+              onTryAgain={() => {
+                void retryAsk(lastQuestion.current)
+              }}
+            />
+            {showCard && sessionId ? (
+              <div className="flex flex-col items-start gap-1">
+                <span className="text-xs text-muted-foreground">Agent</span>
+                <ConfirmCard
+                  sessionId={sessionId}
+                  tool={cardTool}
+                  arguments={cardArgs}
+                  onCleared={() => setShowConfirm(false)}
+                  onInvalidateSessions={() => {
+                    void queryClient.invalidateQueries({ queryKey: investorKeys.sessions })
+                    void queryClient.invalidateQueries({
+                      queryKey: ['investor', 'card', sessionId],
+                    })
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
         )}
       </div>
       <Form {...form}>

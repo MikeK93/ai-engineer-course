@@ -23,7 +23,7 @@ from src.agent.app.http.utils.deps import _admit, _agent, get_llm, investor_acco
 from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question
 from src.agent.app.http.utils.sse import SSE_HEADERS
 from src.agent.app.schemas import ConfirmRequest, SessionRenameRequest, StreamAskRequest
-from src.agent.app.wiring import _latest_prompt
+from src.agent.app.wiring import _latest_prompt, call_local_write
 from src.agent.core.confirm_card import allow_answer
 from src.agent.core.listing_context import listing_context
 from src.agent.core.loop import Session
@@ -64,6 +64,14 @@ _listing_decision = _HeldDecision()
 def listing_confirm(_message: str) -> bool:
     """Answer MCP elicitation. No, unless an Allow is in the call."""
     return _listing_decision.get()
+
+
+def _mcp_lists(mcp, name: str) -> bool:
+    """True when this client lists `name`. A double with no `tool_specs` is treated as listing it."""
+    specs = getattr(mcp, "tool_specs", None)
+    if not callable(specs):
+        return True
+    return any(getattr(spec, "name", "") == name for spec in specs())
 
 
 def _history_messages(turns: list[tuple[str, str, str | None]]) -> list[Message]:
@@ -237,11 +245,17 @@ async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
     if claimed is None:
         return JSONResponse({"error": "no card"}, status_code=409)
     tool, args = claimed
-    _listing_decision.hold()
-    try:
-        outcome = await mcp.acall(tool, dict(args), time.monotonic() + 30)
-    finally:
-        _listing_decision.release()
+    if _mcp_lists(mcp, tool):
+        _listing_decision.hold()
+        try:
+            outcome = await mcp.acall(tool, dict(args), time.monotonic() + 30)
+        finally:
+            _listing_decision.release()
+    else:
+        # The corpus server often lists search only. The offer still lives on the local ledger.
+        outcome = call_local_write(
+            request.app.state.env, session_id, tool, dict(args), time.monotonic() + 30
+        )
     if outcome.status != "ok":
         written = listing_id is not None and any(
             row.tool == tool and row.arguments == args
@@ -249,7 +263,8 @@ async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
         )
         if not written:
             store.restore_card(session_id, admitted.digest, tool, args)
-        return JSONResponse({"error": "tool failed"}, status_code=502)
+        message = (outcome.text or "").strip() or "tool failed"
+        return JSONResponse({"error": message}, status_code=502)
     if listing_id is not None:
         # The broker's sent record is per listing. A catalog session has none.
         request.app.state.sent_store.append(

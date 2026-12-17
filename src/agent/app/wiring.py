@@ -1,4 +1,4 @@
-"""Composition root. Public API: `build_agent`, `open_mcp`, `open_mcp_stdio`, `open_mcp_http`.
+"""Composition root. Public API: `build_agent`, `open_mcp`, `open_mcp_stdio`, `open_mcp_http`, `call_local_write`.
 
 This is the only module that names the litellm client, the corpus adapter, the MCP
 client, and the local tools together. Pass an already-started `mcp` for production
@@ -160,6 +160,21 @@ class _DetailsRequest:
             )
             return ToolOutcome(text=text, status="ok")
         return self._inner.call(name, args, deadline)
+
+
+def call_local_write(
+    env: Mapping[str, str], session_id: str, name: str, args: Mapping, deadline: float
+) -> ToolOutcome:
+    """Run one write the MCP server does not list. Same ledger as the agent."""
+    details = _DetailsRequest(
+        LocalTools(None, calculate=False, metrics=False),
+        env,
+        lambda: session_id,
+    )
+    try:
+        return details.call(name, dict(args), deadline)
+    except Exception as exc:
+        return ToolOutcome(text=f"ERROR: {exc}", status="error")
 
 
 class _Routed:

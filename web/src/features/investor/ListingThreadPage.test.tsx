@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, apiJson } from '@/api/client'
 
+import { ConfirmCard } from '@/features/investor/ConfirmCard'
 import { ListingThreadPage } from '@/features/investor/ListingThreadPage'
 import { renderInvestor } from '@/features/investor/testUtils'
 import { consumeSseAsk } from '@/features/investor/sse'
@@ -216,7 +217,8 @@ describe('ListingThreadPage', () => {
     expect(confirmCalls).toHaveLength(0)
 
     await waitFor(() => {
-      expect(screen.getByText(/confirmation required/i)).toBeTruthy()
+      const transcript = screen.getByTestId('session-transcript-scroll')
+      expect(transcript).toContainElement(screen.getByText(/confirmation required/i))
       expect(screen.getByText('Submit an offer')).toBeTruthy()
       expect(screen.getByText(/900000/)).toBeTruthy()
       expect(screen.getByText(/all cash/)).toBeTruthy()
@@ -240,5 +242,31 @@ describe('ListingThreadPage', () => {
     for (const [path] of mockedConsume.mock.calls) {
       expect(String(path[0])).not.toContain('/ui')
     }
+  })
+
+  it('shows a failed confirm with the status, server text, and error styling', async () => {
+    mockedApiJson.mockRejectedValueOnce(
+      new ApiError('tool failed', 502, { error: 'tool failed' }),
+    )
+
+    renderInvestor(
+      <ConfirmCard
+        sessionId="sess-1"
+        tool="submit_offer"
+        arguments={{ property: '12 King', price: 900000, terms: 'all cash' }}
+        onCleared={() => undefined}
+        onInvalidateSessions={() => undefined}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /^allow$/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'Allowing the offer did not go through (HTTP 502: tool failed).',
+    )
+    expect(alert).not.toHaveTextContent('The tool failed. You can try again.')
+    expect(alert).toHaveClass('text-destructive')
+    expect(within(alert).getByText('Error')).toHaveClass('chip-error')
   })
 })

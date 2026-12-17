@@ -1,9 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 
+import { StatusChip } from '@/components/desk/StatusChip'
 import { Button } from '@/components/ui/button'
 import { toolLabel } from '@/components/desk/toolLabel'
-import { humanizeError } from '@/features/auth/access'
 import { confirmSession } from '@/features/investor/api'
+import { confirmErrorMessage } from '@/features/investor/confirmError'
 import type { ConfirmBody } from '@/features/investor/types'
 
 type ConfirmCardProps = {
@@ -83,8 +84,12 @@ export function ConfirmCard({
         </Button>
       </div>
       {decision.isError ? (
-        <p className="mt-2 text-sm" role="alert">
-          {humanizeError(decision.error)}
+        <p
+          className="mt-2 flex items-start gap-2 text-sm text-destructive"
+          role="alert"
+        >
+          <StatusChip tone="error">Error</StatusChip>
+          {confirmErrorMessage(decision.error, decision.variables, tool)}
         </p>
       ) : null}
     </div>
