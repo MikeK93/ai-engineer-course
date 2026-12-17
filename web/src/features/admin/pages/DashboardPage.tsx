@@ -63,7 +63,8 @@ export function DashboardPage() {
       <div className="page-head">
         <PageTitle>Dashboard</PageTitle>
         <p className="page-lede">
-          Latency, traffic, errors, and saturation for this API process.
+          Latency, traffic, errors, and saturation for this API process. Job counts
+          are read from Redis, including work the background worker finished.
         </p>
       </div>
       {query.isPending ? (
@@ -121,6 +122,13 @@ export function DashboardPage() {
               </div>
             </div>
           </section>
+          {data.jobs ? (
+            <Group title="Jobs">
+              <Stat label="Done" value={count(data.jobs.done)} />
+              <Stat label="Errors" value={count(data.jobs.error)} />
+              <Stat label="Time to finish p50" value={ms(data.jobs.duration_ms_p50)} />
+            </Group>
+          ) : null}
         </>
       ) : null}
     </div>

@@ -37,6 +37,7 @@ describe('UsersPage', () => {
       'href',
       '/admin/users/u-ada',
     )
+    expect(screen.getByRole('table').closest('.users-table-scroll')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'r.chen' })).toHaveAttribute(
       'href',
       '/admin/users/u-bro',

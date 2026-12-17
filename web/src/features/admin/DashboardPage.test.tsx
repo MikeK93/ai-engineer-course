@@ -34,6 +34,15 @@ const SNAPSHOT = {
     budget_used_usd: 8.5,
     budget_used_fraction: 0.85,
   },
+  jobs: {
+    pending: 2,
+    running: 1,
+    needs_confirm: 0,
+    needs_ocr: 0,
+    done: 9,
+    error: 7,
+    duration_ms_p50: 1500.4,
+  },
 }
 
 describe('DashboardPage', () => {
@@ -41,7 +50,7 @@ describe('DashboardPage', () => {
     mockedApiJson.mockReset()
   })
 
-  it('shows the four metric groups from GET /metrics', async () => {
+  it('shows gateway signals and job totals from GET /metrics', async () => {
     mockedApiJson.mockResolvedValueOnce(SNAPSHOT)
     renderWithProviders(<DashboardPage />)
 
@@ -51,6 +60,10 @@ describe('DashboardPage', () => {
     expect(screen.getByText('4')).toBeInTheDocument()
     expect(screen.getByText('$8.50')).toBeInTheDocument()
     expect(screen.getByText('Near cap')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Jobs' })).toBeInTheDocument()
+    expect(screen.getByText('9')).toBeInTheDocument()
+    expect(screen.getByText('7')).toBeInTheDocument()
+    expect(screen.getByText('1500 ms')).toBeInTheDocument()
     expect(mockedApiJson).toHaveBeenCalledWith('/metrics')
   })
 })

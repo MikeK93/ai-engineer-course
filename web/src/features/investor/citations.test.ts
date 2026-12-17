@@ -36,6 +36,12 @@ describe('splitCitations', () => {
     expect(sources[0]?.label).toBe('1028 Johnson Street')
   })
 
+  it('drops a "chunk_id not cited" placeholder from the body', () => {
+    const { body, sources } = splitCitations('Save about $99,158.33 monthly [chunk_id not cited].')
+    expect(body).toBe('Save about $99,158.33 monthly.')
+    expect(sources).toEqual([])
+  })
+
   it('keeps a bracket that is not a chunk id', () => {
     expect(splitCitations('See [note] in the memo.').body).toBe('See [note] in the memo.')
   })

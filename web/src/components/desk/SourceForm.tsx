@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,8 +19,11 @@ export function SourceForm({
   const [files, setFiles] = useState<File[]>([])
   const [url, setUrl] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
 
   const shownError = localError ?? error
+  const locked = pending || submitting
 
   function onFiles(list: FileList | null, input: HTMLInputElement) {
     const chosen = list ? Array.from(list) : []
@@ -39,6 +42,8 @@ export function SourceForm({
   }
 
   async function sendFiles(chosen: File[]) {
+    busy.current = true
+    setSubmitting(true)
     try {
       const bodies = await Promise.all(chosen.map(pdfBase64))
       if (bodies.some((body) => !body)) {
@@ -51,15 +56,23 @@ export function SourceForm({
       onDone()
     } catch {
       // The page mutation already reports this error.
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
   }
 
   async function sendLink(link: string) {
+    busy.current = true
+    setSubmitting(true)
     try {
       await onSubmit({ url: link })
       onDone()
     } catch {
       // The page mutation already reports this error.
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
   }
 
@@ -68,6 +81,7 @@ export function SourceForm({
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
+        if (busy.current) return
         setLocalError(null)
         const link = url.trim()
         if (files.length > 0 && link) {
@@ -123,7 +137,7 @@ export function SourceForm({
           {shownError}
         </p>
       ) : null}
-      <Button type="submit" disabled={pending} className="self-start">
+      <Button type="submit" disabled={locked} className="self-start">
         Submit source
       </Button>
     </form>

@@ -7,6 +7,7 @@ export type StreamTool = {
   name: string
   status?: string
   at?: string
+  detail?: string
 }
 
 export function formatToolTime(date = new Date()): string {
@@ -103,6 +104,10 @@ export async function consumeSseAsk(
           status:
             typeof payload.status === 'string' ? payload.status : previous?.status,
           at: previous?.at ?? formatToolTime(),
+          detail:
+            typeof payload.detail === 'string'
+              ? payload.detail
+              : previous?.detail,
         }
         const existing = tools.findIndex((row) => row.id === id)
         if (existing >= 0) tools[existing] = tool

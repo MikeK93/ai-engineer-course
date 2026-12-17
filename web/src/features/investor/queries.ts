@@ -5,7 +5,6 @@ import {
   getWatchlist,
   listJobs,
   listSessions,
-  openAskThread,
   openListingThread,
   postAsk,
   saveWatchlist,
@@ -41,13 +40,6 @@ export function useSaveWatch() {
 export function useInvestorAsk() {
   return useMutation({
     mutationFn: postAsk,
-  })
-}
-
-export function useAskThread() {
-  return useQuery({
-    queryKey: ['investor', 'ask-thread'],
-    queryFn: openAskThread,
   })
 }
 

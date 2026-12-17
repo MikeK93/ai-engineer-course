@@ -12,10 +12,17 @@ function AskRedirect() {
   return <Navigate to={`/sessions${search}`} replace />
 }
 
+function LegacySessionsAskRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={`/sessions${search}`} replace />
+}
+
 export const routes: RouteObject[] = [
   { path: 'watchlist', element: <WatchlistPage /> },
   { path: 'ask', element: <AskRedirect /> },
   { path: 'sessions', element: <SessionsPage /> },
+  { path: 'sessions/:sessionId', element: <SessionsPage /> },
+  { path: 'sessions/ask', element: <LegacySessionsAskRedirect /> },
   { path: 'jobs', element: <JobsPage /> },
   { path: 'jobs/:jobId', element: <JobDetailPage /> },
   { path: 'listings/:listingId/thread', element: <ListingThreadPage /> },

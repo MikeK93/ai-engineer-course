@@ -52,6 +52,104 @@ describe('JobsPage', () => {
     expect(doneCells[4]).toHaveTextContent(formatJobTime(finished))
     const pendingRow = screen.getByRole('row', { name: /ingest-new/ })
     expect(within(pendingRow).getAllByRole('cell')[4].textContent?.trim()).toBe('')
+    expect(screen.getByRole('region', { name: 'In progress' })).toHaveTextContent(
+      'None in progress.',
+    )
+    expect(screen.getByText('1–2 of 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    expect(screen.getByRole('table').closest('.jobs-table-scroll')).toBeTruthy()
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('pages eight ingest jobs and keeps the job link', async () => {
+    const user = userEvent.setup()
+    const rows = Array.from({ length: 9 }, (_, index) => ({
+      id: `ingest-${index + 1}`,
+      kind: 'ingest',
+      created,
+      finished,
+    }))
+    mockedApiJson.mockImplementation(async (path: string) => {
+      if (path === '/desk/jobs') return { jobs: rows }
+      const id = path.split('/').pop()
+      return { id, kind: 'ingest', status: 'done' }
+    })
+
+    renderBroker(<JobsPage />, { route: '/desk/jobs' })
+
+    expect(await screen.findByRole('link', { name: 'ingest-1' })).toHaveAttribute(
+      'href',
+      '/desk/jobs/ingest-1',
+    )
+    expect(screen.queryByRole('link', { name: 'ingest-9' })).not.toBeInTheDocument()
+    expect(screen.getByText('1–8 of 9')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByRole('link', { name: 'ingest-9' })).toHaveAttribute(
+      'href',
+      '/desk/jobs/ingest-9',
+    )
+    expect(screen.queryByRole('link', { name: 'ingest-1' })).not.toBeInTheDocument()
+    expect(screen.getByText('9–9 of 9')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(screen.getByRole('link', { name: 'ingest-1' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'ingest-9' })).not.toBeInTheDocument()
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('puts running, queued, and failed ingest jobs on cards', async () => {
+    mockedApiJson.mockImplementation(async (path: string) => {
+      if (path === '/desk/jobs') {
+        return {
+          jobs: [
+            { id: 'run-1', kind: 'ingest', created, finished: null },
+            { id: 'ocr-1', kind: 'ingest', created, finished: null },
+            { id: 'ask-1', kind: 'ingest', created, finished: null },
+            { id: 'wait-1', kind: 'ingest', created, finished: null },
+            { id: 'bad-1', kind: 'ingest', created, finished },
+            { id: 'ok-1', kind: 'ingest', created, finished },
+          ],
+        }
+      }
+      const status: Record<string, string> = {
+        '/jobs/run-1': 'running',
+        '/jobs/ocr-1': 'needs_ocr',
+        '/jobs/ask-1': 'needs_confirm',
+        '/jobs/wait-1': 'pending',
+        '/jobs/bad-1': 'error',
+        '/jobs/ok-1': 'done',
+      }
+      const id = path.split('/').pop()
+      return { id, kind: 'ingest', status: status[path] }
+    })
+
+    renderBroker(<JobsPage />, { route: '/desk/jobs' })
+
+    const progress = await screen.findByRole('region', { name: 'In progress' })
+    expect(within(progress).getByRole('link', { name: 'run-1' })).toHaveAttribute(
+      'href',
+      '/desk/jobs/run-1',
+    )
+    expect(within(progress).getByRole('link', { name: 'ocr-1' })).toBeInTheDocument()
+    expect(within(progress).getByRole('link', { name: 'ask-1' })).toBeInTheDocument()
+    expect(within(progress).getByText('3')).toBeInTheDocument()
+    expect(progress).not.toHaveTextContent('ok-1')
+
+    const remaining = screen.getByRole('region', { name: 'Remaining' })
+    expect(within(remaining).getByRole('link', { name: 'wait-1' })).toHaveAttribute(
+      'href',
+      '/desk/jobs/wait-1',
+    )
+    expect(within(remaining).getByText('pending')).toBeInTheDocument()
+
+    const failed = screen.getByRole('region', { name: 'Failed' })
+    expect(within(failed).getByRole('link', { name: 'bad-1' })).toBeInTheDocument()
+    expect(within(failed).getByText('error')).toBeInTheDocument()
+    expect(failed).not.toHaveTextContent('ok-1')
     expectNoUiApiCalls(mockedApiJson)
   })
 
@@ -75,7 +173,7 @@ describe('JobsPage', () => {
 
     expect(
       await screen.findByText(
-        'This document is already in the corpus. Nothing was added.',
+        'This document is already in the corpus. No listing was extracted from it.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByText(formatJobTime(created))).toBeInTheDocument()
@@ -113,7 +211,32 @@ describe('JobsPage', () => {
       'href',
       '/desk/listings/lst-1',
     )
-    expect(screen.queryByText(/Nothing was added/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No listing was extracted/)).not.toBeInTheDocument()
+  })
+
+  it('says when an already-stored document belongs to another account', async () => {
+    mockedApiJson.mockResolvedValue({
+      id: 'ingest-abc',
+      kind: 'ingest',
+      status: 'done',
+      created,
+      finished,
+      result: { already_stored: true, listing_ids: [], held_by_other: true },
+      source: { kind: 'file', locator: 'copy.pdf', viewable: true },
+    })
+
+    renderBroker(<JobDetailPage />, {
+      route: '/desk/jobs/ingest-abc',
+      routePath: '/desk/jobs/:jobId',
+    })
+
+    expect(
+      await screen.findByText(
+        'This document is already in the corpus. A listing for it belongs to another account.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open listing' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/listing_ids/)).not.toBeInTheDocument()
   })
 
   it('links an already-stored URL to the original address', async () => {
@@ -178,6 +301,45 @@ describe('JobsPage', () => {
         method: 'POST',
       })
     })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('retries a failed ingest', async () => {
+    const user = userEvent.setup()
+    mockedApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/jobs/ingest-abc/retry' && init?.method === 'POST') {
+        return {
+          id: 'ingest-abc',
+          kind: 'ingest',
+          status: 'pending',
+          error: null,
+        }
+      }
+      if (path === '/jobs/ingest-abc') {
+        return {
+          id: 'ingest-abc',
+          kind: 'ingest',
+          status: 'error',
+          error: 'index down',
+        }
+      }
+      return {}
+    })
+
+    renderBroker(<JobDetailPage />, {
+      route: '/desk/jobs/ingest-abc',
+      routePath: '/desk/jobs/:jobId',
+    })
+
+    expect(await screen.findByText('index down')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/jobs/ingest-abc/retry', {
+        method: 'POST',
+      })
+    })
+    expect(await screen.findByText('pending')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     expectNoUiApiCalls(mockedApiJson)
   })
 })

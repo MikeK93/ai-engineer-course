@@ -27,7 +27,8 @@ const INVESTOR: Tab[] = [
   {
     to: '/sessions',
     label: 'Sessions',
-    match: (path) => path === '/sessions' || path.endsWith('/thread'),
+    match: (path) =>
+      path === '/sessions' || path.startsWith('/sessions/') || path.endsWith('/thread'),
   },
   {
     to: '/jobs',

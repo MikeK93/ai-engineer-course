@@ -57,31 +57,33 @@ export function UsersPage() {
         <EmptyState message="No users yet." />
       ) : null}
       {users.length > 0 ? (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Username</TableHead>
-              <TableHead>Role</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {users.map((user) => (
-              <TableRow key={user.id}>
-                <TableCell className="font-semibold">
-                  <Link
-                    className="font-semibold text-foreground no-underline hover:text-foreground"
-                    to={`/admin/users/${user.id}`}
-                  >
-                    {user.username}
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  <StatusChip tone="slate">{user.role}</StatusChip>
-                </TableCell>
+        <div className="users-table-scroll">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Username</TableHead>
+                <TableHead>Role</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {users.map((user) => (
+                <TableRow key={user.id}>
+                  <TableCell className="font-semibold">
+                    <Link
+                      className="font-semibold text-foreground no-underline hover:text-foreground"
+                      to={`/admin/users/${user.id}`}
+                    >
+                      {user.username}
+                    </Link>
+                  </TableCell>
+                  <TableCell>
+                    <StatusChip tone="slate">{user.role}</StatusChip>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       ) : null}
     </div>
   )

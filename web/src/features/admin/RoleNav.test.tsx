@@ -70,6 +70,12 @@ describe('RoleNav', () => {
     expect(screen.getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs')
   })
 
+  it('keeps Sessions current on a catalog session', () => {
+    renderNav('Investor', '/sessions/sess-1')
+    expect(screen.getByRole('link', { name: 'Sessions' })).toHaveClass('nav-tab-active')
+    expect(screen.getByRole('link', { name: 'Search' })).not.toHaveClass('nav-tab-active')
+  })
+
   it('keeps Sessions current on a listing thread', () => {
     renderNav('Investor', '/listings/lst-1/thread')
     expect(screen.getByRole('link', { name: 'Sessions' })).toHaveClass('nav-tab-active')

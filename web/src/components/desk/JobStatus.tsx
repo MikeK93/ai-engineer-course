@@ -32,12 +32,32 @@ function waitingOnUser(status: string | undefined): boolean {
   return terminalStatus(status) || status === 'needs_ocr'
 }
 
-function AlreadyStored({ result }: { result: unknown }) {
+function heldByOther(result: unknown): boolean {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return false
+  return (result as { held_by_other?: unknown }).held_by_other === true
+}
+
+function missingPlace(result: unknown): string[] {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return []
+  const missing = (result as { missing?: unknown }).missing
+  if (!Array.isArray(missing)) return []
+  return missing.filter((item): item is string => typeof item === 'string' && item !== '')
+}
+
+function missingSentence(fields: string[]): string {
+  const label = fields.join(' and ')
+  return `${label} ${fields.length === 1 ? 'is' : 'are'} not in this document.`
+}
+
+export function AlreadyStored({ result }: { result: unknown }) {
   const ids = storedListingIds(result)
+  const missing = missingPlace(result)
   if (ids.length === 0) {
     return (
       <p className="text-sm">
-        This document is already in the corpus. Nothing was added.
+        {heldByOther(result)
+          ? 'This document is already in the corpus. A listing for it belongs to another account.'
+          : 'This document is already in the corpus. No listing was extracted from it.'}
       </p>
     )
   }
@@ -55,6 +75,14 @@ function AlreadyStored({ result }: { result: unknown }) {
           {ids.length === 1 ? 'Open listing' : `Open listing ${id.slice(0, 8)}`}
         </Link>
       ))}
+      {heldByOther(result) ? (
+        <p className="text-sm">
+          Another account already has a listing for this document.
+        </p>
+      ) : null}
+      {missing.length > 0 ? (
+        <p className="text-sm">{missingSentence(missing)}</p>
+      ) : null}
     </div>
   )
 }
@@ -134,6 +162,20 @@ export function JobStatus({
     },
   })
 
+  const retry = useMutation({
+    mutationFn: () =>
+      apiJson<JobView>(`/jobs/${encodeURIComponent(jobId)}/retry`, {
+        method: 'POST',
+      }),
+    onSuccess: (updated) => {
+      if (updated && typeof updated === 'object' && 'status' in updated) {
+        queryClient.setQueryData(['job-status', jobId], updated)
+      } else {
+        void query.refetch()
+      }
+    },
+  })
+
   const confirm = useMutation({
     mutationFn: (allow: boolean) =>
       apiJson<JobView>(`/jobs/${encodeURIComponent(jobId)}/confirm`, {
@@ -198,8 +240,24 @@ export function JobStatus({
       {alreadyStored(job.result) ? (
         <AlreadyStored result={job.result} />
       ) : null}
-      {job.status === 'error' && job.error ? (
-        <p className="text-sm">{job.error}</p>
+      {job.status === 'error' ? (
+        <div className="flex flex-col gap-2">
+          {job.error ? <p className="text-sm">{job.error}</p> : null}
+          <div>
+            <Button
+              type="button"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Retry
+            </Button>
+          </div>
+          {retry.isError ? (
+            <p className="text-sm" role="alert">
+              {humanizeError(retry.error)}
+            </p>
+          ) : null}
+        </div>
       ) : null}
       {job.status === 'needs_ocr' ? (
         <div className="flex flex-col gap-2">

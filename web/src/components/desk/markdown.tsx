@@ -1,4 +1,7 @@
+import katex from 'katex'
 import type { ReactNode } from 'react'
+
+import 'katex/dist/katex.min.css'
 
 type Block =
   | { type: 'p'; text: string }
@@ -6,18 +9,113 @@ type Block =
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
 
+type MathSpan = { tex: string; display: boolean }
+
 const INLINE =
   /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
 
-// shortcut: headings, bold, lists, code, and links only; add a library when answers use tables or nested lists.
+// shortcut: headings, bold, lists, code, links, and KaTeX. Add a library when answers use tables or nested lists.
 
 export function Markdown({ text }: { text: string }) {
-  const blocks = parseBlocks(text)
+  const extracted = extractMath(text)
+  const blocks = parseBlocks(extracted.text)
   return (
     <div className="flex flex-col gap-2">
-      {blocks.map((block, index) => renderBlock(block, index))}
+      {blocks.map((block, index) => renderBlock(block, index, extracted.math))}
     </div>
   )
+}
+
+function extractMath(text: string): { text: string; math: MathSpan[] } {
+  const delim = /\\{1,2}\[|\\{1,2}\(|\$\$|(?<!\$)\$(?!\$)/g
+  const math: MathSpan[] = []
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    delim.lastIndex = i
+    const open = delim.exec(text)
+    if (!open || open.index < i) {
+      out += text.slice(i)
+      break
+    }
+    if (open.index > i) out += text.slice(i, open.index)
+    const token = open[0]
+    const bodyStart = open.index + token.length
+    const closer = token.endsWith('[')
+      ? `${token.slice(0, -1)}]`
+      : token.endsWith('(')
+        ? `${token.slice(0, -1)})`
+        : token
+    const end = findClose(text, bodyStart, closer)
+    if (end < 0) {
+      out += token
+      i = bodyStart
+      continue
+    }
+    const body = text.slice(bodyStart, end)
+    if (token === '$' && !isInlineMath(body)) {
+      out += token
+      i = bodyStart
+      continue
+    }
+    const display = token.endsWith('[') || token === '$$'
+    const marker = `@@MATH${math.length}@@`
+    math.push({ tex: normalizeTex(body), display })
+    out += display ? `\n\n${marker}\n\n` : marker
+    i = end + closer.length
+  }
+  return { text: out, math }
+}
+
+function findClose(text: string, start: number, closer: string): number {
+  if (closer !== '$') return text.indexOf(closer, start)
+  for (let i = start; i < text.length; i += 1) {
+    if (text[i] !== '$') continue
+    if (text[i + 1] === '$') {
+      i += 1
+      continue
+    }
+    return i
+  }
+  return -1
+}
+
+function isInlineMath(body: string): boolean {
+  if (!body || body.startsWith(' ') || body.endsWith(' ') || body.includes('\n')) {
+    return false
+  }
+  if (/^[\d,]+(?:\.\d+)?$/.test(body) || body.includes('**')) return false
+  // Two prices in one sentence ("$5 ... $6") are prose, not a formula.
+  return !/[A-Za-z]{2,}(?: [A-Za-z]{2,}){2,}/.test(body.replace(/\\text\{[^}]*\}/g, ''))
+}
+
+function normalizeTex(tex: string): string {
+  let out = tex.trim()
+  let prev = ''
+  while (out !== prev) {
+    prev = out
+    out = out.replace(/\\\\(?=[A-Za-z])/g, '\\')
+  }
+  return out
+}
+
+function Formula({ tex, display }: { tex: string; display: boolean }) {
+  try {
+    const html = katex.renderToString(tex, {
+      displayMode: display,
+      throwOnError: true,
+      output: 'html',
+      strict: 'ignore',
+    })
+    return (
+      <span
+        className={display ? 'my-1 block overflow-x-auto' : undefined}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    )
+  } catch {
+    return <span className="whitespace-pre-wrap">{tex}</span>
+  }
 }
 
 function parseBlocks(text: string): Block[] {
@@ -55,14 +153,14 @@ function parseBlocks(text: string): Block[] {
   return blocks
 }
 
-function renderBlock(block: Block, index: number) {
+function renderBlock(block: Block, index: number, math: MathSpan[]) {
   if (block.type === 'h') {
     const Tag = (`h${block.level}` as 'h1' | 'h2' | 'h3')
     const size =
       block.level === 1 ? 'text-lg' : block.level === 2 ? 'text-base' : 'text-sm'
     return (
       <Tag key={index} className={`${size} font-semibold`}>
-        {inline(block.text, `h${index}`)}
+        {renderPieces(block.text, `h${index}`, math)}
       </Tag>
     )
   }
@@ -74,16 +172,40 @@ function renderBlock(block: Block, index: number) {
         className={`${block.type === 'ol' ? 'list-decimal' : 'list-disc'} space-y-0.5 pl-5`}
       >
         {block.items.map((item, itemIndex) => (
-          <li key={itemIndex}>{inline(item, `${index}-${itemIndex}`)}</li>
+          <li key={itemIndex}>{renderPieces(item, `${index}-${itemIndex}`, math)}</li>
         ))}
       </Tag>
     )
   }
+  const only = /^@@MATH(\d+)@@$/.exec(block.text.trim())
+  if (only) {
+    const item = math[Number(only[1])]
+    if (item) return <Formula key={index} tex={item.tex} display={item.display} />
+  }
   return (
     <p key={index} className="m-0">
-      {inline(block.text, `p${index}`)}
+      {renderPieces(block.text, `p${index}`, math)}
     </p>
   )
+}
+
+function renderPieces(text: string, keyPrefix: string, math: MathSpan[]): ReactNode[] {
+  const parts = text.split(/(@@MATH\d+@@)/g)
+  const nodes: ReactNode[] = []
+  parts.forEach((part, index) => {
+    const marker = /^@@MATH(\d+)@@$/.exec(part)
+    if (marker) {
+      const item = math[Number(marker[1])]
+      if (item) {
+        nodes.push(
+          <Formula key={`${keyPrefix}-m${index}`} tex={item.tex} display={item.display} />,
+        )
+      }
+      return
+    }
+    if (part) nodes.push(...inline(part, `${keyPrefix}-${index}`))
+  })
+  return nodes
 }
 
 function inline(text: string, keyPrefix: string): ReactNode[] {

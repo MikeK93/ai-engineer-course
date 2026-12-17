@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 
 import { apiJson } from '@/api/client'
 import { EmptyState } from '@/components/desk/EmptyState'
+import { JobBuckets } from '@/components/desk/JobBuckets'
+import { JobsTableFrame, useJobsTablePage } from '@/components/desk/JobsTableWindow'
 import { TableSkeleton } from '@/components/desk/pageSkeletons'
 import { ErrorState } from '@/components/desk/ErrorState'
 import { PageTitle } from '@/components/desk/PageTitle'
@@ -48,6 +50,7 @@ export function JobsPage() {
     },
   })
   const jobs = query.data?.jobs ?? []
+  const tablePage = useJobsTablePage(jobs.length)
 
   return (
     <div className="flex flex-col">
@@ -63,48 +66,59 @@ export function JobsPage() {
         <EmptyState message="No ingest jobs yet." />
       ) : null}
       {jobs.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Job</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created at</TableHead>
-                <TableHead>Finished at</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {jobs.map((row) => {
-                const status = query.data?.statusById[row.id]
-                return (
-                  <TableRow key={row.id}>
-                    <TableCell className="font-mono text-xs">
-                      <Link
-                        className="text-foreground no-underline hover:underline"
-                        to={`/desk/jobs/${row.id}`}
-                      >
-                        {row.id}
-                      </Link>
-                    </TableCell>
-                    <TableCell>{row.kind}</TableCell>
-                    <TableCell>
-                      {status ? (
-                        <StatusChip tone={outcomeTone(status)}>{status}</StatusChip>
-                      ) : (
-                        '—'
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {formatJobTime(row.created)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {formatJobTime(row.finished)}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+        <>
+          <JobBuckets
+            jobs={jobs.map((row) => ({
+              ...row,
+              status: query.data?.statusById[row.id],
+            }))}
+            hrefFor={(id) => `/desk/jobs/${id}`}
+          />
+          <JobsTableFrame page={tablePage}>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Job</TableHead>
+                  <TableHead>Kind</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Created at</TableHead>
+                  <TableHead>Finished at</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {tablePage.rows(jobs).map((row) => {
+                  const status = query.data?.statusById[row.id]
+                  return (
+                    <TableRow key={row.id}>
+                      <TableCell className="font-mono text-xs">
+                        <Link
+                          className="text-foreground no-underline hover:underline"
+                          to={`/desk/jobs/${row.id}`}
+                        >
+                          {row.id}
+                        </Link>
+                      </TableCell>
+                      <TableCell>{row.kind}</TableCell>
+                      <TableCell>
+                        {status ? (
+                          <StatusChip tone={outcomeTone(status)}>{status}</StatusChip>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatJobTime(row.created)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatJobTime(row.finished)}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </JobsTableFrame>
+        </>
       ) : null}
     </div>
   )

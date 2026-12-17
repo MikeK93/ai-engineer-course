@@ -30,6 +30,8 @@ export type InvestorSession = {
   session_id: string
   name?: string
   listing_id?: string
+  listing_label?: string
+  activity_at?: string
   ask?: boolean
   waiting?: boolean
   tool?: string
@@ -39,6 +41,7 @@ export type InvestorSession = {
 export type ThreadMessage = {
   role: string
   content: string
+  at?: string
 }
 
 export type SessionCard = {

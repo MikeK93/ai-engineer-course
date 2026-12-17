@@ -71,6 +71,7 @@ describe('ListingThreadPage', () => {
           draft: 'price is 2.',
           done: { stop: 'answer', answer: 'The price is 2.' },
           failed: null,
+          tools: [],
         }
       },
     )
@@ -87,6 +88,7 @@ describe('ListingThreadPage', () => {
               draft: 'price is 2.',
               done: { stop: 'answer', answer: 'The price is 2.' },
               failed: null,
+              tools: [],
             })
         }),
     )
@@ -102,6 +104,10 @@ describe('ListingThreadPage', () => {
         '/listings/lst-1/thread',
         expect.objectContaining({ method: 'POST' }),
       )
+    })
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/question/i)).toBeEnabled()
     })
 
     fireEvent.change(screen.getByLabelText(/question/i), {
@@ -139,6 +145,7 @@ describe('ListingThreadPage', () => {
       draft: '',
       done: { stop: 'confirm', answer: null },
       failed: null,
+      tools: [],
     })
     mockedApiJson.mockImplementation(async (path, init) => {
       if (path === '/listings/lst-1') {

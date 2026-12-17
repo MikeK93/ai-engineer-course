@@ -42,12 +42,29 @@ export function openListingThread(listingId: string) {
   )
 }
 
-export function openAskThread() {
-  return apiJson<OpenThreadResponse>('/ask/thread', { method: 'POST' })
+export function createSession() {
+  return apiJson<OpenThreadResponse>('/sessions', { method: 'POST' })
 }
 
 export function listSessions() {
   return apiJson<SessionsResponse>('/sessions')
+}
+
+export function deleteSession(sessionId: string) {
+  return apiJson<{ session_id: string }>(
+    `/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function renameSession(sessionId: string, name: string) {
+  return apiJson<{ session_id: string; name: string }>(
+    `/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    },
+  )
 }
 
 export function confirmSession(sessionId: string, body: ConfirmBody) {

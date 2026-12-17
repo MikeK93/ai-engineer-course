@@ -4,11 +4,18 @@ import { Link, useParams } from 'react-router-dom'
 
 import { ApiError, apiJson, apiUrl } from '@/api/client'
 import { ErrorState } from '@/components/desk/ErrorState'
+import { AlreadyStored } from '@/components/desk/JobStatus'
+import { alreadyStored } from '@/components/desk/jobTypes'
 import { PageTitle } from '@/components/desk/PageTitle'
 import { TableSkeleton } from '@/components/desk/pageSkeletons'
 import { StatusChip, outcomeTone } from '@/components/desk/StatusChip'
 import { formatJobTime } from '@/features/admin/jobTime'
-import type { AdminJobDetail, AdminJobSource, AdminJobTool } from '@/features/admin/types'
+import type {
+  AdminJobDetail,
+  AdminJobEvent,
+  AdminJobSource,
+  AdminJobTool,
+} from '@/features/admin/types'
 import { Button } from '@/components/ui/button'
 import { humanizeError } from '@/features/auth/access'
 
@@ -77,6 +84,14 @@ export function AdminJobDetailPage() {
       const status = current.state.data?.status
       if (!status || status === 'done' || status === 'error') return false
       return 2000
+    },
+  })
+  const retry = useMutation({
+    mutationFn: () =>
+      apiJson(`/jobs/${encodeURIComponent(jobId ?? '')}/retry`, { method: 'POST' }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'jobs', jobId] })
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'jobs'] })
     },
   })
   const runOcr = useMutation({
@@ -179,15 +194,56 @@ export function AdminJobDetailPage() {
                   </dd>
                 </div>
               ) : null}
-              {job.error ? (
+              {job.events && job.events.length > 0 ? (
                 <div className="sm:col-span-2">
-                  <dt className="metric-label">Error</dt>
-                  <dd className="mt-1 whitespace-pre-wrap break-words text-sm">
-                    {job.error}
+                  <dt className="metric-label">Trace</dt>
+                  <dd className="mt-1 text-sm">
+                    <ol className="m-0 grid list-none gap-1 p-0">
+                      {job.events.map((event: AdminJobEvent, index) => (
+                        <li key={`${event.at ?? 'event'}-${index}`}>
+                          <span className="text-muted-foreground">
+                            {formatJobTime(event.at)}
+                          </span>{' '}
+                          {event.status}
+                        </li>
+                      ))}
+                    </ol>
                   </dd>
                 </div>
               ) : null}
-              {job.result != null ? (
+              {job.status === 'error' || job.error ? (
+                <div className="sm:col-span-2">
+                  <dt className="metric-label">Error</dt>
+                  <dd className="mt-1 text-sm">
+                    {job.error ? (
+                      <p className="whitespace-pre-wrap break-words">{job.error}</p>
+                    ) : null}
+                    {job.status === 'error' ? (
+                      <Button
+                        type="button"
+                        className={job.error ? 'mt-3' : undefined}
+                        disabled={retry.isPending}
+                        onClick={() => retry.mutate()}
+                      >
+                        Retry
+                      </Button>
+                    ) : null}
+                    {retry.isError ? (
+                      <p className="mt-2" role="alert">
+                        {humanizeError(retry.error)}
+                      </p>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
+              {alreadyStored(job.result) ? (
+                <div className="sm:col-span-2">
+                  <dt className="metric-label">Result</dt>
+                  <dd className="mt-1 text-sm">
+                    <AlreadyStored result={job.result} />
+                  </dd>
+                </div>
+              ) : job.result != null ? (
                 <div className="sm:col-span-2">
                   <dt className="metric-label">Result</dt>
                   <dd className="mt-1 whitespace-pre-wrap break-words text-sm">

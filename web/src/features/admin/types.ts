@@ -68,11 +68,17 @@ export type AdminJobSource = {
   viewable: boolean
 }
 
+export type AdminJobEvent = {
+  at?: string | null
+  status?: string | null
+}
+
 export type AdminJobDetail = AdminJobRow & {
   error?: string | null
   result?: unknown
   pending_tool?: AdminJobTool | null
   source?: AdminJobSource | null
+  events?: AdminJobEvent[] | null
 }
 
 export type AdminJobsResponse = {
@@ -126,5 +132,14 @@ export type MetricsSnapshot = {
     budget_cap_usd: number
     budget_used_usd: number
     budget_used_fraction: number | null
+  }
+  jobs?: {
+    pending: number
+    running: number
+    needs_confirm: number
+    needs_ocr: number
+    done: number
+    error: number
+    duration_ms_p50: number | null
   }
 }

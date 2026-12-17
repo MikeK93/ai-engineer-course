@@ -36,6 +36,7 @@ export function redirectFor(
     THREAD.test(path) ||
     path === '/watchlist' ||
     path === '/sessions' ||
+    path.startsWith('/sessions/') ||
     path === '/jobs' ||
     path.startsWith('/jobs/')
   const broker = path === '/desk' || path.startsWith('/desk/')
@@ -93,6 +94,12 @@ function sentenceFor(status: number, raw: string): string {
   }
   if (status === 409 && raw.includes('taken')) {
     return 'That username is already taken.'
+  }
+  if (status === 409 && raw.includes('side effect')) {
+    return 'This job already started a side effect and cannot be retried.'
+  }
+  if (status === 409 && raw.includes('not failed')) {
+    return 'Only a failed job can be retried.'
   }
   if (status === 409) return 'That conflicts with the current state.'
   if (status === 429 && (raw.includes('submission') || raw.includes('cap'))) {

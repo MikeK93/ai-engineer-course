@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, apiJson } from '@/api/client'
+import { JobStatus } from '@/components/desk/JobStatus'
 import { SourcesPage } from '@/features/broker/SourcesPage'
 import { expectNoUiApiCalls, renderBroker } from '@/features/broker/test/render'
 
@@ -155,7 +156,7 @@ describe('SourcesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit source' }))
     expect(
       await screen.findByText(
-        'This document is already in the corpus. Nothing was added.',
+        'This document is already in the corpus. No listing was extracted from it.',
       ),
     ).toBeInTheDocument()
     await waitFor(() => {
@@ -200,7 +201,68 @@ describe('SourcesPage', () => {
         ],
       ])
     })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
     expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('keeps submit disabled until every file is accepted, then closes', async () => {
+    const pending: Array<(value: unknown) => void> = []
+    mockSources({
+      post: () =>
+        new Promise((resolve) => {
+          pending.push(resolve)
+        }),
+    })
+    renderBroker(<SourcesPage />, { route: '/desk/sources' })
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/sources')
+    })
+    openAddSource()
+    fireEvent.change(await screen.findByLabelText('File'), {
+      target: { files: [pdf('a.pdf', '%PDF-a'), pdf('b.pdf', '%PDF-b')] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit source' }))
+    expect(screen.getByRole('button', { name: 'Submit source' })).toBeDisabled()
+
+    await waitFor(() => expect(pending).toHaveLength(1))
+    expect(screen.getByRole('button', { name: 'Submit source' })).toBeDisabled()
+    pending[0]({ job_id: 'job-1', source_id: 'src-a' })
+
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(screen.getByRole('button', { name: 'Submit source' })).toBeDisabled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    pending[1]({ job_id: 'job-2', source_id: 'src-b' })
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
+
+  it('keeps the dialog open and enables submit again when a file fails', async () => {
+    let rejectPost: ((error: Error) => void) | null = null
+    mockSources({
+      post: () =>
+        new Promise((_resolve, reject) => {
+          rejectPost = reject
+        }),
+    })
+    renderBroker(<SourcesPage />, { route: '/desk/sources' })
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/sources')
+    })
+    openAddSource()
+    fireEvent.change(await screen.findByLabelText('File'), {
+      target: { files: [pdf('a.pdf', '%PDF-a')] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit source' }))
+    expect(screen.getByRole('button', { name: 'Submit source' })).toBeDisabled()
+    await waitFor(() => expect(rejectPost).not.toBeNull())
+    rejectPost?.(new Error('Failed to fetch'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to fetch')
+    expect(screen.getByRole('button', { name: 'Submit source' })).toBeEnabled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   it('posts a pasted link and rejects a file together with that link', async () => {
@@ -327,6 +389,28 @@ describe('SourcesPage', () => {
       'You do not have access',
     )
     expect(screen.queryByText('No sources submitted yet.')).not.toBeInTheDocument()
+  })
+
+  it('links the confirmed listing and names a place the text did not state', async () => {
+    mockedApiJson.mockResolvedValue({
+      id: 'job-1',
+      kind: 'ingest',
+      status: 'done',
+      result: {
+        already_stored: true,
+        listing_ids: ['lst-9'],
+        missing: ['address', 'city'],
+      },
+    })
+    renderBroker(<JobStatus jobId="job-1" />)
+    expect(await screen.findByRole('link', { name: 'Open listing' })).toHaveAttribute(
+      'href',
+      '/desk/listings/lst-9',
+    )
+    expect(
+      screen.getByText('address and city are not in this document.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/No listing was extracted/)).not.toBeInTheDocument()
   })
 
   it('sends an admin to the admin job list', async () => {

@@ -13,6 +13,8 @@ export function splitCitations(text: string): { body: string; sources: SourceRef
   const stripped = text.replace(BRACKET, (full) => {
     const raw = full.slice(1, -1).trim()
     const id = raw.replace(/^chunk[_ ]?id\s*:?\s*/i, '').trim()
+    // The model sometimes writes a placeholder when it has nothing to cite.
+    if (/^chunk[_ ]?id\s+(?:not|no|missing|n\/a)\b/i.test(raw)) return ''
     if (!/[_#@]/.test(id)) return full
     if (!seen.has(id)) {
       seen.add(id)

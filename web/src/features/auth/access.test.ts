@@ -17,6 +17,7 @@ describe('role landing', () => {
     expect(redirectFor(null, '/desk/listings')).toBe('/login')
     expect(redirectFor('investor', '/watchlist')).toBeNull()
     expect(redirectFor('investor', '/sessions')).toBeNull()
+    expect(redirectFor('investor', '/sessions/abc')).toBeNull()
     expect(redirectFor('investor', '/ask')).toBe('/sessions')
     expect(redirectFor('investor', '/ask', '?q=Tacoma')).toBe('/sessions?q=Tacoma')
     expect(redirectFor(null, '/ask')).toBe('/login')

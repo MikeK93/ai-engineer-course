@@ -337,6 +337,19 @@ textarea.field {
   background: #fff;
 }
 
+/* Users list only. Beats overflow:clip so the header can stick inside this frame. */
+.users-table-scroll [data-slot='table-container'] {
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+.users-table-scroll [data-slot='table-head'] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #efede5;
+}
+
 [data-slot='table-header'] [data-slot='table-head'] {
   background: #efede5;
   border-bottom: 1px solid var(--border);
@@ -357,6 +370,18 @@ textarea.field {
 
 [data-slot='table-body'] tr:last-child [data-slot='table-cell'] {
   border-bottom: 0;
+}
+
+.jobs-table-scroll [data-slot='table-container'] {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.jobs-table-scroll [data-slot='table-head'] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #efede5;
 }
 
 .skeleton {
