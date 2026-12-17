@@ -38,10 +38,18 @@ export type InvestorSession = {
   arguments?: Record<string, unknown>
 }
 
+export type ThreadTool = {
+  id?: string
+  name: string
+  status?: string
+  at?: string
+}
+
 export type ThreadMessage = {
   role: string
   content: string
   at?: string
+  tools?: ThreadTool[]
 }
 
 export type SessionCard = {

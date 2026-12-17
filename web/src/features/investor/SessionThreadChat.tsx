@@ -22,7 +22,9 @@ import { humanizeError } from '@/features/auth/access'
 import { getSessionCard, getSessionMessages } from '@/features/investor/api'
 import { ConfirmCard } from '@/features/investor/ConfirmCard'
 import { investorKeys } from '@/features/investor/queries'
+import { formatMessageClock } from '@/features/investor/messageTime'
 import { consumeSseAsk } from '@/features/investor/sse'
+import type { ThreadMessage } from '@/features/investor/types'
 import { SESSIONS_TRANSCRIPT_SCROLLER_CLASS } from '@/features/investor/sessionsLayout'
 import {
   nextAssistantTurnIndex,
@@ -36,6 +38,15 @@ const threadSchema = z.object({
 })
 
 type ThreadValues = z.infer<typeof threadSchema>
+
+function serverTools(message: ThreadMessage, turn: number): TranscriptTool[] {
+  return (message.tools ?? []).map((tool, index) => ({
+    id: tool.id ?? `${tool.name}-${turn}-${index}`,
+    name: tool.name,
+    status: tool.status,
+    at: tool.at ? formatMessageClock(tool.at) || tool.at : undefined,
+  }))
+}
 
 type SessionThreadChatProps = {
   sessionId: string | undefined
@@ -141,8 +152,15 @@ export function SessionThreadChat({
 
   const toolsByAssistantTurn = useMemo(() => {
     void toolsRevision
-    return sessionId ? toolsForSession(sessionId) : []
-  }, [sessionId, toolsRevision])
+    const memory = sessionId ? toolsForSession(sessionId) : []
+    const turns: TranscriptTool[][] = []
+    for (const message of stored) {
+      if (/user|investor|human/i.test(message.role)) continue
+      const fromServer = serverTools(message, turns.length)
+      turns.push(fromServer.length > 0 ? fromServer : (memory[turns.length] ?? []))
+    }
+    return turns
+  }, [stored, sessionId, toolsRevision])
 
   const cardTool = card.data?.tool ?? sessionTool
   const cardArgs = card.data?.arguments ?? sessionArguments
@@ -287,6 +305,9 @@ export function SessionThreadChat({
                     void queryClient.invalidateQueries({ queryKey: investorKeys.sessions })
                     void queryClient.invalidateQueries({
                       queryKey: ['investor', 'card', sessionId],
+                    })
+                    void queryClient.invalidateQueries({
+                      queryKey: ['investor', 'messages', sessionId],
                     })
                   }}
                 />
