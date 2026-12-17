@@ -80,6 +80,8 @@ class SessionStore:
                 )
             if "created_at" not in message_columns:
                 conn.execute("ALTER TABLE messages ADD COLUMN created_at TEXT")
+            if "tools" not in message_columns:
+                conn.execute("ALTER TABLE messages ADD COLUMN tools TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -425,18 +427,48 @@ class SessionStore:
                 (_now_iso(), session_id),
             )
 
+    def message_tools(self, session_id: str) -> list[list[dict]]:
+        """Tool rows aligned with `load`. Empty when that turn stored none."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT tools FROM messages WHERE session_id = ? ORDER BY id",
+                (session_id,),
+            ).fetchall()
+        parsed: list[list[dict]] = []
+        for (raw,) in rows:
+            if not raw:
+                parsed.append([])
+                continue
+            value = json.loads(raw)
+            parsed.append(value if isinstance(value, list) else [])
+        return parsed
+
     def append_assistant(
-        self, session_id: str, answer: str, *, unverified: bool = False
+        self,
+        session_id: str,
+        answer: str,
+        *,
+        unverified: bool = False,
+        tools: list[dict] | None = None,
     ) -> None:
         flag = 1 if unverified else 0
         touched = _now_iso()
+        stored_tools = None
+        if tools:
+            stamped = []
+            for row in tools:
+                item = dict(row)
+                if not item.get("at"):
+                    item["at"] = touched
+                stamped.append(item)
+            stored_tools = json.dumps(stamped)
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO messages (session_id, role, content, unverified, created_at)
-                VALUES (?, 'assistant', ?, ?, ?)
+                INSERT INTO messages (session_id, role, content, unverified, created_at, tools)
+                VALUES (?, 'assistant', ?, ?, ?, ?)
                 """,
-                (session_id, answer, flag, touched),
+                (session_id, answer, flag, touched, stored_tools),
             )
             conn.execute(
                 "UPDATE sessions SET activity_at = ? WHERE id = ?",

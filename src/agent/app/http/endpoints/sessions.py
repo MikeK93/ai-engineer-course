@@ -24,7 +24,7 @@ from src.agent.app.http.utils.guardrails import blocked_injection, guarded_quest
 from src.agent.app.http.utils.sse import SSE_HEADERS
 from src.agent.app.schemas import ConfirmRequest, SessionRenameRequest, StreamAskRequest
 from src.agent.app.wiring import _latest_prompt, call_local_write
-from src.agent.core.confirm_card import allow_answer
+from src.agent.core.confirm_card import allow_answer, confirm_reply
 from src.agent.core.listing_context import listing_context
 from src.agent.core.loop import Session
 from src.agent.core.guardrail_events import note_turn
@@ -191,16 +191,17 @@ async def session_messages(session_id: str, request: Request):
         turns = request.app.state.session_store.load(session_id, owner=account.key_hash)
     if turns is None:
         return JSONResponse({"error": "unknown session"}, status_code=404)
-    return {
-        "messages": [
-            {
-                "role": role,
-                "content": content,
-                **({"at": created_at} if created_at else {}),
-            }
-            for role, content, created_at in turns
-        ]
-    }
+    tool_rows = request.app.state.session_store.message_tools(session_id)
+    messages = []
+    for index, (role, content, created_at) in enumerate(turns):
+        item = {"role": role, "content": content}
+        if created_at:
+            item["at"] = created_at
+        tools = tool_rows[index] if index < len(tool_rows) else []
+        if tools:
+            item["tools"] = tools
+        messages.append(item)
+    return {"messages": messages}
 
 
 @router.get("/sessions/{session_id}/card")
@@ -218,7 +219,10 @@ async def waiting_card(session_id: str, request: Request):
 
 @router.post("/sessions/{session_id}/confirm")
 async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
-    """Allow or Deny the stored card. Allow does not call perform or resume."""
+    """Allow or Deny the stored card. Allow does not call perform or resume.
+
+    Allow and Deny append an assistant turn. Close only clears the card.
+    """
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
@@ -232,12 +236,16 @@ async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
     if waiting is None:
         return JSONResponse({"error": "no card"}, status_code=409)
     tool, args = waiting
-    answer = allow_answer(tool, body.allow is True and not body.close)
     mcp = getattr(request.app.state, "mcp", None)
     if mcp is not None:
         mcp.set_confirm(listing_confirm)
+    if body.close:
+        store.clear_card(session_id, admitted.digest)
+        return {"allow": False}
+    answer = allow_answer(tool, body.allow is True)
     if not answer:
         store.clear_card(session_id, admitted.digest)
+        store.append_assistant(session_id, confirm_reply(tool, args, sent=False))
         return {"allow": False}
     if mcp is None:
         return JSONResponse({"error": "mcp unavailable"}, status_code=503)
@@ -270,6 +278,11 @@ async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
         request.app.state.sent_store.append(
             Sent(listing_id=listing_id, tool=tool, arguments=dict(args))
         )
+    store.append_assistant(
+        session_id,
+        confirm_reply(tool, args, sent=True),
+        tools=[{"name": tool, "status": "ok"}],
+    )
     return {"allow": True}
 
 

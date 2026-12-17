@@ -16,6 +16,7 @@ from src.agent.adapters.mcp_client import McpTools
 from src.agent.adapters.sent_store import SqliteSentStore
 from src.agent.adapters.session_store import SessionStore
 from src.agent.app.api import create_app, get_llm
+from src.agent.core.confirm_card import confirm_reply
 from src.agent.core.executor import Executor
 from src.agent.core.guard import Guard
 from src.agent.core.loop import AgentLoop
@@ -25,6 +26,23 @@ from tests.agent.investor_session import attach_investor
 from tests.agent.memory_sent_store import MemorySentStore
 
 _OFFER = {"property": "12 King Street", "price": 900000, "terms": "all cash"}
+_SUNNY = {
+    "property": "Sunnybrook Business Park",
+    "price": 500000,
+    "terms": "no other terms",
+}
+_DETAILS = {"title": "Roof report", "body": "Please send the inspection"}
+_OFFER_SENT = "Submitted the offer for 12 King Street at 900000, terms all cash."
+_SUNNY_SENT = (
+    "Submitted the offer for Sunnybrook Business Park at 500000, terms no other terms."
+)
+_SUNNY_DENIED = (
+    "The offer for Sunnybrook Business Park at 500000, terms no other terms, was not sent."
+)
+_DETAILS_SENT = "Sent the request for more details: Roof report. Please send the inspection."
+_DETAILS_DENIED = (
+    "The request for more details was not sent: Roof report. Please send the inspection."
+)
 
 
 def _answer_on_another_thread(confirm) -> bool:
@@ -122,6 +140,18 @@ def test_empty_close_and_deny_clear_the_card_without_a_tool(tmp_path, monkeypatc
         assert app.state.sent_store.for_listing("lst-1") == []
         assert not (tmp_path / "offers.jsonl").exists()
         assert not (tmp_path / "tickets.jsonl").exists()
+        turns = app.state.session_store.load(session_id, owner)
+        if body.get("close"):
+            assert turns == []
+        else:
+            assert turns == [
+                (
+                    "assistant",
+                    "The offer for 12 King Street at 900000, terms all cash, was not sent.",
+                    turns[0][2],
+                )
+            ]
+            assert app.state.session_store.message_tools(session_id) == [[]]
 
 
 def test_leaving_and_a_sentence_do_not_allow(tmp_path, monkeypatch):
@@ -168,6 +198,11 @@ def test_allow_calls_guard_decide_and_stores_one_row(tmp_path, monkeypatch):
         assert rows[0].tool == "submit_offer"
         assert rows[0].arguments == _OFFER
         assert app.state.session_store.card(session_id, owner) is None
+        loaded = client.get(f"/sessions/{session_id}/messages").json()["messages"]
+        assert loaded[-1]["content"] == _OFFER_SENT
+        assert loaded[-1]["tools"] == [
+            {"name": "submit_offer", "status": "ok", "at": loaded[-1]["at"]}
+        ]
         assert client.post("/listings/lst-1/sent/reply", json={}).status_code == 404
         assert client.post("/listings/lst-1/sent/close", json={}).status_code == 404
         assert len(app.state.sent_store.for_listing("lst-1")) == 1
@@ -199,6 +234,11 @@ def test_guard_refuse_runs_no_tool_and_writes_no_row(tmp_path, monkeypatch):
         assert mcp.calls == []
         assert app.state.sent_store.for_listing("lst-1") == []
         assert app.state.session_store.card(session_id, owner) is None
+        turns = app.state.session_store.load(session_id, owner)
+        assert turns[-1][1] == (
+            "The offer for 12 King Street at 900000, terms all cash, was not sent."
+        )
+        assert app.state.session_store.message_tools(session_id) == [[]]
 
 
 class _Clock:
@@ -359,6 +399,11 @@ def test_allow_runs_a_local_offer_when_the_server_does_not_list_it(tmp_path, mon
         assert len(rows) == 1
         assert rows[0].arguments == _OFFER
         assert app.state.session_store.card(session_id, owner) is None
+        loaded = client.get(f"/sessions/{session_id}/messages").json()["messages"]
+        assert loaded[-1]["content"] == _OFFER_SENT
+        assert loaded[-1]["tools"] == [
+            {"name": "submit_offer", "status": "ok", "at": loaded[-1]["at"]}
+        ]
     ledger = (tmp_path / "offers.jsonl").read_text(encoding="utf-8")
     assert "12 King Street" in ledger
     assert session_id in ledger
@@ -377,6 +422,7 @@ def test_failed_tool_restores_the_card_only_when_no_sent_row(tmp_path, monkeypat
         assert "declined" in failed.json()["error"]
         assert app.state.sent_store.for_listing("lst-1") == []
         assert app.state.session_store.card(session_id, owner) == ("submit_offer", _OFFER)
+        assert app.state.session_store.load(session_id, owner) == []
 
     seeded = _app(tmp_path / "seeded", monkeypatch)
     seeded.state.sent_store.append(
@@ -392,3 +438,105 @@ def test_failed_tool_restores_the_card_only_when_no_sent_row(tmp_path, monkeypat
         assert "declined" in failed.json()["error"]
         assert len(seeded.state.sent_store.for_listing("lst-1")) == 1
         assert seeded.state.session_store.card(session_id, owner) is None
+        assert seeded.state.session_store.load(session_id, owner) == []
+
+
+def test_confirm_reply_names_only_the_fields_on_the_card():
+    sunny = dict(_SUNNY)
+    assert confirm_reply("submit_offer", sunny, sent=True) == _SUNNY_SENT
+    assert confirm_reply("submit_offer", sunny, sent=False) == _SUNNY_DENIED
+    assert confirm_reply("request_more_details", dict(_DETAILS), sent=True) == _DETAILS_SENT
+    assert confirm_reply("request_more_details", dict(_DETAILS), sent=False) == _DETAILS_DENIED
+    assert confirm_reply(
+        "submit_offer",
+        {"property": "Sunnybrook Business Park", "price": 500000},
+        sent=True,
+    ) == "Submitted the offer for Sunnybrook Business Park at 500000."
+    assert confirm_reply("request_more_details", {"title": "Roof report"}, sent=True) == (
+        "Sent the request for more details: Roof report."
+    )
+    extra = confirm_reply(
+        "request_more_details",
+        {
+            "title": "Roof report",
+            "body": "Please send the inspection",
+            "property": "Sunnybrook Business Park",
+        },
+        sent=True,
+    )
+    assert extra == (
+        "Sent the request for more details: Roof report. Please send the inspection. "
+        "property Sunnybrook Business Park."
+    )
+    assert "price" not in extra
+    assert confirm_reply(
+        "submit_offer",
+        {"price": 500000.0, "terms": "no other terms"},
+        sent=False,
+    ) == "The offer at 500000, terms no other terms, was not sent."
+
+
+def test_confirm_persists_offer_and_details_turns(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+    mcp = _SearchOnlyMcp()
+    with TestClient(app) as client:
+        app.state.mcp = mcp
+        user_id = attach_investor(app, client)
+        session_id = client.post("/listings/lst-1/thread").json()["session_id"]
+        owner = key_hash(user_id)
+        store = app.state.session_store
+
+        store.keep_card(session_id, owner, "submit_offer", dict(_SUNNY))
+        allowed = client.post(f"/sessions/{session_id}/confirm", json={"allow": True})
+        assert allowed.status_code == 200, allowed.text
+        offer = client.get(f"/sessions/{session_id}/messages").json()["messages"][-1]
+        assert offer["role"] == "assistant"
+        assert offer["content"] == _SUNNY_SENT
+        assert offer["tools"] == [{"name": "submit_offer", "status": "ok", "at": offer["at"]}]
+
+        store.keep_card(session_id, owner, "request_more_details", dict(_DETAILS))
+        details_allowed = client.post(
+            f"/sessions/{session_id}/confirm", json={"allow": True}
+        )
+        assert details_allowed.status_code == 200, details_allowed.text
+        details = client.get(f"/sessions/{session_id}/messages").json()["messages"][-1]
+        assert details["content"] == _DETAILS_SENT
+        assert details["tools"] == [
+            {"name": "request_more_details", "status": "ok", "at": details["at"]}
+        ]
+
+        again = client.get(f"/sessions/{session_id}/messages").json()["messages"]
+        assert [row["content"] for row in again[-2:]] == [_SUNNY_SENT, _DETAILS_SENT]
+
+        store.keep_card(session_id, owner, "submit_offer", dict(_SUNNY))
+        denied = client.post(f"/sessions/{session_id}/confirm", json={"allow": False})
+        assert denied.status_code == 200
+        assert denied.json()["allow"] is False
+        denied_offer = client.get(f"/sessions/{session_id}/messages").json()["messages"][-1]
+        assert denied_offer["content"] == _SUNNY_DENIED
+        assert "tools" not in denied_offer
+
+        store.keep_card(session_id, owner, "request_more_details", dict(_DETAILS))
+        denied_details = client.post(
+            f"/sessions/{session_id}/confirm", json={"allow": False}
+        )
+        assert denied_details.json()["allow"] is False
+        denied_row = client.get(f"/sessions/{session_id}/messages").json()["messages"][-1]
+        assert denied_row["content"] == _DETAILS_DENIED
+        assert "tools" not in denied_row
+
+        before = client.get(f"/sessions/{session_id}/messages").json()
+        store.keep_card(session_id, owner, "submit_offer", dict(_SUNNY))
+        closed = client.post(f"/sessions/{session_id}/confirm", json={"close": True})
+        assert closed.status_code == 200
+        assert closed.json()["allow"] is False
+        assert client.get(f"/sessions/{session_id}/messages").json() == before
+        assert store.card(session_id, owner) is None
+
+        store.keep_card(session_id, owner, "request_more_details", dict(_DETAILS))
+        app.state.mcp = _FailMcp()
+        failed = client.post(f"/sessions/{session_id}/confirm", json={"allow": True})
+        assert failed.status_code == 502
+        assert client.get(f"/sessions/{session_id}/messages").json() == before
+    assert "Sunnybrook Business Park" in (tmp_path / "offers.jsonl").read_text(encoding="utf-8")
+    assert "Roof report" in (tmp_path / "tickets.jsonl").read_text(encoding="utf-8")
