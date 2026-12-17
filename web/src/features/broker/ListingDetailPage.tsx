@@ -36,6 +36,7 @@ import {
   unpublishListing,
 } from '@/features/broker/api'
 import { parseOptionalNumber } from '@/features/broker/format'
+import { ListingEngagement } from '@/features/broker/ListingEngagement'
 import { brokerKeys } from '@/features/broker/queryKeys'
 import type { CardEditBody, DeskListing, ListingJob } from '@/features/broker/types'
 
@@ -198,6 +199,7 @@ export function ListingDetailPage() {
           <p className="-mt-4 mb-6 text-[15px] text-muted-foreground">{listing.city}</p>
           <div className="flex flex-wrap items-start gap-6">
           <div className="flex min-w-0 flex-1 basis-[520px] flex-col gap-5">
+          <ListingEngagement records={listing.engagement ?? []} />
           <section className="panel">
             <h2 className="m-0 mb-3.5 text-base font-semibold">Listing card</h2>
             <CardEditForm

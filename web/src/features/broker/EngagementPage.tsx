@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 
 import { EmptyState } from '@/components/desk/EmptyState'
 import { TableSkeleton } from '@/components/desk/pageSkeletons'
@@ -65,10 +66,13 @@ export function EngagementPage() {
                 return (
                   <TableRow key={row.listing_id}>
                     <TableCell>
-                      {name ? (
-                        <span className="mr-2 font-medium">{name}</span>
-                      ) : null}
-                      <span className="font-mono text-xs">{row.listing_id}</span>
+                      <Link
+                        className="font-semibold text-foreground no-underline hover:text-foreground"
+                        to={`/desk/listings/${row.listing_id}`}
+                      >
+                        {name ? <span className="mr-2">{name}</span> : null}
+                        <span className="font-mono text-xs font-normal">{row.listing_id}</span>
+                      </Link>
                     </TableCell>
                     <TableCell className="text-right">{row.saves}</TableCell>
                     <TableCell className="text-right">{row.threads}</TableCell>

@@ -26,6 +26,8 @@ export type DeskListing = {
   seller?: string | null
   /** Ingest jobs that created or upserted this listing. Detail payload only. */
   jobs?: ListingJob[]
+  /** One record per save, thread, detail request, and offer. Detail payload only. */
+  engagement?: EngagementRecord[]
 }
 
 export type ListingJob = {
@@ -106,6 +108,19 @@ export type SentRow = {
 export type SentResponse = {
   sent: SentRow[]
 }
+
+/** One engagement fact for a listing. Identity fields are not part of this payload. */
+export type EngagementRecord = {
+  kind: string
+  activity_at?: string | null
+  status?: string | null
+  pending_tool?: string | null
+  title?: string | null
+  body?: string | null
+  property?: string | null
+  price?: number | null
+  terms?: string | null
+} & Record<string, unknown>
 
 export type EngagementRow = {
   listing_id: string

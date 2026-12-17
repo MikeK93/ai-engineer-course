@@ -454,6 +454,62 @@ describe('ListingDetailPage', () => {
     })
   })
 
+  it('opens engagement details without investor names', async () => {
+    mockedApiJson
+      .mockResolvedValueOnce({
+        ...listing,
+        engagement: [
+          { kind: 'save' },
+          {
+            kind: 'thread',
+            activity_at: '2026-03-01T15:00:00+00:00',
+            status: 'open',
+          },
+          {
+            kind: 'detail_request',
+            title: 'Roof age',
+            body: 'Need the roof report',
+            investor_id: 'inv-9',
+          },
+          {
+            kind: 'offer',
+            property: '1 Main St',
+            price: 250000,
+            terms: 'cash',
+            investor_name: 'Ada',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ sent: [] })
+
+    renderBroker(<ListingDetailPage />, detailRoute)
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Engagement' })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /Save: Saved/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Thread:/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Detail request:/ })).toBeInTheDocument()
+    expect(screen.queryByText('Ada')).not.toBeInTheDocument()
+    expect(screen.queryByText('inv-9')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Offer:/ }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Property')
+    expect(dialog).toHaveTextContent('1 Main St')
+    expect(dialog).toHaveTextContent('cash')
+    expect(dialog).toHaveTextContent('$250,000')
+    expect(dialog).not.toHaveTextContent('Ada')
+    expect(dialog).not.toHaveTextContent('inv-9')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
   it('says when no ingest job matches and keeps the source link', async () => {
     mockedApiJson
       .mockResolvedValueOnce({ ...listing, jobs: [] })
@@ -464,6 +520,8 @@ describe('ListingDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByText('No ingest jobs for this listing.')).toBeInTheDocument()
     })
+    expect(screen.getByRole('heading', { name: 'Engagement' })).toBeInTheDocument()
+    expect(screen.getByText('No engagement for this listing.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'brochure.pdf' })).toHaveAttribute(
       'href',
       '/api/sources/src-1/document',

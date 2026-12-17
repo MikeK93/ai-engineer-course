@@ -331,6 +331,28 @@ class SessionStore:
             ).fetchone()
         return int(row[0])
 
+    def threads_for(self, listing_id: str) -> list[tuple[str | None, str | None]]:
+        """Activity time and waiting tool for each thread on this listing.
+
+        Owner, display name, and messages stay in the table.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT activity_at, pending_tool FROM sessions
+                WHERE listing_id = ?
+                ORDER BY COALESCE(activity_at, ''), rowid
+                """,
+                (listing_id,),
+            ).fetchall()
+        return [
+            (
+                None if row[0] is None else str(row[0]),
+                None if row[1] is None else str(row[1]),
+            )
+            for row in rows
+        ]
+
     def delete(self, session_id: str, owner: str) -> bool:
         """Remove the session and its messages when `owner` created it."""
         with self._connect() as conn:

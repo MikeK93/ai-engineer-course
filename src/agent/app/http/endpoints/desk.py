@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from src.agent.adapters.job_store import list_all, list_ingest
 from src.agent.app.http.utils.deps import account_of, require_broker, require_signed_admin
 from src.agent.app.http.utils.listing_response import listing_json
-from src.agent.core.engagement import engagement
+from src.agent.core.engagement import engagement, listing_engagement
 from src.agent.core.guardrail_events import broker_events
 from src.agent.core.listings import (
     ListingFrozen,
@@ -180,6 +180,12 @@ async def open_listing(listing_id: str, request: Request):
         return _missing()
     body = listing_json(store, row)
     body["jobs"] = await _listing_jobs(request, row)
+    body["engagement"] = listing_engagement(
+        row.id,
+        request.app.state.watchlist_store,
+        request.app.state.session_store,
+        request.app.state.sent_store,
+    )
     return body
 
 
