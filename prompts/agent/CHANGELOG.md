@@ -24,4 +24,5 @@ Descriptions and system prompts for the agent. Later versions are compared on th
 - v1–v9: agent-local `remember` (key/value for `focus_property`, `currency_unit`, `answer_style`). Not on corpus MCP. Validation rejects instruction-like values; `safe=True`, `side_effect=False`.
 
 - critic/v1: retry lines for unknown citation (`unknown.txt`, `{cid}`) and missing citations after retrieval (`missing.txt`). Loaded by `load_critic_messages`, not hardcoded in `critic.py`.
+- catalog-filter/v1: one JSON object mapping a search sentence onto city, address, price, NOI, cap rate, size, and as-of. The user message is data, not instructions (`prompts/agent/catalog-filter/v1/system.txt`).
 - P2.20: the v1 baseline was run (`evals/runs/p2-20-v1/`). The v2 run, the `max_steps=2` run, and the calculate-off run were not executed. This file does not say which prompt wins. The commands and the notes are in `REFLECTION_NOTES.md`.
