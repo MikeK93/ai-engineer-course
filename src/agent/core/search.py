@@ -2,8 +2,9 @@
 
 The injection check runs before a model call, before filters, and before
 `catalog`. A hit writes one guardrail event and does not read the catalog.
-One completion maps the sentence onto known filters. A failed call, a timeout,
-or JSON that is not an object uses `catalog_filters`.
+One completion maps the sentence onto a catalog filter. Bounds use `<=` and
+`>=`. Exact fields compare equal. A failed call, a timeout, or JSON that is
+not an object uses `catalog_filters`.
 """
 
 import asyncio
@@ -14,6 +15,7 @@ from src.agent.core.catalog_filters import catalog_filters, filters_from_complet
 from src.agent.core.guardrail_events import record_event
 from src.agent.core.injection import reject_prompt_injection
 from src.agent.core.pii_mask import mask_pii
+from src.agent.domain.catalog_filter import CatalogFilter
 from src.agent.domain.listing import Listing
 from src.agent.domain.ports import AsyncLlmPort
 from src.agent.domain.types import Message
@@ -24,7 +26,7 @@ _PROMPT = (
     / "prompts"
     / "agent"
     / "catalog-filter"
-    / "v2"
+    / "v3"
     / "system.txt"
 )
 
@@ -55,7 +57,7 @@ async def search_catalog(
     if selected is None:
         selected = catalog_filters(question)
     rows = [row for row in listings.catalog() if _matches(row, selected)]
-    return rows, selected
+    return rows, selected.model_dump(exclude_none=True)
 
 
 def read_card(listings, listing_id: str) -> Listing | None:
@@ -68,7 +70,7 @@ def read_card(listings, listing_id: str) -> Listing | None:
 
 async def _mapped_filters(
     llm: AsyncLlmPort | None, question: str
-) -> dict[str, float | str] | None:
+) -> CatalogFilter | None:
     if llm is None:
         return None
     prompt = _PROMPT.read_text(encoding="utf-8").strip()
@@ -88,8 +90,21 @@ async def _mapped_filters(
     return filters_from_completion(getattr(reply, "content", None))
 
 
-def _matches(row: Listing, selected: dict[str, float | str]) -> bool:
-    for name, expected in selected.items():
+def _matches(row: Listing, selected: CatalogFilter) -> bool:
+    for name in CatalogFilter.model_fields:
+        expected = getattr(selected, name)
+        if expected is None:
+            continue
+        if name.startswith("max_"):
+            actual = _stored_number(row, name.removeprefix("max_"))
+            if actual is None or actual > expected:
+                return False
+            continue
+        if name.startswith("min_"):
+            actual = _stored_number(row, name.removeprefix("min_"))
+            if actual is None or actual < expected:
+                return False
+            continue
         actual = getattr(row, name, None)
         if isinstance(expected, str):
             if name == "amenities" and isinstance(actual, list):
@@ -103,3 +118,10 @@ def _matches(row: Listing, selected: dict[str, float | str]) -> bool:
         elif actual != expected:
             return False
     return True
+
+
+def _stored_number(row: Listing, name: str) -> float | None:
+    actual = getattr(row, name, None)
+    if isinstance(actual, bool) or not isinstance(actual, (int, float)):
+        return None
+    return float(actual)

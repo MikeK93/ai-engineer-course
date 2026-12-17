@@ -1,5 +1,6 @@
 """Guest search and published card read. No bearer and no budget charge."""
 
+import asyncio
 from datetime import datetime
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 from src.agent.adapters.key_budget import BudgetDecision
 from src.agent.app.api import create_app
 from src.agent.core.catalog_filters import catalog_filters
+from src.agent.core.search import search_catalog
 from src.agent.core.pii_mask import mask_pii
 from src.agent.domain.listing import Listing
 from src.agent.domain.types import LlmReply
@@ -19,7 +21,7 @@ _PROMPT = (
     / "prompts"
     / "agent"
     / "catalog-filter"
-    / "v2"
+    / "v3"
     / "system.txt"
 )
 
@@ -103,6 +105,79 @@ def _seed(app) -> None:
     store.save_listing(_listing("lst-dallas", city="Dallas", published=True))
     store.save_listing(_listing("lst-cheap", city="Austin", published=True, price=1.0))
     store.save_listing(_listing("lst-hidden", city="Austin", published=False))
+
+
+class _Rows:
+    def __init__(self, rows) -> None:
+        self.rows = rows
+
+    def catalog(self):
+        return self.rows
+
+
+def _row(listing_id: str, **kwargs) -> Listing:
+    data = dict(
+        id=listing_id,
+        broker_id="bea",
+        address="1 Main St",
+        city="Austin",
+        price=1_500_000.0,
+        noi=80_000.0,
+        cap_rate=0.08,
+        size=12_000.0,
+        as_of="2024-05-01",
+        source_id="src-1",
+        published=True,
+    )
+    data.update(kwargs)
+    return Listing(**data)
+
+
+def test_bounds_include_the_boundary_and_drop_a_missing_number():
+    listings = _Rows(
+        [
+            _row("rich", price=2_500_000, cap_rate=0.05, size=4_000, noi=10_000),
+            _row("fit", price=1_500_000, cap_rate=0.09, size=8_000, noi=80_000),
+            _row("edge", price=2_000_000, cap_rate=0.08, size=12_000, noi=200_000),
+            _row("blank", price=None, cap_rate=None, size=None, noi=None),
+            _row("dallas", city="Dallas", price=1_000_000, cap_rate=0.09, size=8_000),
+        ]
+    )
+    moment = datetime(2024, 5, 1)
+
+    def run(question: str):
+        found, filters = asyncio.run(search_catalog(listings, None, question, moment, None))
+        return {row.id for row in found}, filters
+
+    ids, filters = run("under $2M")
+    assert filters["max_price"] == 2_000_000
+    assert ids == {"fit", "edge", "dallas"}
+    assert run("Under 2M")[1]["max_price"] == 2_000_000
+
+    ids, filters = run("cap rate at least 8%")
+    assert filters["min_cap_rate"] == 0.08
+    assert ids == {"fit", "edge", "dallas"}
+
+    ids, filters = run("over 5000 sq ft")
+    assert filters["min_size"] == 5_000
+    assert ids == {"fit", "edge", "dallas"}
+
+    ids, filters = run("noi under 80000")
+    assert filters["max_noi"] == 80_000
+    assert ids == {"rich", "fit", "dallas"}
+
+    ids, filters = run("city Austin under $2M")
+    assert filters["city"] == "Austin"
+    assert ids == {"fit", "edge"}
+
+
+def test_price_is_525000_matches_that_price_only():
+    listings = _Rows([_row("hit", price=525_000), _row("miss", price=524_000)])
+    found, filters = asyncio.run(
+        search_catalog(listings, None, "price is 525000", datetime(2024, 5, 1), None)
+    )
+    assert filters == {"price": 525_000.0}
+    assert [row.id for row in found] == ["hit"]
 
 
 def test_guest_injection_search_writes_one_event_and_skips_the_catalog(tmp_path, monkeypatch):

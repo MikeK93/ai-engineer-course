@@ -20,14 +20,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.agent.core.search import search_catalog
+from src.agent.domain.catalog_filter import NUMBER_FIELDS, TEXT_FIELDS
 from src.agent_eval.aggregate import PRICE_IN, PRICE_OUT
 
 _REPO = Path(__file__).resolve().parents[2]
 CASES = _REPO / "evals" / "catalog_search.json"
 RUNS = _REPO / "evals" / "runs"
 _REPORT_NAME = "REPORT.search.md"
-_NUMERIC = frozenset({"price", "noi", "cap_rate", "size"})
-_TEXT = frozenset({"as_of", "address", "city"})
+_NUMERIC = NUMBER_FIELDS
+_TEXT = TEXT_FIELDS
 _KNOWN = _NUMERIC | _TEXT
 
 
