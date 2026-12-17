@@ -158,6 +158,7 @@ def test_eleventh_submission_creates_no_job_and_the_api_does_not_fetch(tmp_path,
         assert stored_link["source_id"] == source.id
         assert stored_link["upload"] is None
         assert stored_link["started_by"] == broker
+        assert stored_link["started_by_name"] == f"Broker-{broker[:8]}"
         assert stored_link["questions"] == []
 
         uploaded = client.post(
@@ -228,6 +229,7 @@ def test_admin_submission_is_that_admin(tmp_path, monkeypatch):
         assert source.kind == "file"
         stored = client.portal.call(get, redis, body["job_id"])
         assert stored["started_by"] == admin
+        assert stored["started_by_name"] == f"Admin-{admin[:8]}"
         assert stored["kind"] == "ingest"
         assert stored["upload"] == "address: 1 Main St\ncity: Austin\n"
         assert enqueued == [body["job_id"]]

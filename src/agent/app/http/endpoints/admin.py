@@ -5,14 +5,24 @@ again and does not apply a phrase list. The transcript is masked on the way out.
 There is no index of every session. An admin reads one user's sessions from that user.
 """
 
+import time
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from src.agent.adapters.job_store import get, list_all
-from src.agent.app.http.utils.deps import require_signed_admin
+from src.agent.adapters.key_budget import clear_account, fill_account, read_browser, read_spent
+from src.agent.adapters.rate_limit import clear, fill, peek
+from src.agent.adapters.submission_allowance import read as read_allowance
+from src.agent.adapters.submission_allowance import refresh as refresh_allowance
+from src.agent.adapters.submission_allowance import revoke as revoke_allowance
+from src.agent.app.http.utils.deps import admin_account, require_signed_admin
+from src.agent.app.http.utils.listing_response import listing_json
 from src.agent.app.job_runner import source_path, source_view
 from src.agent.core.guardrail_events import read_events
+from src.agent.core.listings import SUBMISSION_CAP, submissions_used
 from src.agent.core.passwords import hash_password
 from src.agent.core.pii_mask import mask_pii
 from src.agent.domain.user import User
@@ -52,15 +62,60 @@ async def list_users(request: Request):
     return {"users": [_account(user) for user in request.app.state.user_store.all()]}
 
 
+async def _limits(request: Request, user: User) -> dict:
+    env = request.app.state.env
+    redis = request.app.state.redis
+    moment = datetime.now(timezone.utc)
+    limit = int(env.get("API_RATE_LIMIT", "60"))
+    window = int(env.get("API_RATE_WINDOW_SECONDS", "60"))
+    rate = await peek(
+        redis,
+        user.key_hash,
+        limit=limit,
+        window_seconds=window,
+        now=time.time(),
+    )
+    day = moment.date().isoformat()
+    key_spent = await read_spent(redis, user.key_hash, day=day)
+    browser_spent = await read_browser(redis, user.id, day=day)
+    body = {
+        "rate": {
+            "limit": rate.limit,
+            "remaining": rate.remaining,
+            "window_seconds": rate.window_seconds,
+        },
+        "budget": {
+            "spent_usd": key_spent + browser_spent,
+            "key_usd": key_spent,
+            "browser_usd": browser_spent,
+            "cap_usd": float(env.get("API_KEY_BUDGET_USD", "10")),
+        },
+    }
+    if user.role in ("Broker", "Admin"):
+        since, blocked = await read_allowance(redis, user.id, now=moment)
+        body["submissions"] = {
+            "used": submissions_used(
+                request.app.state.listing_store, user.id, moment, since=since
+            ),
+            "cap": SUBMISSION_CAP,
+            "revoked": blocked,
+        }
+    return body
+
+
 @router.get("/admin/users/{user_id}")
 async def read_user(user_id: str, request: Request):
-    account = await require_signed_admin(request)
+    account = admin_account(request)
     if isinstance(account, JSONResponse):
         return account
     user = request.app.state.user_store.by_id(user_id)
     if user is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    body = {**_account(user), "sessions": _sessions_for(request, user)}
+    body = {
+        **_account(user),
+        "sessions": _sessions_for(request, user),
+        "limits": await _limits(request, user),
+    }
     if user.role == "Investor":
         saved = []
         for watch in request.app.state.watchlist_store.for_investor(user.id):
@@ -74,14 +129,9 @@ async def read_user(user_id: str, request: Request):
             )
         body["saved"] = saved
     elif user.role == "Broker":
+        store = request.app.state.listing_store
         body["listings"] = [
-            {
-                "id": listing.id,
-                "address": listing.address,
-                "city": listing.city,
-                "published": listing.published,
-            }
-            for listing in request.app.state.listing_store.for_broker(user.id)
+            listing_json(store, listing) for listing in store.for_broker(user.id)
         ]
     return body
 
@@ -92,6 +142,46 @@ class NewPassword(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     password: str
+
+
+_LIMITS = frozenset({"rate", "budget", "submissions"})
+_ACTIONS = frozenset({"refresh", "revoke"})
+
+
+@router.post("/admin/users/{user_id}/limits/{kind}/{action}")
+async def set_user_limit(user_id: str, kind: str, action: str, request: Request):
+    """Refresh gives the allowance back. Revoke uses it up until the window or UTC day ends."""
+    account = admin_account(request)
+    if isinstance(account, JSONResponse):
+        return account
+    if kind not in _LIMITS or action not in _ACTIONS:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    user = request.app.state.user_store.by_id(user_id)
+    if user is None or (kind == "submissions" and user.role not in ("Broker", "Admin")):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    redis = request.app.state.redis
+    env = request.app.state.env
+    moment = datetime.now(timezone.utc)
+    if kind == "rate":
+        limit = int(env.get("API_RATE_LIMIT", "60"))
+        window = int(env.get("API_RATE_WINDOW_SECONDS", "60"))
+        now = time.time()
+        if action == "refresh":
+            await clear(redis, user.key_hash, window_seconds=window, now=now)
+        else:
+            await fill(redis, user.key_hash, limit=limit, window_seconds=window, now=now)
+    elif kind == "budget":
+        day = moment.date().isoformat()
+        cap = float(env.get("API_KEY_BUDGET_USD", "10"))
+        if action == "refresh":
+            await clear_account(redis, user.key_hash, user.id, day=day)
+        else:
+            await fill_account(redis, user.key_hash, user.id, day=day, cap_usd=cap)
+    elif action == "refresh":
+        await refresh_allowance(redis, user.id, now=moment)
+    else:
+        await revoke_allowance(redis, user.id, now=moment)
+    return Response(status_code=204)
 
 
 @router.post("/admin/users/{user_id}/password")
@@ -152,7 +242,11 @@ def _events(row: dict) -> list[dict]:
     found = []
     for item in row.get("events") or []:
         if isinstance(item, dict) and item.get("status"):
-            found.append({"at": item.get("at"), "status": item["status"]})
+            event = {"at": item.get("at"), "status": item["status"]}
+            trace_id = item.get("trace_id")
+            if isinstance(trace_id, str) and trace_id:
+                event["trace_id"] = trace_id
+            found.append(event)
     return found
 
 
@@ -167,6 +261,9 @@ def _job_detail(request: Request, row: dict) -> dict:
     source = _job_source(request, row)
     if source is not None:
         detail["source"] = source
+    trace_id = row.get("trace_id")
+    if isinstance(trace_id, str) and trace_id:
+        detail["trace_id"] = trace_id
     return detail
 
 

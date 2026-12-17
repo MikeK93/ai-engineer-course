@@ -1,4 +1,4 @@
-"""Shared request gates. Public API: `get_llm`, `broker_account`, `require_broker`, `require_signed_admin`."""
+"""Shared request gates. Public API: `get_llm`, `broker_account`, `require_broker`, `admin_account`, `require_signed_admin`."""
 
 import time
 import uuid
@@ -21,6 +21,8 @@ from src.agent.core.pii_mask import mask_pii
 class AdmitOk:
     digest: str
     context: AdmitContext
+    budget_bucket: str = "key"
+    user_id: str | None = None
 
 
 def get_llm(request: Request):
@@ -147,11 +149,22 @@ async def require_broker(request: Request):
     return account
 
 
-async def require_signed_admin(request: Request):
-    """Admin cookie, then rate limit and budget. The seeded bearer is not this role."""
+def admin_account(request: Request):
+    """The signed-in Admin, or a 403. Does not charge a rate limit or a budget.
+
+    User-limit refresh has to work after this admin has revoked their own budget.
+    """
     account = account_of(request)
     if account is None or account.role != "Admin":
         return JSONResponse({"error": "admin required"}, status_code=403)
+    return account
+
+
+async def require_signed_admin(request: Request):
+    """Admin cookie, then rate limit and budget. The seeded bearer is not this role."""
+    account = admin_account(request)
+    if isinstance(account, JSONResponse):
+        return account
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
@@ -162,8 +175,12 @@ async def _admit(request: Request) -> JSONResponse | AdmitOk:
     """Account cookie or bearer, then rate limit and budget. The key hash, or an error response."""
     account = account_of(request)
     redis = request.app.state.redis
+    user_id = None
+    bucket = "key"
     if account is not None:
         digest = account.key_hash
+        user_id = account.id
+        bucket = "browser"
     else:
         token = _bearer(request)
         if token is None:
@@ -193,7 +210,9 @@ async def _admit(request: Request) -> JSONResponse | AdmitOk:
         return JSONResponse(
             {"error": "rate limit"}, status_code=429, headers=decision.headers
         )
-    budget = await charge(redis, digest, 0, cap_usd=cap, day=day)
+    budget = await charge(
+        redis, digest, 0, cap_usd=cap, day=day, user_id=user_id, bucket=bucket
+    )
     if budget.status == 402:
         maybe_alert_key_budget(
             spent_usd=float(budget.body.get("spent_usd", budget.spent_usd or 0)),
@@ -203,4 +222,4 @@ async def _admit(request: Request) -> JSONResponse | AdmitOk:
         return JSONResponse(budget.body, status_code=402)
     remaining = max(0, decision.limit - decision.count)
     context = AdmitContext(remaining, budget.spent_usd or 0.0, cap)
-    return AdmitOk(digest, context)
+    return AdmitOk(digest, context, budget_bucket=bucket, user_id=user_id)

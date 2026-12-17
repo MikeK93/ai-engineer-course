@@ -1,9 +1,13 @@
 """An admin lists accounts and opens one user's sessions. The key stays off the wire."""
 
+from datetime import datetime, timezone
+
 from fastapi.testclient import TestClient
 
 from src.agent.adapters.api_keys import key_hash
+from src.agent.adapters.job_queue import InlineJobQueue
 from src.agent.app.account_cookie import ACCOUNT_COOKIE, seal
+from src.agent.core.listings import accept_submission
 from src.agent.core.passwords import hash_password, password_ok
 from src.agent.domain.listing import Listing
 from src.agent.domain.user import User
@@ -81,14 +85,13 @@ def test_admin_lists_users_and_reads_one_users_sessions(tmp_path, monkeypatch):
         assert "broker answer" not in stolen.text
 
         broker_detail = client.get(f"/admin/users/{broker}")
-        assert broker_detail.json()["listings"] == [
-            {
-                "id": "lst-1",
-                "address": "1 Main St",
-                "city": "Austin",
-                "published": True,
-            }
-        ]
+        rows = broker_detail.json()["listings"]
+        assert len(rows) == 1
+        assert rows[0]["id"] == "lst-1"
+        assert rows[0]["address"] == "1 Main St"
+        assert rows[0]["city"] == "Austin"
+        assert rows[0]["published"] is True
+        assert rows[0]["source_id"] == "src-1"
 
         missing = client.get("/admin/users/missing")
         assert missing.status_code == 404
@@ -168,3 +171,119 @@ def test_admin_sets_a_new_password_for_one_user(tmp_path, monkeypatch):
     text = (tmp_path / "users.sqlite").read_bytes().decode("utf-8", errors="ignore")
     assert "new-secret" not in text
     assert "old-secret" not in text
+
+
+def test_admin_refreshes_and_revokes_rate_and_budget(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        investor = _sign(app, client, "Investor")
+        client.cookies.clear()
+        broker = _sign(app, client, "Broker")
+        client.cookies.clear()
+        admin = _sign(app, client, "Admin")
+        secret = app.state.account_secret
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+
+        detail = client.get(f"/admin/users/{broker}")
+        assert detail.status_code == 200
+        limits = detail.json()["limits"]
+        assert limits["rate"]["remaining"] == limits["rate"]["limit"] == 60
+        assert limits["budget"] == {
+            "spent_usd": 0.0,
+            "key_usd": 0.0,
+            "browser_usd": 0.0,
+            "cap_usd": 10.0,
+        }
+        assert limits["submissions"] == {"used": 0, "cap": 10, "revoked": False}
+        broker_user = app.state.user_store.by_id(broker)
+        assert broker_user is not None
+        assert broker_user.key_hash not in detail.text
+
+        investor_body = client.get(f"/admin/users/{investor}").json()
+        assert "submissions" not in investor_body["limits"]
+
+        assert client.post(f"/admin/users/{broker}/limits/rate/revoke").status_code == 204
+        assert client.get(f"/admin/users/{broker}").json()["limits"]["rate"]["remaining"] == 0
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        assert client.get("/sources").status_code == 429
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        assert client.post(f"/admin/users/{broker}/limits/rate/refresh").status_code == 204
+        assert client.get(f"/admin/users/{broker}").json()["limits"]["rate"]["remaining"] == 60
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        assert client.get("/sources").status_code == 200
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        assert client.post(f"/admin/users/{broker}/limits/budget/revoke").status_code == 204
+        spent = client.get(f"/admin/users/{broker}").json()["limits"]["budget"]
+        assert spent["spent_usd"] == spent["cap_usd"] == 10.0
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        assert client.get("/sources").status_code == 402
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        assert client.post(f"/admin/users/{broker}/limits/budget/refresh").status_code == 204
+        assert client.get(f"/admin/users/{broker}").json()["limits"]["budget"]["spent_usd"] == 0.0
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        assert client.get("/sources").status_code == 200
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(investor, secret))
+        assert client.post(f"/admin/users/{broker}/limits/budget/refresh").status_code == 403
+        assert client.get(f"/admin/users/{broker}").status_code == 403
+        assert client.post(f"/admin/users/{investor}/limits/submissions/revoke").status_code == 403
+
+
+def test_admin_refreshes_and_revokes_submission_allowance(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+
+    async def record(_job_id: str) -> None:
+        return None
+
+    with TestClient(app) as client:
+        app.state.job_queue = InlineJobQueue(record)
+        broker = _sign(app, client, "Broker")
+        client.cookies.clear()
+        admin = _sign(app, client, "Admin")
+        secret = app.state.account_secret
+        now = datetime.now(timezone.utc)
+        for index in range(10):
+            assert (
+                accept_submission(
+                    app.state.listing_store,
+                    broker_id=broker,
+                    kind="link",
+                    locator=f"https://example.test/{index}",
+                    now=now,
+                )
+                is not None
+            )
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        rejected = client.post("/sources", json={"url": "https://example.test/eleventh.html"})
+        assert rejected.status_code == 429
+        assert rejected.json() == {"error": "submission cap"}
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        assert client.post(f"/admin/users/{broker}/limits/submissions/refresh").status_code == 204
+        refreshed = client.get(f"/admin/users/{broker}").json()["limits"]["submissions"]
+        assert refreshed == {"used": 0, "cap": 10, "revoked": False}
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        accepted = client.post("/sources", json={"url": "https://example.test/after-refresh.html"})
+        assert accepted.status_code == 202
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        assert client.post(f"/admin/users/{broker}/limits/submissions/revoke").status_code == 204
+        blocked = client.get(f"/admin/users/{broker}").json()["limits"]["submissions"]
+        assert blocked["revoked"] is True
+        assert blocked["used"] == 1
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(broker, secret))
+        again = client.post("/sources", json={"url": "https://example.test/revoked.html"})
+        assert again.status_code == 429
+        assert again.json() == {"error": "submission cap"}
+        assert len(app.state.listing_store.sources_for(broker)) == 11
+
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        investor = _sign(app, client, "Investor")
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, secret))
+        missing = client.post(f"/admin/users/{investor}/limits/submissions/refresh")
+        assert missing.status_code == 404

@@ -43,3 +43,27 @@ def test_spend_that_reaches_cap_is_402_json():
         assert await client.get(f"budget:{digest}:2026-12-09") is None
 
     asyncio.run(body())
+
+
+def test_cap_is_key_spend_plus_browser_spend():
+    digest = key_hash("budget-token")
+    day = "2026-12-07"
+
+    async def body() -> None:
+        client = fakeredis.FakeAsyncRedis(decode_responses=True)
+        key = await charge(
+            client, digest, 6, cap_usd=10, day=day, user_id="broker-1", bucket="key"
+        )
+        browser = await charge(
+            client, digest, 3, cap_usd=10, day=day, user_id="broker-1", bucket="browser"
+        )
+        assert key.status == 200
+        assert browser.status == 200
+        assert browser.spent_usd == 9
+        over = await charge(
+            client, digest, 2, cap_usd=10, day=day, user_id="broker-1", bucket="browser"
+        )
+        assert over.status == 402
+        assert over.body["spent_usd"] == 11
+
+    asyncio.run(body())

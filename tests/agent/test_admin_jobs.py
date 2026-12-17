@@ -116,6 +116,28 @@ def test_admin_list_contains_one_listing_batch_and_one_ingest(tmp_path, monkeypa
         assert client.get(f"/admin/jobs/{batch_id}").status_code == 403
 
 
+def test_admin_job_detail_shows_trace_id_for_a_run(tmp_path, monkeypatch):
+    app = _app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        admin = _sign(app, client, "Admin")
+        client.cookies.clear()
+        redis = app.state.redis
+
+        async def plant():
+            job = await create(redis, kind="ingest", total=1)
+            await update(redis, job["id"], status="running")
+            return job["id"]
+
+        job_id = client.portal.call(plant)
+        stored = client.portal.call(get, redis, job_id)
+        client.cookies.set(ACCOUNT_COOKIE, seal(admin, app.state.account_secret))
+        detail = client.get(f"/admin/jobs/{job_id}")
+        assert detail.status_code == 200
+        body = detail.json()
+        assert body["trace_id"] == stored["trace_id"]
+        assert body["events"][0]["trace_id"] == stored["trace_id"]
+
+
 def test_admin_opens_the_file_an_ingest_job_stored(tmp_path, monkeypatch):
     uploads = tmp_path / "sources"
     uploads.mkdir()
