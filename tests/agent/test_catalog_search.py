@@ -172,6 +172,9 @@ def test_guest_search_and_card_are_published_only_and_uncharged(tmp_path, monkey
         assert open_card.status_code == 200
         assert open_card.json()["city"] == "Austin"
         assert open_card.json()["price"] == 1_500_000.0
+        assert open_card.json()["name"] is None
+        assert open_card.json()["seller"] is None
+        assert "name" not in found.json()["listings"][0]
         assert "source_id" not in open_card.json()
         assert "authorization" not in {name.lower() for name in open_card.request.headers}
         assert client.get("/listings/lst-hidden").status_code == 404

@@ -15,6 +15,9 @@ class MemoryWatchlistStore:
             listing_id=listing_id,
         )
 
+    def remove(self, investor_id: str, listing_id: str) -> None:
+        self.rows.pop((investor_id, listing_id), None)
+
     def for_investor(self, investor_id: str) -> list[Watch]:
         return [self.rows[key] for key in sorted(self.rows) if key[0] == investor_id]
 

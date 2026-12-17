@@ -36,6 +36,9 @@ def test_memory_watchlist_keeps_one_row_per_pair():
     store = MemoryWatchlistStore()
     assert isinstance(store, WatchlistStore)
     _pair(store)
+    store.remove("ada", "lst-1")
+    store.remove("ada", "missing")
+    assert store.for_investor("ada") == [Watch(investor_id="ada", listing_id="lst-2")]
 
 
 def test_sqlite_watchlist_keeps_one_row_per_pair(tmp_path):
@@ -47,6 +50,9 @@ def test_sqlite_watchlist_keeps_one_row_per_pair(tmp_path):
         Watch(investor_id="ada", listing_id="lst-1"),
         Watch(investor_id="ada", listing_id="lst-2"),
     ]
+    reopened.remove("ada", "lst-1")
+    reopened.remove("ada", "missing")
+    assert reopened.for_investor("ada") == [Watch(investor_id="ada", listing_id="lst-2")]
 
 
 def test_app_wires_the_watchlist_store(tmp_path, monkeypatch):
@@ -104,3 +110,6 @@ def test_only_an_investor_saves_and_two_saves_leave_one_row(tmp_path, monkeypatc
         assert client.post("/watchlist", json=body).status_code == 200
         assert client.post("/watchlist", json=body).status_code == 200
         assert client.get("/watchlist").json() == {"listing_ids": ["lst-1"]}
+        assert client.delete("/watchlist/lst-1").status_code == 200
+        assert client.get("/watchlist").json() == {"listing_ids": []}
+        assert client.delete("/watchlist/lst-1").status_code == 200

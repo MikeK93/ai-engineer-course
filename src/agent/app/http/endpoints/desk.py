@@ -4,20 +4,39 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from src.agent.adapters.job_store import list_ingest
+from src.agent.adapters.job_store import list_all, list_ingest
 from src.agent.app.http.utils.deps import account_of, require_broker, require_signed_admin
+from src.agent.app.http.utils.listing_response import listing_json
 from src.agent.core.engagement import engagement
 from src.agent.core.guardrail_events import broker_events
-from src.agent.core.listings import ListingFrozen, edit_card, open_owned, publish, unpublish
+from src.agent.core.listings import (
+    ListingFrozen,
+    edit_card,
+    open_owned,
+    publish,
+    remove_listing,
+    unpublish,
+)
 
 router = APIRouter()
 
 
 class CardEdit(BaseModel):
-    """The five card fields. Address, city, and source are rejected."""
+    """Card fields. Address, city, and source are rejected."""
 
     model_config = ConfigDict(extra="forbid")
 
+    name: str | None = None
+    deal_type: str | None = None
+    property_type: str | None = None
+    type_other: str | None = None
+    total_price: float | None = None
+    size_sqft: float | None = None
+    condition: str | None = None
+    region: str | None = None
+    postal_code: str | None = None
+    amenities: str | None = None
+    seller: str | None = None
     price: float | None = None
     noi: float | None = None
     cap_rate: float | None = None
@@ -25,12 +44,60 @@ class CardEdit(BaseModel):
     as_of: str | None = None
 
 
-def _dump(row) -> dict:
-    return row.model_dump(mode="json")
-
-
 def _missing() -> JSONResponse:
     return JSONResponse({"error": "not found"}, status_code=404)
+
+
+def _job_initiator(record: dict, users) -> str | None:
+    """Username stored at submit, else the account still on file. None when neither exists."""
+    stored = record.get("started_by_name")
+    if isinstance(stored, str) and stored.strip():
+        return stored.strip()
+    account_id = record.get("started_by")
+    if not isinstance(account_id, str) or not account_id.strip():
+        return None
+    user = users.by_id(account_id)
+    if user is None or not str(user.username or "").strip():
+        return None
+    return user.username.strip()
+
+
+def _ingest_for_listing(records: list[dict], listing) -> list[dict]:
+    """Ingest jobs that created this listing or later upserted it. Newest first.
+
+    A re-upload keeps the original source on the listing and names that listing
+    in the job result. Same source id covers the job that first stored it.
+    """
+    listing_id = str(listing.id)
+    source_id = str(listing.source_id)
+    matched = []
+    for record in records:
+        if str(record.get("kind") or "") != "ingest":
+            continue
+        if str(record.get("source_id") or "") == source_id:
+            matched.append(record)
+            continue
+        result = record.get("result")
+        ids = result.get("listing_ids") if isinstance(result, dict) else None
+        if isinstance(ids, list) and listing_id in {str(item) for item in ids}:
+            matched.append(record)
+    matched.sort(key=lambda row: str(row.get("created") or ""), reverse=True)
+    return matched
+
+
+async def _listing_jobs(request: Request, listing) -> list[dict]:
+    records = await list_all(request.app.state.redis)
+    users = request.app.state.user_store
+    return [
+        {
+            "id": row["id"],
+            "status": row.get("status"),
+            "created": row.get("created"),
+            "finished": row.get("finished"),
+            "initiator": _job_initiator(row, users),
+        }
+        for row in _ingest_for_listing(records, listing)
+    ]
 
 
 async def _owner(request: Request):
@@ -96,8 +163,9 @@ async def list_listings(request: Request):
     account = await _owner(request)
     if isinstance(account, JSONResponse):
         return account
-    rows = request.app.state.listing_store.for_broker(account.id)
-    return {"listings": [_dump(row) for row in rows]}
+    store = request.app.state.listing_store
+    rows = store.for_broker(account.id)
+    return {"listings": [listing_json(store, row) for row in rows]}
 
 
 @router.get("/desk/listings/{listing_id}")
@@ -105,11 +173,14 @@ async def open_listing(listing_id: str, request: Request):
     account = await _owner(request)
     if isinstance(account, JSONResponse):
         return account
+    store = request.app.state.listing_store
     try:
-        row = open_owned(request.app.state.listing_store, account.id, listing_id)
+        row = open_owned(store, account.id, listing_id)
     except KeyError:
         return _missing()
-    return _dump(row)
+    body = listing_json(store, row)
+    body["jobs"] = await _listing_jobs(request, row)
+    return body
 
 
 @router.get("/desk/listings/{listing_id}/sent")
@@ -140,7 +211,7 @@ async def edit_listing(listing_id: str, body: CardEdit, request: Request):
         return JSONResponse({"error": "published"}, status_code=409)
     except ValueError:
         return JSONResponse({"error": "card fields only"}, status_code=400)
-    return _dump(updated)
+    return listing_json(store, updated)
 
 
 @router.post("/desk/listings/{listing_id}/publish")
@@ -153,6 +224,24 @@ async def unpublish_listing(listing_id: str, request: Request):
     return await _flip(request, listing_id, unpublish)
 
 
+@router.delete("/desk/listings/{listing_id}")
+async def drop_listing(listing_id: str, request: Request):
+    account = await _owner(request)
+    if isinstance(account, JSONResponse):
+        return account
+    store = request.app.state.listing_store
+    try:
+        remove_listing(
+            store,
+            account.id,
+            listing_id,
+            admin=account.role == "Admin",
+        )
+    except KeyError:
+        return _missing()
+    return {"listing_id": listing_id}
+
+
 async def _flip(request: Request, listing_id: str, change):
     account = await _owner(request)
     if isinstance(account, JSONResponse):
@@ -163,4 +252,4 @@ async def _flip(request: Request, listing_id: str, change):
         updated = change(store, listing_id)
     except KeyError:
         return _missing()
-    return _dump(updated)
+    return listing_json(store, updated)

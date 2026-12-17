@@ -187,6 +187,9 @@ class WatchlistStore(Protocol):
     def save(self, investor_id: str, listing_id: str) -> None:
         """Save the pair. A second save of the same pair leaves one row."""
 
+    def remove(self, investor_id: str, listing_id: str) -> None:
+        """Drop the pair. A missing pair stays missing."""
+
     def for_investor(self, investor_id: str) -> list[Watch]:
         """That investor's rows, ordered by listing id."""
 

@@ -13,11 +13,25 @@ from src.agent.core.search import read_card, search_catalog
 router = APIRouter()
 
 _CARD = ("id", "address", "city", "price", "noi", "cap_rate", "size", "as_of")
+_SCHEMA = (
+    "name",
+    "deal_type",
+    "property_type",
+    "type_other",
+    "total_price",
+    "size_sqft",
+    "condition",
+    "region",
+    "postal_code",
+    "amenities",
+    "seller",
+)
 
 
-def _public(row) -> dict:
+def _public(row, *, full: bool = False) -> dict:
     dumped = row.model_dump(mode="json")
-    return {key: dumped[key] for key in _CARD}
+    keys = _CARD + _SCHEMA if full else _CARD
+    return {key: dumped.get(key) for key in keys}
 
 
 @router.get("/search")
@@ -37,4 +51,4 @@ def listing_card(listing_id: str, request: Request):
     row = read_card(request.app.state.listing_store, listing_id)
     if row is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    return _public(row)
+    return _public(row, full=True)

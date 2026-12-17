@@ -53,6 +53,14 @@ class SqliteWatchlistStore:
                 (investor_id, listing_id),
             )
 
+    def remove(self, investor_id: str, listing_id: str) -> None:
+        """Drop the pair. A missing pair stays missing."""
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM watchlist WHERE investor_id = ? AND listing_id = ?",
+                (investor_id, listing_id),
+            )
+
     def for_investor(self, investor_id: str) -> list[Watch]:
         """That investor's rows, ordered by listing id."""
         with self._connect() as conn:
