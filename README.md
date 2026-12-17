@@ -235,6 +235,21 @@ index/, .cache/, output/   rebuilt locally, not committed
 
 # Agent / MCP
 
+## Listing Desk — problem (course pitch)
+
+Broker agencies want their own agent on listings they control. Buyers want to search, follow a listing, and confirm the next step in plain English. The system cites the documents or says it does not know, and it waits for a person before it sends an offer.
+
+Usefulness shows up in metrics already in this repo: agent `pass_at_1` and `safe` / `unsafe_actions` on `make agent-eval` (see tag `final` in [`REPORT.md`](REPORT.md)), plus live `traffic.dont_know_share` on `GET /metrics` for abstains and uncited answers. `python main.py stream-ttft` measures time to first streamed token on a live gateway (not full answer latency). `python main.py catalog-eval` scores catalog filter accuracy and in-process ms/query on the eval cases (not browser round-trip).
+
+**Run paths (two stacks):** The API stack does not start the web UI. Build `index_hw03` once (`make poisoned`), then either `docker compose up --build` (API on **8000**, Redis, MCP, job worker) or local Redis on `REDIS_URL`, `make api` / `python main.py api`, `make job-worker`, and HTTP MCP via `MCP_URL`. Separately, from `web/`: `npm install` and `npm run dev` (Vite proxies to the API; see [`web/README.md`](web/README.md)). There is no single command that starts the full desk.
+
+**Limits:**
+
+- No buyer budget page;
+- API keys have no dedicated screen; spend appears on the admin user page;
+- No real auth (SSO or proper registration);
+- Lack of time to improve quality of an agent;
+
 Hand-written tool-calling agent over the commercial real-estate corpus, with a shared corpus MCP server (`src/corpus_mcp`). The model calls tools in a loop (`AgentLoop`) until it answers or a limit stops it. With MCP connected, the agent routes every tool the server lists over MCP (`search_corpus`, `calculate`, `property_metrics`, and write tools when enabled) and keeps only unlisted tools local (`remember`, plus ticket/offer when the server does not expose them). Side effects go through a confirmation guard.
 
 Prefer one streamable-HTTP process so Cursor and the agent share the index: `python main.py mcp-server --http`, then `MCP_URL=http://127.0.0.1:8000/mcp` (or `--mcp-url`) for the agent, and `.cursor/mcp.json` with a `url` field (see `.cursor/mcp.json.example`). Stdio spawn remains the fallback when `MCP_URL` is unset. Details: [`REPORT.md`](REPORT.md), [`AGENTS.md`](AGENTS.md).

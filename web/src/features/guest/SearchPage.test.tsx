@@ -116,6 +116,35 @@ describe('SearchPage', () => {
     expect(apiJson).not.toHaveBeenCalledWith('/search')
   })
 
+  it('sends price max, cap rate min, and size min as bounds', async () => {
+    renderGuestRoute(<SearchPage />, '/search?q=Austin')
+
+    fireEvent.change(screen.getByPlaceholderText('$'), { target: { value: '2000000' } })
+    fireEvent.change(screen.getByPlaceholderText('%'), { target: { value: '8' } })
+    fireEvent.change(screen.getByPlaceholderText('sq ft'), { target: { value: '12000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    await waitFor(() => {
+      expect(apiJson).toHaveBeenCalledWith(
+        '/search?q=Austin+max+price+2000000+min+cap+rate+8%25+min+size+12000',
+      )
+    })
+  })
+
+  it('shows bound filters as price, cap rate, and size', async () => {
+    vi.mocked(apiJson).mockResolvedValue({
+      listings: publishedOnly.listings,
+      filters: { max_price: 2_000_000, min_cap_rate: 0.08, min_size: 12_000, city: 'Austin' },
+    })
+    renderGuestRoute(<SearchPage />, '/search?q=under+%242M')
+
+    expect(await screen.findByRole('region', { name: 'Applied filters' })).toBeInTheDocument()
+    expect(screen.getByText('Price max $2,000,000')).toHaveClass('filter-chip')
+    expect(screen.getByText('Cap rate min 8.00%')).toHaveClass('filter-chip')
+    expect(screen.getByText('Size min 12,000 sf')).toHaveClass('filter-chip')
+    expect(screen.getByText('City Austin')).toHaveClass('filter-chip')
+  })
+
   it('shows applied filters as chips under the query', async () => {
     vi.mocked(apiJson).mockResolvedValue({
       listings: publishedOnly.listings,

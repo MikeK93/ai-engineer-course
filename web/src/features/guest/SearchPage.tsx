@@ -186,9 +186,9 @@ export function SearchPage() {
 function composeQuery(draft: string, filters: Filters): string {
   const parts = [draft.trim()]
   if (filters.city.trim()) parts.push(`city ${filters.city.trim()}`)
-  if (filters.pmax.trim()) parts.push(`price ${filters.pmax.trim()}`)
-  if (filters.cr.trim()) parts.push(`cap rate ${filters.cr.trim()}`)
-  if (filters.sz.trim()) parts.push(`size ${filters.sz.trim()}`)
+  if (filters.pmax.trim()) parts.push(`max price ${filters.pmax.trim()}`)
+  if (filters.cr.trim()) parts.push(`min cap rate ${filters.cr.trim()}%`)
+  if (filters.sz.trim()) parts.push(`min size ${filters.sz.trim()}`)
   return parts.filter(Boolean).join(' ')
 }
 
@@ -283,8 +283,25 @@ const FILTER_LABELS: Record<string, string> = {
   as_of: 'As of',
 }
 
+const BOUND_CHIPS: Record<string, [string, (value: number) => string]> = {
+  max_price: ['Price max', formatPrice],
+  min_price: ['Price min', formatPrice],
+  max_noi: ['NOI max', formatNoi],
+  min_noi: ['NOI min', formatNoi],
+  max_cap_rate: ['Cap rate max', formatCapRate],
+  min_cap_rate: ['Cap rate min', formatCapRate],
+  max_size: ['Size max', formatSize],
+  min_size: ['Size min', formatSize],
+  max_total_price: ['Total price max', formatPrice],
+  min_total_price: ['Total price min', formatPrice],
+  max_size_sqft: ['Size sqft max', formatSize],
+  min_size_sqft: ['Size sqft min', formatSize],
+}
+
 function appliedChip(key: string, value: string | number | null): string | null {
   if (value == null || value === '') return null
+  const bound = BOUND_CHIPS[key]
+  if (bound && typeof value === 'number') return `${bound[0]} ${bound[1](value)}`
   const label = FILTER_LABELS[key]
   if (label == null) return null
   if (typeof value === 'number') {
