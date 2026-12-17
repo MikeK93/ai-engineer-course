@@ -1,8 +1,9 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import { ApiError, apiJson } from '@/api/client'
+import { BrokerListingsTable } from '@/components/desk/BrokerListingsTable'
 import { EmptyState } from '@/components/desk/EmptyState'
 import { ErrorState } from '@/components/desk/ErrorState'
 import { PageTitle } from '@/components/desk/PageTitle'
@@ -19,13 +20,53 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { AdminUserDetail } from '@/features/admin/types'
+import type { AdminUserDetail, UserLimits } from '@/features/admin/types'
 import { humanizeError } from '@/features/auth/access'
+
+type LimitKind = 'rate' | 'budget' | 'submissions'
+
+function usd(value: number): string {
+  return `$${value.toFixed(2)}`
+}
+
+function budgetDetail(budget: UserLimits['budget']): string {
+  const total = `${usd(budget.spent_usd)} of ${usd(budget.cap_usd)} used today`
+  if (budget.key_usd == null || budget.browser_usd == null) return total
+  return `${total} (${usd(budget.key_usd)} key, ${usd(budget.browser_usd)} browser)`
+}
+
+function limitRows(limits: UserLimits): { kind: LimitKind; title: string; detail: string }[] {
+  const rows: { kind: LimitKind; title: string; detail: string }[] = [
+    {
+      kind: 'rate',
+      title: 'Rate limit',
+      detail: `${limits.rate.remaining} of ${limits.rate.limit} requests left`,
+    },
+    {
+      kind: 'budget',
+      title: 'Key budget',
+      detail: budgetDetail(limits.budget),
+    },
+  ]
+  if (limits.submissions) {
+    const sub = limits.submissions
+    rows.push({
+      kind: 'submissions',
+      title: 'Submissions',
+      detail: `${sub.used} of ${sub.cap} used today. ${
+        sub.revoked ? 'Revoked until 00:00 UTC.' : 'Resets at 00:00 UTC.'
+      }`,
+    })
+  }
+  return rows
+}
 
 export function UserDetailPage() {
   const { userId } = useParams<{ userId: string }>()
+  const queryClient = useQueryClient()
   const [password, setPassword] = useState('')
   const [resetDone, setResetDone] = useState(false)
+  const [acting, setActing] = useState<string | null>(null)
   const query = useQuery({
     queryKey: ['admin', 'users', userId],
     enabled: Boolean(userId),
@@ -43,6 +84,17 @@ export function UserDetailPage() {
     },
     onError: () => {
       setResetDone(false)
+    },
+  })
+  const limits = useMutation({
+    mutationFn: ({ kind, action }: { kind: LimitKind; action: 'refresh' | 'revoke' }) =>
+      apiJson<void>(`/admin/users/${userId}/limits/${kind}/${action}`, { method: 'POST' }),
+    onMutate: ({ kind, action }) => {
+      setActing(`${kind}:${action}`)
+    },
+    onSettled: async () => {
+      setActing(null)
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'users', userId] })
     },
   })
   const missing = query.error instanceof ApiError && query.error.status === 404
@@ -100,6 +152,48 @@ export function UserDetailPage() {
             ) : null}
             {resetDone ? <p className="mt-4 text-sm">Password updated.</p> : null}
           </section>
+          {user.limits ? (
+            <section className="panel mb-8">
+              <h2 className="mb-3 text-[18px] font-semibold">Limits</h2>
+              <div className="flex flex-col gap-4">
+                {limitRows(user.limits).map((row) => (
+                  <div
+                    key={row.kind}
+                    className="flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-semibold">{row.title}</p>
+                      <p className="text-sm text-muted-foreground">{row.detail}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2.5">
+                      <Button
+                        type="button"
+                        aria-label={`Refresh ${row.title.toLowerCase()}`}
+                        disabled={limits.isPending}
+                        onClick={() => limits.mutate({ kind: row.kind, action: 'refresh' })}
+                      >
+                        {acting === `${row.kind}:refresh` ? 'Refreshing…' : 'Refresh'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        aria-label={`Revoke ${row.title.toLowerCase()}`}
+                        disabled={limits.isPending}
+                        onClick={() => limits.mutate({ kind: row.kind, action: 'revoke' })}
+                      >
+                        {acting === `${row.kind}:revoke` ? 'Revoking…' : 'Revoke'}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {limits.isError ? (
+                <div className="mt-4">
+                  <ErrorState message={humanizeError(limits.error)} />
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           <h2 className="mb-3 text-[18px] font-semibold">Sessions</h2>
           {user.sessions.length === 0 ? (
             <EmptyState message="No sessions." />
@@ -166,28 +260,14 @@ export function UserDetailPage() {
               {(user.listings ?? []).length === 0 ? (
                 <EmptyState message="No listings." />
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Address</TableHead>
-                      <TableHead>City</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {user.listings?.map((row) => (
-                      <TableRow key={row.id}>
-                        <TableCell>{row.address}</TableCell>
-                        <TableCell>{row.city}</TableCell>
-                        <TableCell>
-                          <StatusChip tone={row.published ? 'ok' : 'waiting'}>
-                            {row.published ? 'Published' : 'Unpublished'}
-                          </StatusChip>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <BrokerListingsTable
+                  listings={user.listings ?? []}
+                  onRemoved={async () => {
+                    await queryClient.invalidateQueries({
+                      queryKey: ['admin', 'users', userId],
+                    })
+                  }}
+                />
               )}
             </section>
           ) : null}

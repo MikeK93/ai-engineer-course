@@ -194,6 +194,14 @@ export function AdminJobDetailPage() {
                   </dd>
                 </div>
               ) : null}
+              {job.trace_id ? (
+                <div className="sm:col-span-2">
+                  <dt className="metric-label">Trace ID</dt>
+                  <dd className="mt-1 break-all font-mono text-xs select-all">
+                    {job.trace_id}
+                  </dd>
+                </div>
+              ) : null}
               {job.events && job.events.length > 0 ? (
                 <div className="sm:col-span-2">
                   <dt className="metric-label">Trace</dt>
@@ -205,9 +213,35 @@ export function AdminJobDetailPage() {
                             {formatJobTime(event.at)}
                           </span>{' '}
                           {event.status}
+                          {event.trace_id ? (
+                            <span className="ml-2 break-all font-mono text-xs select-all text-foreground">
+                              {event.trace_id}
+                            </span>
+                          ) : null}
                         </li>
                       ))}
                     </ol>
+                  </dd>
+                </div>
+              ) : null}
+              {job.kind === 'ingest' && job.status === 'done' ? (
+                <div className="sm:col-span-2">
+                  <dt className="metric-label">Retry</dt>
+                  <dd className="mt-1 text-sm">
+                    <p>Run ingest again for the same source.</p>
+                    <Button
+                      type="button"
+                      className="mt-3"
+                      disabled={retry.isPending}
+                      onClick={() => retry.mutate()}
+                    >
+                      Retry
+                    </Button>
+                    {retry.isError ? (
+                      <p className="mt-2" role="alert">
+                        {humanizeError(retry.error)}
+                      </p>
+                    ) : null}
                   </dd>
                 </div>
               ) : null}

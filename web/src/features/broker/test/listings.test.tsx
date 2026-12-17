@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiJson } from '@/api/client'
+import { formatJobTime } from '@/features/admin/jobTime'
 import { ListingDetailPage } from '@/features/broker/ListingDetailPage'
 import { ListingsPage } from '@/features/broker/ListingsPage'
 import { expectNoUiApiCalls, renderBroker } from '@/features/broker/test/render'
@@ -35,13 +36,35 @@ const listing = {
   size: 1200,
   as_of: '2026-01',
   source_id: 'src-1',
+  source_locator: 'brochure.pdf',
   published: false,
+  property_type: 'industrial',
+  deal_type: 'sale',
 }
 
 const detailRoute = {
   route: '/desk/listings/lst-1',
   routePath: '/desk/listings/:listingId',
 } as const
+
+const fullSaveBody = {
+  name: null,
+  deal_type: 'sale',
+  property_type: 'industrial',
+  type_other: null,
+  total_price: null,
+  size_sqft: null,
+  condition: null,
+  region: 'Texas',
+  postal_code: null,
+  amenities: null,
+  seller: null,
+  price: 9,
+  noi: 10,
+  cap_rate: 0.05,
+  size: 1200,
+  as_of: '2026-01',
+}
 
 describe('ListingsPage', () => {
   beforeEach(() => {
@@ -61,6 +84,98 @@ describe('ListingsPage', () => {
     })
     expectNoUiApiCalls(mockedApiJson)
   })
+
+  it('links a row without an address to the listing detail page', async () => {
+    const bare = {
+      ...listing,
+      id: 'lst-empty',
+      address: '',
+      city: '',
+      property_type: null,
+      deal_type: null,
+      region: null,
+      price: null,
+      cap_rate: null,
+    }
+    mockedApiJson.mockResolvedValueOnce({ listings: [bare] })
+
+    renderBroker(<ListingsPage />)
+
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/desk/listings')
+      const link = screen.getByRole('link', { name: 'Untitled listing' })
+      expect(link).toHaveAttribute('href', '/desk/listings/lst-empty')
+    })
+    const sourceLink = screen.getByRole('link', { name: 'brochure.pdf' })
+    expect(sourceLink).toHaveAttribute('href', '/api/sources/src-1/document')
+    expect(sourceLink).toHaveAttribute('target', '_blank')
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('shows the source locator as the document link, not the source id', async () => {
+    mockedApiJson.mockResolvedValueOnce({ listings: [listing] })
+
+    renderBroker(<ListingsPage />)
+
+    await waitFor(() => {
+      const sourceLink = screen.getByRole('link', { name: 'brochure.pdf' })
+      expect(sourceLink).toHaveAttribute('href', '/api/sources/src-1/document')
+      expect(screen.queryByRole('link', { name: 'src-1' })).not.toBeInTheDocument()
+    })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('falls back to the source id when source_locator is missing', async () => {
+    const bare = { ...listing, source_locator: null }
+    mockedApiJson.mockResolvedValueOnce({ listings: [bare] })
+
+    renderBroker(<ListingsPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'src-1' })).toHaveAttribute(
+        'href',
+        '/api/sources/src-1/document',
+      )
+    })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('removes a listing after confirm and refreshes the list', async () => {
+    mockedApiJson
+      .mockResolvedValueOnce({ listings: [listing] })
+      .mockResolvedValueOnce({ listing_id: 'lst-1' })
+      .mockResolvedValueOnce({ listings: [] })
+
+    renderBroker(<ListingsPage />)
+
+    await waitFor(() => screen.getByText('1 Main St'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 1 Main St' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/desk/listings/lst-1', {
+        method: 'DELETE',
+      })
+      expect(screen.queryByRole('link', { name: '1 Main St' })).not.toBeInTheDocument()
+    })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('does not delete when cancel is clicked', async () => {
+    mockedApiJson.mockResolvedValueOnce({ listings: [listing] })
+
+    renderBroker(<ListingsPage />)
+
+    await waitFor(() => screen.getByText('1 Main St'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 1 Main St' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('1 Main St')).toBeInTheDocument()
+    })
+    expect(mockedApiJson).toHaveBeenCalledTimes(1)
+    expectNoUiApiCalls(mockedApiJson)
+  })
 })
 
 describe('ListingDetailPage', () => {
@@ -68,12 +183,55 @@ describe('ListingDetailPage', () => {
     mockedApiJson.mockReset()
   })
 
+  it('shows schema labels when extraction fields are all empty', async () => {
+    const bare = {
+      id: 'lst-1',
+      broker_id: 'brk-1',
+      address: 'Victoria PO Box',
+      city: 'Victoria',
+      price: 100,
+      noi: null,
+      cap_rate: null,
+      size: null,
+      as_of: 'April 11, 2025',
+      source_id: 'src-vic',
+      published: false,
+    }
+    mockedApiJson.mockResolvedValueOnce(bare).mockResolvedValueOnce({ sent: [] })
+
+    renderBroker(<ListingDetailPage />, detailRoute)
+
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/desk/listings/lst-1')
+      expect(screen.getByRole('heading', { name: 'Listing card' })).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Schema')).not.toBeInTheDocument()
+    for (const label of [
+      'Name',
+      'Deal type',
+      'Property type',
+      'Type detail',
+      'Total price',
+      'Lot size',
+      'Condition',
+      'Region',
+      'Postal code',
+      'Amenities',
+      'Seller',
+    ]) {
+      const input = screen.getByLabelText(label)
+      expect(input).toBeEnabled()
+      expect((input as HTMLInputElement).value).toBe('')
+    }
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
   it('opens a listing and saves card fields via POST /desk/listings/{id}', async () => {
     mockedApiJson
       .mockResolvedValueOnce(listing)
       .mockResolvedValueOnce({ sent: [] })
-      .mockResolvedValueOnce({ ...listing, price: 9 })
-      .mockResolvedValueOnce({ ...listing, price: 9 })
+      .mockResolvedValueOnce({ ...listing, price: 9, region: 'Texas' })
+      .mockResolvedValueOnce({ ...listing, price: 9, region: 'Texas' })
 
     renderBroker(<ListingDetailPage />, detailRoute)
 
@@ -83,21 +241,21 @@ describe('ListingDetailPage', () => {
     })
     expect(screen.getByText('Austin')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Address' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Schema')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { name: 'Listing card' })).toHaveLength(1)
+    expect(screen.getByLabelText('Property type')).toHaveValue('industrial')
+    expect(screen.getByLabelText('Deal type')).toHaveValue('sale')
+    expect(screen.getByLabelText('NOI')).toBeInTheDocument()
+    expect(screen.getByLabelText('Cap rate')).toBeInTheDocument()
 
-    const price = screen.getByLabelText('Price')
-    fireEvent.change(price, { target: { value: '9' } })
+    fireEvent.change(screen.getByLabelText('Price'), { target: { value: '9' } })
+    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'Texas' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
 
     await waitFor(() => {
       expect(mockedApiJson).toHaveBeenCalledWith('/desk/listings/lst-1', {
         method: 'POST',
-        body: JSON.stringify({
-          price: 9,
-          noi: 10,
-          cap_rate: 0.05,
-          size: 1200,
-          as_of: '2026-01',
-        }),
+        body: JSON.stringify(fullSaveBody),
       })
     })
     expectNoUiApiCalls(mockedApiJson)
@@ -170,6 +328,147 @@ describe('ListingDetailPage', () => {
     expect(
       screen.queryByRole('button', { name: /close/i }),
     ).not.toBeInTheDocument()
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('links the source id on the detail page', async () => {
+    mockedApiJson.mockResolvedValueOnce(listing).mockResolvedValueOnce({ sent: [] })
+
+    renderBroker(<ListingDetailPage />, detailRoute)
+
+    await waitFor(() => {
+      const sourceLink = screen.getByRole('link', { name: 'brochure.pdf' })
+      expect(sourceLink).toHaveAttribute('href', '/api/sources/src-1/document')
+    })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('removes the listing from the detail page after confirm', async () => {
+    mockedApiJson
+      .mockResolvedValueOnce(listing)
+      .mockResolvedValueOnce({ sent: [] })
+      .mockResolvedValueOnce({ listing_id: 'lst-1' })
+      .mockResolvedValueOnce({ listings: [] })
+
+    renderBroker(<ListingDetailPage />, detailRoute)
+
+    await waitFor(() => screen.getByRole('button', { name: 'Remove listing' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove listing' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith('/desk/listings/lst-1', {
+        method: 'DELETE',
+      })
+    })
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('lists the ingest jobs that wrote the listing, newest first', async () => {
+    const newer = '2026-03-01T00:00:00+00:00'
+    const older = '2026-01-01T00:00:00+00:00'
+    const ran = '2026-02-01T00:00:00+00:00'
+    mockedApiJson.mockResolvedValueOnce({
+      ...listing,
+      jobs: [
+        {
+          id: 'job-new',
+          status: 'done',
+          created: newer,
+          finished: newer,
+          initiator: 'ada',
+        },
+        {
+          id: 'job-later',
+          status: 'error',
+          created: ran,
+          finished: ran,
+          initiator: 'bea',
+        },
+        {
+          id: 'job-anon',
+          status: 'pending',
+          created: older,
+          finished: null,
+          initiator: null,
+        },
+      ],
+    }).mockResolvedValueOnce({ sent: [] })
+
+    renderBroker(<ListingDetailPage />, detailRoute)
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'job-new' })).toHaveAttribute(
+        'href',
+        '/desk/jobs/job-new',
+      )
+    })
+    const jobLinks = screen
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+      .filter((text) => text?.startsWith('job-'))
+    expect(jobLinks).toEqual(['job-new', 'job-later', 'job-anon'])
+    expect(screen.getByRole('link', { name: 'job-later' })).toHaveAttribute(
+      'href',
+      '/desk/jobs/job-later',
+    )
+    expect(screen.getByText('done')).toBeInTheDocument()
+    expect(screen.getByText('error')).toBeInTheDocument()
+    expect(screen.getByText('pending')).toBeInTheDocument()
+    expect(screen.getByText(formatJobTime(newer))).toBeInTheDocument()
+    expect(screen.getByText(formatJobTime(older))).toBeInTheDocument()
+    expect(screen.getByText('ada')).toBeInTheDocument()
+    expect(screen.getByText('bea')).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'brochure.pdf' })).toHaveAttribute(
+      'href',
+      '/api/sources/src-1/document',
+    )
+    expect(screen.getByRole('button', { name: 'Remove listing' })).toBeInTheDocument()
+    expectNoUiApiCalls(mockedApiJson)
+  })
+
+  it('links an admin to the admin job page', async () => {
+    mockedApiJson
+      .mockResolvedValueOnce({
+        ...listing,
+        jobs: [
+          {
+            id: 'job-admin',
+            status: 'done',
+            created: '2026-03-01T00:00:00+00:00',
+            finished: '2026-03-01T00:00:00+00:00',
+            initiator: 'ada',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ sent: [] })
+
+    renderBroker(<ListingDetailPage />, { ...detailRoute, role: 'Admin' })
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'job-admin' })).toHaveAttribute(
+        'href',
+        '/admin/jobs/job-admin',
+      )
+    })
+  })
+
+  it('says when no ingest job matches and keeps the source link', async () => {
+    mockedApiJson
+      .mockResolvedValueOnce({ ...listing, jobs: [] })
+      .mockResolvedValueOnce({ sent: [] })
+
+    renderBroker(<ListingDetailPage />, detailRoute)
+
+    await waitFor(() => {
+      expect(screen.getByText('No ingest jobs for this listing.')).toBeInTheDocument()
+    })
+    expect(screen.getByRole('link', { name: 'brochure.pdf' })).toHaveAttribute(
+      'href',
+      '/api/sources/src-1/document',
+    )
+    expect(screen.getByRole('button', { name: 'Remove listing' })).toBeInTheDocument()
     expectNoUiApiCalls(mockedApiJson)
   })
 })

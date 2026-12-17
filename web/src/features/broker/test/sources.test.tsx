@@ -34,6 +34,19 @@ const FILE_SOURCE = {
   listing_count: 1,
 }
 
+function withAllowance(body: unknown) {
+  if (!body || typeof body !== 'object' || !('sources' in body)) return body
+  const row = body as {
+    sources?: { submitted_at: string }[]
+    submissions_used?: number
+  }
+  if (row.submissions_used != null) return body
+  const start = new Date()
+  start.setUTCHours(0, 0, 0, 0)
+  const used = (row.sources ?? []).filter((item) => new Date(item.submitted_at) >= start).length
+  return { ...row, submissions_used: used, submissions_cap: 10, submissions_revoked: false }
+}
+
 function mockSources(handlers: {
   list?: () => unknown
   post?: () => unknown
@@ -43,7 +56,7 @@ function mockSources(handlers: {
   mockedApiJson.mockImplementation(async (path, init) => {
     const method = init?.method ?? 'GET'
     if (path === '/sources' && method === 'GET') {
-      return (handlers.list ?? (() => ({ sources: [] })))()
+      return withAllowance((handlers.list ?? (() => ({ sources: [] })))())
     }
     if (path === '/sources' && method === 'POST') {
       return (handlers.post ?? (() => ({ job_id: 'job-1', source_id: 'src-2' })))()
@@ -78,6 +91,30 @@ function openAddSource() {
 describe('SourcesPage', () => {
   beforeEach(() => {
     mockedApiJson.mockReset()
+  })
+
+  it('links file and link source names to the document view', async () => {
+    const linkSource = {
+      ...FILE_SOURCE,
+      id: 'src-link',
+      kind: 'link' as const,
+      locator: 'https://example.com/offering.pdf',
+      listing_count: 0,
+    }
+    mockSources({ list: () => ({ sources: [FILE_SOURCE, linkSource] }) })
+    renderBroker(<SourcesPage />, { route: '/desk/sources' })
+
+    await waitFor(() => {
+      const fileLink = screen.getByRole('link', { name: 'one.txt' })
+      expect(fileLink).toHaveAttribute('href', '/api/sources/src-1/document')
+      expect(fileLink).toHaveAttribute('target', '_blank')
+      const urlLink = screen.getByRole('link', {
+        name: 'https://example.com/offering.pdf',
+      })
+      expect(urlLink).toHaveAttribute('href', '/api/sources/src-link/document')
+      expect(urlLink).toHaveAttribute('target', '_blank')
+    })
+    expectNoUiApiCalls(mockedApiJson)
   })
 
   it('keeps the form in a dialog and posts one PDF to /sources', async () => {

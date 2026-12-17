@@ -1,3 +1,5 @@
+import type { DeskListing } from '@/features/broker/types'
+
 /** Response body for POST /users (no API key). */
 export type CreateUserResponse = {
   username: string
@@ -27,17 +29,36 @@ export type AdminSavedListing = {
   city: string
 }
 
-export type AdminBrokerListing = {
-  id: string
-  address: string
-  city: string
-  published: boolean
+export type UserRateLimit = {
+  limit: number
+  remaining: number
+  window_seconds: number
+}
+
+export type UserBudget = {
+  spent_usd: number
+  cap_usd: number
+  key_usd?: number
+  browser_usd?: number
+}
+
+export type UserSubmissions = {
+  used: number
+  cap: number
+  revoked: boolean
+}
+
+export type UserLimits = {
+  rate: UserRateLimit
+  budget: UserBudget
+  submissions?: UserSubmissions
 }
 
 export type AdminUserDetail = AdminUserRow & {
   sessions: AdminUserSession[]
   saved?: AdminSavedListing[]
-  listings?: AdminBrokerListing[]
+  listings?: DeskListing[]
+  limits: UserLimits
 }
 
 export type ProductRole = 'Investor' | 'Broker' | 'Admin'
@@ -71,6 +92,7 @@ export type AdminJobSource = {
 export type AdminJobEvent = {
   at?: string | null
   status?: string | null
+  trace_id?: string | null
 }
 
 export type AdminJobDetail = AdminJobRow & {
@@ -79,6 +101,7 @@ export type AdminJobDetail = AdminJobRow & {
   pending_tool?: AdminJobTool | null
   source?: AdminJobSource | null
   events?: AdminJobEvent[] | null
+  trace_id?: string | null
 }
 
 export type AdminJobsResponse = {

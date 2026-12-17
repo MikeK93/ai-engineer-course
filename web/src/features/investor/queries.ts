@@ -7,11 +7,12 @@ import {
   listSessions,
   openListingThread,
   postAsk,
+  removeWatchlist,
   saveWatchlist,
   startListingBatch,
   startShortlistCompare,
 } from '@/features/investor/api'
-import type { ConfirmBody, SaveWatchBody } from '@/features/investor/types'
+import type { ConfirmBody, SaveWatchBody, WatchlistResponse } from '@/features/investor/types'
 
 export const investorKeys = {
   watchlist: ['investor', 'watchlist'] as const,
@@ -20,10 +21,21 @@ export const investorKeys = {
   thread: (listingId: string) => ['investor', 'thread', listingId] as const,
 }
 
-export function useWatchlist() {
+export function useWatchlist(enabled = true) {
   return useQuery({
     queryKey: investorKeys.watchlist,
     queryFn: getWatchlist,
+    enabled,
+  })
+}
+
+function rememberSaved(client: ReturnType<typeof useQueryClient>, listingId: string, saved: boolean) {
+  client.setQueryData<WatchlistResponse>(investorKeys.watchlist, (current) => {
+    const ids = current?.listing_ids ?? []
+    const next = saved
+      ? ids.includes(listingId) ? ids : [...ids, listingId]
+      : ids.filter((id) => id !== listingId)
+    return { listing_ids: next }
   })
 }
 
@@ -31,7 +43,19 @@ export function useSaveWatch() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (body: SaveWatchBody) => saveWatchlist(body),
-    onSuccess: () => {
+    onSuccess: (_data, body) => {
+      rememberSaved(client, body.listing_id, true)
+      void client.invalidateQueries({ queryKey: investorKeys.watchlist })
+    },
+  })
+}
+
+export function useRemoveWatch() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (listingId: string) => removeWatchlist(listingId),
+    onSuccess: (_data, listingId) => {
+      rememberSaved(client, listingId, false)
       void client.invalidateQueries({ queryKey: investorKeys.watchlist })
     },
   })

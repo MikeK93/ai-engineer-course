@@ -40,6 +40,12 @@ export function unpublishListing(listingId: string) {
   })
 }
 
+export function deleteListing(listingId: string) {
+  return apiJson<{ listing_id: string }>(`/desk/listings/${listingId}`, {
+    method: 'DELETE',
+  })
+}
+
 export function fetchJobs() {
   return apiJson<JobsResponse>('/desk/jobs')
 }

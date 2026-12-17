@@ -10,7 +10,31 @@ export type DeskListing = {
   size: number | null
   as_of: string | null
   source_id: string
+  /** Uploaded filename or link URL from the source row. */
+  source_locator?: string | null
   published: boolean
+  name?: string | null
+  deal_type?: string | null
+  property_type?: string | null
+  type_other?: string | null
+  total_price?: number | null
+  size_sqft?: number | null
+  condition?: string | null
+  region?: string | null
+  postal_code?: string | null
+  amenities?: string | null
+  seller?: string | null
+  /** Ingest jobs that created or upserted this listing. Detail payload only. */
+  jobs?: ListingJob[]
+}
+
+export type ListingJob = {
+  id: string
+  status?: string | null
+  created?: string | null
+  finished?: string | null
+  /** Username of the account that submitted the job. Empty when it was not stored. */
+  initiator?: string | null
 }
 
 export type ListingsResponse = {
@@ -18,6 +42,17 @@ export type ListingsResponse = {
 }
 
 export type CardEditBody = {
+  name?: string | null
+  deal_type?: string | null
+  property_type?: string | null
+  type_other?: string | null
+  total_price?: number | null
+  size_sqft?: number | null
+  condition?: string | null
+  region?: string | null
+  postal_code?: string | null
+  amenities?: string | null
+  seller?: string | null
   price?: number | null
   noi?: number | null
   cap_rate?: number | null
@@ -48,6 +83,9 @@ export type SourceRow = {
 
 export type SourcesResponse = {
   sources: SourceRow[]
+  submissions_used?: number
+  submissions_cap?: number
+  submissions_revoked?: boolean
 }
 
 export type SourceSubmitBody =

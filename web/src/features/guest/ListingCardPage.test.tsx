@@ -40,16 +40,30 @@ describe('ListingCardPage', () => {
     expect(apiJson).toHaveBeenCalledWith('/listings/lst-austin')
     expect(screen.getAllByText('Austin').length).toBeGreaterThan(0)
     expect(screen.getByText('2024-05-01')).toBeInTheDocument()
+    expect(screen.getByText('Name')).toBeInTheDocument()
+    expect(screen.getByText('Seller')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /save to watchlist/i })).not.toBeInTheDocument()
   })
 
-  it('saves the listing for an investor', async () => {
+  it('saves the listing for an investor and then offers to remove it', async () => {
+    let saved = false
     vi.mocked(apiJson).mockImplementation(async (path, init) => {
-      if (path === '/listings/lst-austin' && !init?.method) return card
-      if (path === '/watchlist' && init?.method === 'POST') {
+      const method = init?.method ?? 'GET'
+      if (path === '/listings/lst-austin' && method === 'GET') {
+        return { ...card, name: 'Harbor Point', deal_type: 'sale' }
+      }
+      if (path === '/watchlist' && method === 'GET') {
+        return { listing_ids: saved ? ['lst-austin'] : [] }
+      }
+      if (path === '/watchlist' && method === 'POST') {
+        saved = true
         return { listing_id: 'lst-austin' }
       }
-      throw new Error(`unexpected ${String(path)}`)
+      if (path === '/watchlist/lst-austin' && method === 'DELETE') {
+        saved = false
+        return { listing_id: 'lst-austin' }
+      }
+      throw new Error(`unexpected ${method} ${String(path)}`)
     })
 
     renderListingCard('lst-austin', 'Investor')
@@ -57,18 +71,31 @@ describe('ListingCardPage', () => {
     await waitFor(() => {
       expect(screen.getByText('1 Main St')).toBeInTheDocument()
     })
+    expect(screen.getByText('Harbor Point')).toBeInTheDocument()
+    expect(screen.getByText('Sale')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /save to watchlist/i }))
 
+    expect(
+      await screen.findByRole('button', { name: /remove from watchlist/i }),
+    ).toBeInTheDocument()
+    expect(apiJson).toHaveBeenCalledWith(
+      '/watchlist',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ listing_id: 'lst-austin' }),
+      }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /remove from watchlist/i }))
     await waitFor(() => {
-      expect(apiJson).toHaveBeenCalledWith(
-        '/watchlist',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({ listing_id: 'lst-austin' }),
-        }),
-      )
+      expect(apiJson).toHaveBeenCalledWith('/watchlist/lst-austin', {
+        method: 'DELETE',
+      })
     })
+    expect(
+      await screen.findByRole('button', { name: /save to watchlist/i }),
+    ).toBeInTheDocument()
   })
 
   it('shows a dash for null price, not $0', async () => {
@@ -83,7 +110,7 @@ describe('ListingCardPage', () => {
       expect(screen.getByText('1 Main St')).toBeInTheDocument()
     })
 
-    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0)
     expect(screen.queryByText('$0')).not.toBeInTheDocument()
   })
 

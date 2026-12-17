@@ -368,6 +368,59 @@ describe('AdminJobsPage', () => {
     expect(screen.queryByRole('link', { name: 'Open listing' })).not.toBeInTheDocument()
   })
 
+  it('retries a finished ingest job', async () => {
+    const user = userEvent.setup()
+    mockedApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === `/jobs/${ingestId}/retry` && init?.method === 'POST') {
+        return { id: ingestId, status: 'pending' }
+      }
+      if (path === `/admin/jobs/${ingestId}`) {
+        return {
+          id: ingestId,
+          kind: 'ingest',
+          status: 'done',
+          created,
+          finished,
+          error: null,
+          result: null,
+          pending_tool: null,
+          events: [{ at: finished, status: 'done' }],
+        }
+      }
+      throw new Error(String(path))
+    })
+    renderJobs(`/admin/jobs/${ingestId}`)
+
+    await user.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(mockedApiJson).toHaveBeenCalledWith(`/jobs/${ingestId}/retry`, {
+        method: 'POST',
+      })
+    })
+  })
+
+  it('shows a copyable trace id on the job detail page', async () => {
+    const traceId = 'abc123def456'
+    mockedApiJson.mockResolvedValue({
+      id: ingestId,
+      kind: 'ingest',
+      status: 'done',
+      created,
+      finished,
+      error: null,
+      result: null,
+      pending_tool: null,
+      trace_id: traceId,
+      events: [{ at: finished, status: 'running', trace_id: traceId }],
+    })
+    renderJobs(`/admin/jobs/${ingestId}`)
+
+    expect(await screen.findByText('Trace ID')).toBeInTheDocument()
+    const ids = screen.getAllByText(traceId)
+    expect(ids.length).toBeGreaterThanOrEqual(1)
+    expect(ids[0]).toHaveClass('select-all')
+  })
+
   it('uses the error treatment when the job is missing', async () => {
     mockedApiJson.mockRejectedValue(
       new ApiError('not found', 404, { error: 'not found' }),

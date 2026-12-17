@@ -8,7 +8,7 @@ import { ListingCardSkeleton } from '@/components/desk/pageSkeletons'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { humanizeError, normalizeRole } from '@/features/auth/access'
 import { usePublishedListing } from '@/features/guest/queries'
-import { useSaveWatch } from '@/features/investor/queries'
+import { useRemoveWatch, useSaveWatch, useWatchlist } from '@/features/investor/queries'
 import { cn } from '@/lib/utils'
 
 export function ListingCardPage() {
@@ -16,7 +16,9 @@ export function ListingCardPage() {
   const role = useAppSelector((state) => state.auth.role)
   const investor = normalizeRole(role) === 'investor'
   const { data, isPending, isError, error } = usePublishedListing(listingId)
+  const watch = useWatchlist(investor)
   const save = useSaveWatch()
+  const remove = useRemoveWatch()
 
   if (!listingId) {
     return <ErrorState message="This listing is not in the catalog." />
@@ -60,15 +62,29 @@ export function ListingCardPage() {
               <div className="flex flex-col gap-3">
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={watch.data?.listing_ids.includes(data.id) ? 'destructive' : 'outline'}
                   className="w-full"
-                  disabled={save.isPending}
-                  onClick={() => save.mutate({ listing_id: data.id })}
+                  disabled={save.isPending || remove.isPending}
+                  onClick={() => {
+                    if (watch.data?.listing_ids.includes(data.id)) {
+                      remove.mutate(data.id)
+                      return
+                    }
+                    save.mutate({ listing_id: data.id })
+                  }}
                 >
-                  Save to watchlist
+                  {save.isPending
+                    ? 'Saving…'
+                    : remove.isPending
+                      ? 'Removing…'
+                      : watch.data?.listing_ids.includes(data.id)
+                        ? 'Remove from watchlist'
+                        : 'Save to watchlist'}
                 </Button>
                 <span className="text-[13px] text-muted-foreground">
-                  Saving it again keeps one row on your watchlist.
+                  {watch.data?.listing_ids.includes(data.id)
+                    ? 'This listing is on your watchlist.'
+                    : 'Saving it again keeps one row on your watchlist.'}
                 </span>
                 <Link
                   to={`/listings/${encodeURIComponent(data.id)}/thread`}
@@ -79,13 +95,10 @@ export function ListingCardPage() {
                 <span className="text-[13px] text-muted-foreground">
                   Chat about this listing. Requests and offers are confirmed here.
                 </span>
-                {save.isError ? (
+                {save.isError || remove.isError ? (
                   <p className="text-sm" role="alert">
-                    {humanizeError(save.error)}
+                    {humanizeError(save.error ?? remove.error)}
                   </p>
-                ) : null}
-                {save.isSuccess ? (
-                  <p className="text-sm text-muted-foreground">Saved.</p>
                 ) : null}
               </div>
             </section>

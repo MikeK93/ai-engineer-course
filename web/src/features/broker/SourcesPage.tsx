@@ -10,6 +10,7 @@ import { JobStatus } from '@/components/desk/JobStatus'
 import { alreadyStored, type JobView } from '@/components/desk/jobTypes'
 import { PageTitle } from '@/components/desk/PageTitle'
 import { TableSkeleton } from '@/components/desk/pageSkeletons'
+import { SourceDocumentLink } from '@/components/desk/SourceDocumentLink'
 import { SourceForm } from '@/components/desk/SourceForm'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,10 +33,9 @@ import { deleteSource, fetchSources, submitSource } from '@/features/broker/api'
 import { brokerKeys } from '@/features/broker/queryKeys'
 import type { SourceRow, SourceSubmitBody } from '@/features/broker/types'
 
-function usedToday(sources: SourceRow[]): number {
-  const start = new Date()
-  start.setUTCHours(0, 0, 0, 0)
-  return sources.filter((row) => new Date(row.submitted_at) >= start).length
+function allowanceText(used: number, cap: number, revoked: boolean): string {
+  const reset = revoked ? 'Revoked until 00:00 UTC.' : 'Resets at 00:00 UTC.'
+  return `${used} of ${cap} submissions used today. ${reset}`
 }
 
 function addedOn(iso: string): string {
@@ -113,8 +113,11 @@ export function SourcesPage() {
           </p>
           {sourcesQuery.data ? (
             <p className="text-[13px] text-muted-foreground">
-              {/* shortcut: cap is 10 in accept_submission, show an API field if that cap changes */}
-              {usedToday(sources)} of 10 submissions used today. Resets at 00:00 UTC.
+              {allowanceText(
+                sourcesQuery.data.submissions_used ?? 0,
+                sourcesQuery.data.submissions_cap ?? 10,
+                sourcesQuery.data.submissions_revoked ?? false,
+              )}
             </p>
           ) : null}
         </div>
@@ -172,7 +175,11 @@ export function SourcesPage() {
                 {sources.map((row) => (
                   <TableRow key={row.id}>
                     <TableCell className="max-w-md truncate font-semibold">
-                      {row.locator}
+                      <SourceDocumentLink
+                        sourceId={row.id}
+                        locator={row.locator}
+                        className="block truncate font-semibold text-foreground underline"
+                      />
                     </TableCell>
                     <TableCell>{typeLabel(row.kind)}</TableCell>
                     <TableCell className="whitespace-nowrap">

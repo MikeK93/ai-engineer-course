@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import { listingSchemaRows } from '@/components/desk/ListingSchemaSection'
 import {
   formatAsOf,
   formatCapRate,
@@ -33,6 +34,14 @@ export function ListingCard({
         <Metric label="As of" value={formatAsOf(listing.as_of)} />
         <Metric label="City" value={listing.city} />
       </div>
+      <dl className="mt-6 grid grid-cols-2 gap-x-5 gap-y-4 border-t border-border pt-4 sm:grid-cols-3">
+        {listingSchemaRows(listing).map((row) => (
+          <div key={row.label} className="flex flex-col gap-1">
+            <dt className="metric-label">{row.label}</dt>
+            <dd className="text-sm">{row.value}</dd>
+          </div>
+        ))}
+      </dl>
       <p className="mt-6 border-t border-border pt-4 text-[13px] leading-normal text-muted-foreground">
         This card was frozen when the broker published it. A listing that is
         missing or unpublished is not shown.

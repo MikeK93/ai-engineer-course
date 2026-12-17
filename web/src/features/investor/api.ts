@@ -28,6 +28,12 @@ export function saveWatchlist(body: SaveWatchBody) {
   })
 }
 
+export function removeWatchlist(listingId: string) {
+  return apiJson<SaveWatchBody>(`/watchlist/${encodeURIComponent(listingId)}`, {
+    method: 'DELETE',
+  })
+}
+
 export function postAsk(body: AskBody) {
   return apiJson<AskResponse>('/ask', {
     method: 'POST',
