@@ -56,6 +56,14 @@ class ConfirmRequest(BaseModel):
     close: bool = False
 
 
+class SessionRenameRequest(BaseModel):
+    """Investor-owned session title shown in the sidebar."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
 class AskResponse(BaseModel):
     """JSON answer for `POST /ask`."""
 

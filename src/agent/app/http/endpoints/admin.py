@@ -26,17 +26,13 @@ def _account(user: User) -> dict:
 
 def _sessions_for(request: Request, user: User) -> list[dict]:
     rows = []
-    ask_id = request.app.state.session_store.ask_session(user.key_hash)
-    for session_id, listing_id, pending in request.app.state.session_store.list_owned(
+    store = request.app.state.session_store
+    ask_id = store.ask_session(user.key_hash)
+    for session_id, listing_id, pending, _activity_at, display_name in store.list_owned(
         user.key_hash
     ):
+        name = store.resolved_name(session_id, display_name)
         listing = None if listing_id is None else request.app.state.listing_store.listing(listing_id)
-        if session_id == ask_id:
-            name = "Ask"
-        elif listing is None:
-            name = ""
-        else:
-            name = listing.address
         rows.append(
             {
                 "session_id": session_id,
@@ -124,7 +120,8 @@ async def read_user_session(user_id: str, session_id: str, request: Request):
         return JSONResponse({"error": "not found"}, status_code=404)
     return {
         "messages": [
-            {"role": role, "content": mask_pii(content)} for role, content in turns
+            {"role": role, "content": mask_pii(content)}
+            for role, content, _created_at in turns
         ]
     }
 
@@ -227,6 +224,7 @@ async def open_event_session(session_id: str, request: Request):
         return JSONResponse({"error": "not found"}, status_code=404)
     return {
         "messages": [
-            {"role": role, "content": mask_pii(content)} for role, content in turns
+            {"role": role, "content": mask_pii(content)}
+            for role, content, _created_at in turns
         ]
     }

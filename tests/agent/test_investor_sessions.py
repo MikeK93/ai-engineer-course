@@ -7,6 +7,7 @@ from src.agent.adapters.api_keys import key_hash
 from src.agent.app.account_cookie import ACCOUNT_COOKIE, seal
 from src.agent.app.api import create_app
 from src.agent.domain.listing import Listing
+from src.agent.domain.session_title import session_title_from_question
 from tests.agent.investor_session import attach_investor
 
 _SECRET = "cookie-secret"
@@ -50,15 +51,18 @@ def test_ask_thread_is_one_named_session_without_a_listing(tmp_path, monkeypatch
         assert client.post("/ask/thread").json()["session_id"] == session_id
         plain_id = client.post("/sessions").json()["session_id"]
         listed = {row["session_id"]: row for row in client.get("/sessions").json()["sessions"]}
-        assert listed[session_id] == {"session_id": session_id, "name": "Ask", "ask": True}
+        assert listed[session_id]["session_id"] == session_id
+        assert listed[session_id]["name"] == "New session"
+        assert listed[session_id]["ask"] is True
         assert "listing_id" not in listed[session_id]
-        assert listed[plain_id] == {"session_id": plain_id}
+        assert listed[plain_id]["name"] == "New session"
 
     reopened = _app(tmp_path, monkeypatch)
     with TestClient(reopened) as client:
         client.cookies.set(ACCOUNT_COOKIE, seal(user_id, _SECRET))
         again = {row["session_id"]: row for row in client.get("/sessions").json()["sessions"]}
-        assert again[session_id] == {"session_id": session_id, "name": "Ask", "ask": True}
+        assert again[session_id]["name"] == "New session"
+        assert again[session_id]["ask"] is True
 
 
 def test_list_shows_the_name_and_waiting_flag_after_a_new_process(tmp_path, monkeypatch):
@@ -78,27 +82,47 @@ def test_list_shows_the_name_and_waiting_flag_after_a_new_process(tmp_path, monk
         )
         listed = client.get("/sessions").json()["sessions"]
         by_id = {row["session_id"]: row for row in listed}
-        assert by_id[waiting_id] == {
-            "session_id": waiting_id,
-            "name": "12 King Street",
-            "waiting": True,
-            "tool": "submit_offer",
-            "arguments": {
-                "property": "12 King Street",
-                "price": 900000,
-                "terms": "all cash",
-            },
+        assert by_id[waiting_id]["listing_id"] == "lst-1"
+        assert by_id[waiting_id]["name"] == "New session"
+        assert by_id[waiting_id]["listing_label"] == "12 King Street"
+        assert by_id[waiting_id]["waiting"] is True
+        assert by_id[waiting_id]["tool"] == "submit_offer"
+        assert by_id[waiting_id]["arguments"] == {
+            "property": "12 King Street",
+            "price": 900000,
+            "terms": "all cash",
         }
-        assert by_id[quiet_id] == {
-            "session_id": quiet_id,
-            "name": "4 Queen Street",
-            "waiting": False,
-        }
-        assert by_id[plain_id] == {"session_id": plain_id}
+        assert by_id[quiet_id]["listing_id"] == "lst-2"
+        assert by_id[quiet_id]["name"] == "New session"
+        assert by_id[quiet_id]["listing_label"] == "4 Queen Street"
+        assert by_id[quiet_id]["waiting"] is False
+        assert by_id[plain_id]["name"] == "New session"
 
     reopened = _app(tmp_path, monkeypatch)
     with TestClient(reopened) as client:
         client.cookies.set(ACCOUNT_COOKIE, seal(user_id, _SECRET))
         again = {row["session_id"]: row for row in client.get("/sessions").json()["sessions"]}
         assert again[waiting_id]["waiting"] is True
-        assert again[waiting_id]["name"] == "12 King Street"
+        assert again[waiting_id]["name"] == "New session"
+        assert again[waiting_id]["listing_label"] == "12 King Street"
+
+
+def test_first_question_sets_default_title_and_rename_persists(tmp_path, monkeypatch):
+    question = "What is the cap rate on retail assets in Austin?"
+    app = _app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        user_id = attach_investor(app, client)
+        session_id = client.post("/sessions").json()["session_id"]
+        assert client.get("/sessions").json()["sessions"][0]["name"] == "New session"
+        app.state.session_store.append_user(session_id, question)
+        listed = {row["session_id"]: row for row in client.get("/sessions").json()["sessions"]}
+        assert listed[session_id]["name"] == session_title_from_question(question)
+        renamed = client.patch(f"/sessions/{session_id}", json={"name": "Austin retail"})
+        assert renamed.status_code == 200
+        assert renamed.json() == {"session_id": session_id, "name": "Austin retail"}
+
+    reopened = _app(tmp_path, monkeypatch)
+    with TestClient(reopened) as client:
+        client.cookies.set(ACCOUNT_COOKIE, seal(user_id, _SECRET))
+        again = {row["session_id"]: row for row in client.get("/sessions").json()["sessions"]}
+        assert again[session_id]["name"] == "Austin retail"

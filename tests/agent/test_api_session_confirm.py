@@ -81,7 +81,7 @@ def test_stream_rejects_confirm_and_does_not_write_the_offer(tmp_path, monkeypat
         assert not ledger.exists()
         assert not (tmp_path / "tickets.jsonl").exists()
     stored = app.state.session_store.load(session_id)
-    stored_text = [content for _role, content in stored or []]
+    stored_text = [content for _role, content, _at in stored or []]
     assert "Please submit the offer." in stored_text
     assert not any("waiting for confirmation" in content.lower() for content in stored_text)
     assert not ledger.exists()

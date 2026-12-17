@@ -107,7 +107,7 @@ def test_second_ask_sees_the_same_session(tmp_path, monkeypatch):
         assert "first question" in contents
         assert "answer 1" in contents
         after = app.state.session_store.load(session_id)
-        assert [content for _role, content in after] == [
+        assert [content for _role, content, _at in after] == [
             "first question",
             "answer 1",
             "second question",
@@ -433,7 +433,8 @@ def test_legacy_message_rows_default_the_verification_flag(tmp_path):
     store = SessionStore(str(path))
     assert store.load_flags("s1", owner="owner") == [False]
     store.append_exchange("s1", "q", "new", unverified=True)
-    assert store.load("s1", owner="owner") == [
+    loaded = store.load("s1", owner="owner")
+    assert [(role, content) for role, content, _at in loaded or []] == [
         ("assistant", "old"),
         ("user", "q"),
         ("assistant", "new"),

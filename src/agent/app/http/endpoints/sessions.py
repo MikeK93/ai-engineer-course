@@ -22,7 +22,7 @@ from src.agent.app.http.live import Spend, live_events
 from src.agent.app.http.utils.deps import _admit, _agent, get_llm, investor_account
 from src.agent.app.http.utils.guardrails import blocked_injection, guarded_question
 from src.agent.app.http.utils.sse import SSE_HEADERS
-from src.agent.app.schemas import ConfirmRequest, StreamAskRequest
+from src.agent.app.schemas import ConfirmRequest, SessionRenameRequest, StreamAskRequest
 from src.agent.app.wiring import _latest_prompt
 from src.agent.core.confirm_card import allow_answer
 from src.agent.core.loop import Session
@@ -65,9 +65,9 @@ def listing_confirm(_message: str) -> bool:
     return _listing_decision.get()
 
 
-def _history_messages(turns: list[tuple[str, str]]) -> list[Message]:
+def _history_messages(turns: list[tuple[str, str, str | None]]) -> list[Message]:
     messages: list[Message] = []
-    for role, content in turns:
+    for role, content, _created_at in turns:
         if role == "user":
             messages.append(Message(role="user", content=content))
         elif role == "assistant":
@@ -112,31 +112,49 @@ async def list_sessions(request: Request):
     admitted = await _admit(request)
     if isinstance(admitted, JSONResponse):
         return admitted
+    store = request.app.state.session_store
     sessions = []
-    ask_id = request.app.state.session_store.ask_session(admitted.digest)
-    for session_id, listing_id, pending_tool in request.app.state.session_store.list_owned(
+    ask_id = store.ask_session(admitted.digest)
+    for session_id, listing_id, pending_tool, activity_at, display_name in store.list_owned(
         admitted.digest
     ):
-        if listing_id is None:
-            if session_id == ask_id:
-                sessions.append({"session_id": session_id, "name": "Ask", "ask": True})
-            else:
-                sessions.append({"session_id": session_id})
-            continue
-        listing = request.app.state.listing_store.listing(listing_id)
-        row: dict = {
-            "session_id": session_id,
-            "name": "" if listing is None else listing.address,
-            "waiting": bool(pending_tool),
-        }
-        if pending_tool:
-            waiting_card = request.app.state.session_store.card(session_id, admitted.digest)
-            if waiting_card is not None:
-                tool, args = waiting_card
-                row["tool"] = tool
-                row["arguments"] = args
+        name = store.resolved_name(session_id, display_name)
+        row: dict = {"session_id": session_id, "name": name}
+        if activity_at:
+            row["activity_at"] = activity_at
+        if session_id == ask_id:
+            row["ask"] = True
+        if listing_id is not None:
+            row["listing_id"] = listing_id
+            row["waiting"] = bool(pending_tool)
+            listing = request.app.state.listing_store.listing(listing_id)
+            if listing is not None:
+                row["listing_label"] = listing.address
+            elif pending_tool:
+                row["listing_label"] = "Listing"
+            if pending_tool:
+                waiting_card = store.card(session_id, admitted.digest)
+                if waiting_card is not None:
+                    tool, args = waiting_card
+                    row["tool"] = tool
+                    row["arguments"] = args
         sessions.append(row)
     return {"sessions": sessions}
+
+
+@router.patch("/sessions/{session_id}")
+async def rename_session(session_id: str, body: SessionRenameRequest, request: Request):
+    if investor_account(request) is None:
+        return JSONResponse({"error": "investor required"}, status_code=403)
+    admitted = await _admit(request)
+    if isinstance(admitted, JSONResponse):
+        return admitted
+    name = body.name.strip()
+    if not name:
+        return JSONResponse({"error": "name required"}, status_code=400)
+    if not request.app.state.session_store.rename(session_id, admitted.digest, name):
+        return JSONResponse({"error": "unknown session"}, status_code=404)
+    return {"session_id": session_id, "name": name}
 
 
 @router.delete("/sessions/{session_id}")
@@ -164,7 +182,16 @@ async def session_messages(session_id: str, request: Request):
         turns = request.app.state.session_store.load(session_id, owner=account.key_hash)
     if turns is None:
         return JSONResponse({"error": "unknown session"}, status_code=404)
-    return {"messages": [{"role": role, "content": content} for role, content in turns]}
+    return {
+        "messages": [
+            {
+                "role": role,
+                "content": content,
+                **({"at": created_at} if created_at else {}),
+            }
+            for role, content, created_at in turns
+        ]
+    }
 
 
 @router.get("/sessions/{session_id}/card")
@@ -189,9 +216,9 @@ async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
     if investor_account(request) is None:
         return JSONResponse({"error": "investor required"}, status_code=403)
     store = request.app.state.session_store
-    listing_id = store.listing_for(session_id, admitted.digest)
-    if listing_id is None:
+    if store.load(session_id, owner=admitted.digest) is None:
         return JSONResponse({"error": "unknown session"}, status_code=404)
+    listing_id = store.listing_for(session_id, admitted.digest)
     waiting = store.card(session_id, admitted.digest)
     if waiting is None:
         return JSONResponse({"error": "no card"}, status_code=409)
@@ -215,16 +242,18 @@ async def confirm_card(session_id: str, request: Request, body: ConfirmRequest):
     finally:
         _listing_decision.release()
     if outcome.status != "ok":
-        written = any(
+        written = listing_id is not None and any(
             row.tool == tool and row.arguments == args
             for row in request.app.state.sent_store.for_listing(listing_id)
         )
         if not written:
             store.restore_card(session_id, admitted.digest, tool, args)
         return JSONResponse({"error": "tool failed"}, status_code=502)
-    request.app.state.sent_store.append(
-        Sent(listing_id=listing_id, tool=tool, arguments=dict(args))
-    )
+    if listing_id is not None:
+        # The broker's sent record is per listing. A catalog session has none.
+        request.app.state.sent_store.append(
+            Sent(listing_id=listing_id, tool=tool, arguments=dict(args))
+        )
     return {"allow": True}
 
 
@@ -261,10 +290,8 @@ async def ask_session(
         return blocked_injection(question, guardrails_ms, admitted.context)
     cap = float(env.get("API_KEY_BUDGET_USD", "10"))
     day = datetime.now(timezone.utc).date().isoformat()
-    autonomy = "confirm" if listing_id else body.autonomy
-    agent = _agent(
-        llm, env, request.app.state.mcp, autonomy, hold_writes=listing_id is not None
-    )
+    autonomy = "confirm"
+    agent = _agent(llm, env, request.app.state.mcp, autonomy, hold_writes=True)
     version = env.get("AGENT_PROMPT", "").strip() or _latest_prompt()
     model = load_agent_config(env).model
     scope = semantic_cache.scope_key(
@@ -274,7 +301,9 @@ async def ask_session(
         tool_fingerprint=",".join(sorted(agent.tool_names)),
         index_version=request.app.state.index_version,
         session_id=session_id,
-        history_fingerprint="\n".join(f"{role}\n{content}" for role, content in prior),
+        history_fingerprint="\n".join(
+            f"{role}\n{content}" for role, content, _created_at in prior
+        ),
     )
     embed = getattr(request.app.state, "semantic_embed", None)
     vector = None
@@ -302,7 +331,7 @@ async def ask_session(
         )
 
     async def persist(trace: Trace) -> bool:
-        if trace.stop == "confirm" and listing_id:
+        if trace.stop == "confirm":
             pending = agent.pending
             if pending is not None and pending.name in _CARD_TOOLS:
                 store.keep_card(session_id, admitted.digest, pending.name, dict(pending.args))
@@ -311,7 +340,7 @@ async def ask_session(
             return True
         if not await slot.renew():
             return False
-        store.append_exchange(session_id, question, trace.answer, unverified=trace.unverified)
+        store.append_assistant(session_id, trace.answer, unverified=trace.unverified)
         return True
 
     async def remember(answer: str) -> None:
@@ -329,6 +358,7 @@ async def ask_session(
     async def renew() -> bool:
         return await slot.renew()
 
+    store.append_user(session_id, question)
     return StreamingResponse(
         live_events(
             agent,

@@ -14,7 +14,14 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+
+from src.agent.domain.session_title import session_title_from_question
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 class SessionStore:
@@ -38,6 +45,10 @@ class SessionStore:
                 conn.execute("ALTER TABLE sessions ADD COLUMN pending_args TEXT")
             if "kind" not in columns:
                 conn.execute("ALTER TABLE sessions ADD COLUMN kind TEXT")
+            if "activity_at" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN activity_at TEXT")
+            if "display_name" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN display_name TEXT")
             conn.execute(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS sessions_one_listing
@@ -67,6 +78,8 @@ class SessionStore:
                 conn.execute(
                     "ALTER TABLE messages ADD COLUMN unverified INTEGER NOT NULL DEFAULT 0"
                 )
+            if "created_at" not in message_columns:
+                conn.execute("ALTER TABLE messages ADD COLUMN created_at TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -99,10 +112,11 @@ class SessionStore:
     def create(self, owner: str) -> str:
         """Insert a session owned by this caller sha256 and return its id."""
         session_id = uuid.uuid4().hex
+        touched = _now_iso()
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO sessions (id, owner) VALUES (?, ?)",
-                (session_id, owner),
+                "INSERT INTO sessions (id, owner, activity_at) VALUES (?, ?, ?)",
+                (session_id, owner, touched),
             )
         return session_id
 
@@ -115,11 +129,12 @@ class SessionStore:
         if found is not None:
             return found
         session_id = uuid.uuid4().hex
+        touched = _now_iso()
         try:
             with self._connect() as conn:
                 conn.execute(
-                    "INSERT INTO sessions (id, owner, kind) VALUES (?, ?, 'ask')",
-                    (session_id, owner),
+                    "INSERT INTO sessions (id, owner, kind, activity_at) VALUES (?, ?, 'ask', ?)",
+                    (session_id, owner, touched),
                 )
         except sqlite3.IntegrityError:
             found = self.ask_session(owner)
@@ -148,11 +163,12 @@ class SessionStore:
         if found is not None:
             return found
         session_id = uuid.uuid4().hex
+        touched = _now_iso()
         try:
             with self._connect() as conn:
                 conn.execute(
-                    "INSERT INTO sessions (id, owner, listing_id) VALUES (?, ?, ?)",
-                    (session_id, owner, listing_id),
+                    "INSERT INTO sessions (id, owner, listing_id, activity_at) VALUES (?, ?, ?, ?)",
+                    (session_id, owner, listing_id, touched),
                 )
         except sqlite3.IntegrityError:
             found = self._listing_session(owner, listing_id)
@@ -248,13 +264,15 @@ class SessionStore:
             )
         return True
 
-    def list_owned(self, owner: str) -> list[tuple[str, str | None, str | None]]:
-        """Session id, listing id, and waiting tool, newest first."""
+    def list_owned(
+        self, owner: str
+    ) -> list[tuple[str, str | None, str | None, str | None, str | None]]:
+        """Session id, listing id, waiting tool, activity_at, display_name; newest first."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, listing_id, pending_tool FROM sessions
-                WHERE owner = ? ORDER BY rowid DESC
+                SELECT id, listing_id, pending_tool, activity_at, display_name FROM sessions
+                WHERE owner = ? ORDER BY COALESCE(activity_at, '') DESC, rowid DESC
                 """,
                 (owner,),
             ).fetchall()
@@ -263,9 +281,46 @@ class SessionStore:
                 str(row[0]),
                 None if row[1] is None else str(row[1]),
                 None if row[2] is None else str(row[2]),
+                None if row[3] is None else str(row[3]),
+                None if row[4] is None else str(row[4]),
             )
             for row in rows
         ]
+
+    def resolved_name(self, session_id: str, display_name: str | None) -> str:
+        if display_name is not None and display_name.strip():
+            return display_name.strip()
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT content FROM messages
+                WHERE session_id = ? AND role = 'user'
+                ORDER BY id LIMIT 1
+                """,
+                (session_id,),
+            ).fetchone()
+        return session_title_from_question(None if row is None else str(row[0]))
+
+    def rename(self, session_id: str, owner: str, name: str) -> bool:
+        title = name.strip()
+        if not title:
+            return False
+        with self._connect() as conn:
+            updated = conn.execute(
+                """
+                UPDATE sessions SET display_name = ?
+                WHERE id = ? AND owner = ?
+                """,
+                (title, session_id, owner),
+            )
+            return updated.rowcount > 0
+
+    def _touch(self, session_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET activity_at = ? WHERE id = ?",
+                (_now_iso(), session_id),
+            )
 
     def count_for_listing(self, listing_id: str) -> int:
         """Threads opened on this listing. The transcript stays in the message table."""
@@ -298,10 +353,13 @@ class SessionStore:
             if not self._visible(conn, session_id, owner):
                 return None
             rows = conn.execute(
-                "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id",
+                "SELECT role, content, created_at FROM messages WHERE session_id = ? ORDER BY id",
                 (session_id,),
             ).fetchall()
-        return [(str(role), str(content)) for role, content in rows]
+        return [
+            (str(role), str(content), None if at is None else str(at))
+            for role, content, at in rows
+        ]
 
     def load_flags(self, session_id: str, owner: str | None = None) -> list[bool] | None:
         """Verification flag per message, in insert order. Legacy rows are false.
@@ -317,23 +375,58 @@ class SessionStore:
             ).fetchall()
         return [bool(flag) for (flag,) in rows]
 
+    def append_user(self, session_id: str, question: str) -> None:
+        """Record the investor question when a turn starts."""
+        touched = _now_iso()
+        with self._connect() as conn:
+            had_user = conn.execute(
+                "SELECT 1 FROM messages WHERE session_id = ? AND role = 'user' LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO messages (session_id, role, content, unverified, created_at)
+                VALUES (?, 'user', ?, 0, ?)
+                """,
+                (session_id, question, touched),
+            )
+            if had_user is None:
+                conn.execute(
+                    """
+                    UPDATE sessions SET display_name = ?
+                    WHERE id = ? AND display_name IS NULL
+                    """,
+                    (session_title_from_question(question), session_id),
+                )
+            conn.execute(
+                "UPDATE sessions SET activity_at = ? WHERE id = ?",
+                (_now_iso(), session_id),
+            )
+
+    def append_assistant(
+        self, session_id: str, answer: str, *, unverified: bool = False
+    ) -> None:
+        flag = 1 if unverified else 0
+        touched = _now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO messages (session_id, role, content, unverified, created_at)
+                VALUES (?, 'assistant', ?, ?, ?)
+                """,
+                (session_id, answer, flag, touched),
+            )
+            conn.execute(
+                "UPDATE sessions SET activity_at = ? WHERE id = ?",
+                (_now_iso(), session_id),
+            )
+
     def append_exchange(
         self, session_id: str, question: str, answer: str, *, unverified: bool = False
     ) -> None:
         """Append one user question and the assistant answer, with that answer's flag."""
-        flag = 1 if unverified else 0
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO messages (session_id, role, content, unverified) VALUES (?, 'user', ?, 0)",
-                (session_id, question),
-            )
-            conn.execute(
-                """
-                INSERT INTO messages (session_id, role, content, unverified)
-                VALUES (?, 'assistant', ?, ?)
-                """,
-                (session_id, answer, flag),
-            )
+        self.append_user(session_id, question)
+        self.append_assistant(session_id, answer, unverified=unverified)
 
     def _visible(self, conn: sqlite3.Connection, session_id: str, owner: str | None) -> bool:
         if owner is None:
